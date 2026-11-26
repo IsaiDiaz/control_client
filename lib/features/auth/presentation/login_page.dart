@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../core/app.dart';
@@ -230,27 +233,94 @@ class _IdentityPanel extends StatelessWidget {
                     ?.copyWith(color: Colors.white),
               ),
               const SizedBox(height: 24),
-              ExcludeSemantics(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: List.generate(
-                    18,
-                    (index) => Container(
-                      width: 20,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        color: index == 4 || index == 13
-                            ? colors.secondary
-                            : Colors.white,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              const SizedBox(height: 4),
+              const _BlockMosaic(),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BlockMosaic extends StatefulWidget {
+  const _BlockMosaic();
+
+  @override
+  State<_BlockMosaic> createState() => _BlockMosaicState();
+}
+
+class _BlockMosaicState extends State<_BlockMosaic> {
+  static const _colors = [
+    Color(0xFFFFFFFF),
+    Color(0xFFE6BD36),
+    Color(0xFFC43B42),
+    Color(0xFFF5F3ED),
+  ];
+  static const _blockCount = 18;
+  final _random = math.Random();
+  late final List<Color> _blockColors = [
+    ...List.filled(11, _colors[0]),
+    ...List.generate(7, (_) => _colors[1 + _random.nextInt(3)]),
+  ]..shuffle(_random);
+  Timer? _timer;
+  bool? _reduceMotion;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion != reduceMotion) {
+      _reduceMotion = reduceMotion;
+      if (reduceMotion) {
+        _timer?.cancel();
+      } else {
+        _scheduleColorChange();
+      }
+    }
+  }
+
+  void _scheduleColorChange() {
+    _timer?.cancel();
+    _timer = Timer(Duration(milliseconds: 2000 + _random.nextInt(1001)), () {
+      if (!mounted || _reduceMotion == true) return;
+      setState(() {
+        final indices = List.generate(_blockCount, (index) => index)
+          ..shuffle(_random);
+        final count = 2 + _random.nextInt(3);
+        for (final index in indices.take(count)) {
+          _blockColors[index] = _colors[_random.nextInt(_colors.length)];
+        }
+      });
+      _scheduleColorChange();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 280),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: List.generate(_blockCount, (index) {
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 600),
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: _blockColors[index],
+                borderRadius: BorderRadius.circular(4),
+              ),
+            );
+          }),
         ),
       ),
     );
