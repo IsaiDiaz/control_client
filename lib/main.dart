@@ -1,0 +1,16 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:http/http.dart' as http;
+
+import 'core/app.dart';
+import 'features/health/data/health_service.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await dotenv.load();
+  final baseUrl = dotenv.env['API_BASE_URL'];
+  if (baseUrl == null || baseUrl.isEmpty) {
+    throw StateError('API_BASE_URL is required');
+  }
+  runApp(ControlApp(service: HealthService(http.Client(), baseUrl)));
+}
