@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/app.dart';
+import '../../../core/app_platform.dart';
+import '../application/login_controller.dart';
 import '../data/auth_service.dart';
+import 'session_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key, required this.service});
@@ -15,95 +19,68 @@ class _LoginPageState extends State<LoginPage> {
   final _form = GlobalKey<FormState>();
   final _identity = TextEditingController();
   final _password = TextEditingController();
-  bool _loading = false;
-  bool _signedIn = false;
-  String? _error;
+  late LoginController _controller;
+  bool _usernameEdited = false;
+  bool? _isAndroid;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = LoginController(widget.service, AppPlatform.unsupported);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final platform = AppPlatformScope.of(context);
+    final isAndroid = platform == AppPlatform.androidMobile;
+    if (_isAndroid != isAndroid) {
+      _isAndroid = isAndroid;
+      _controller.removeListener(_refresh);
+      _controller.dispose();
+      _controller = LoginController(widget.service, platform);
+      _controller.addListener(_refresh);
+      if (isAndroid) {
+        _controller.restoreUsername(
+          (value) => _identity.text = value,
+          () => _usernameEdited,
+        );
+      }
+    }
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
     _identity.dispose();
     _password.dispose();
+    _controller.removeListener(_refresh);
+    _controller.dispose();
     super.dispose();
   }
 
   Future<void> _login() async {
-    if (_loading || !_form.currentState!.validate()) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      await widget.service.login(_identity.text.trim(), _password.text);
-      if (!mounted) {
-        widget.service.logout();
-        return;
-      }
-      _password.clear();
-      setState(() => _signedIn = true);
-    } on AuthFailure catch (failure) {
-      if (!mounted) return;
-      setState(
-        () => _error = switch (failure) {
-          AuthFailure.credentials => 'Usuario o contraseña incorrectos.',
-          AuthFailure.network =>
-            'No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.',
-          AuthFailure.other => 'No se pudo iniciar sesión. Inténtalo de nuevo.',
-        },
-      );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _error = 'No se pudo iniciar sesión. Inténtalo de nuevo.');
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    if (_controller.loading ||
+        AppPlatformScope.of(context) == AppPlatform.unsupported) {
+      return;
     }
+    if (!_form.currentState!.validate()) return;
+    await _controller.login(_identity.text, _password.text);
+    if (mounted && _controller.signedIn) _password.clear();
+    if (!mounted && _controller.signedIn) _controller.abandonLogin();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_signedIn) {
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Control'),
-          backgroundColor: Theme.of(context).colorScheme.primary,
-          foregroundColor: Colors.white,
-        ),
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Icon(
-                        Icons.check_circle_outline,
-                        color: Theme.of(context).colorScheme.primary,
-                        size: 48,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Sesión iniciada',
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      const SizedBox(height: 16),
-                      TextButton(
-                        onPressed: () {
-                          widget.service.logout();
-                          setState(() => _signedIn = false);
-                        },
-                        child: const Text('Cerrar sesión'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+    final unsupported = AppPlatformScope.of(context) == AppPlatform.unsupported;
+    if (_controller.signedIn) {
+      return SessionPage(
+        onLogout: _controller.logout,
+        projectName: _controller.activeProjectName,
+        role: _controller.activeRole,
       );
     }
     return Scaffold(
@@ -139,9 +116,17 @@ class _LoginPageState extends State<LoginPage> {
                             style: Theme.of(context).textTheme.headlineSmall,
                           ),
                           const SizedBox(height: 24),
+                          if (unsupported) ...[
+                            const Text(
+                              'Inicio de sesión no disponible en esta plataforma.',
+                              key: Key('unsupported-platform-message'),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
                           TextFormField(
                             controller: _identity,
-                            enabled: !_loading,
+                            onChanged: (_) => _usernameEdited = true,
+                            enabled: !_controller.loading && !unsupported,
                             autofillHints: const [AutofillHints.username],
                             decoration: const InputDecoration(
                               labelText: 'Usuario',
@@ -154,7 +139,7 @@ class _LoginPageState extends State<LoginPage> {
                           const SizedBox(height: 16),
                           TextFormField(
                             controller: _password,
-                            enabled: !_loading,
+                            enabled: !_controller.loading && !unsupported,
                             obscureText: true,
                             autofillHints: const [AutofillHints.password],
                             decoration: const InputDecoration(
@@ -165,21 +150,25 @@ class _LoginPageState extends State<LoginPage> {
                                 : null,
                             onFieldSubmitted: (_) => _login(),
                           ),
-                          if (_error != null) ...[
+                          if (_controller.error != null) ...[
                             const SizedBox(height: 16),
                             Text(
-                              _error!,
+                              _controller.error!,
                               style: TextStyle(
                                 color: Theme.of(context).colorScheme.error,
                               ),
-                              semanticsLabel: _error,
+                              semanticsLabel: _controller.error,
                             ),
                           ],
                           const SizedBox(height: 24),
                           FilledButton(
-                            onPressed: _loading ? null : _login,
+                            onPressed: _controller.loading || unsupported
+                                ? null
+                                : _login,
                             child: Text(
-                              _loading ? 'Iniciando sesión…' : 'Entrar',
+                              _controller.loading
+                                  ? 'Iniciando sesión…'
+                                  : 'Entrar',
                             ),
                           ),
                         ],

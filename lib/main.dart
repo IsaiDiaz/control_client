@@ -3,6 +3,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import 'core/app.dart';
+import 'core/app_platform.dart';
 import 'features/auth/data/auth_service.dart';
 
 Future<void> main() async {
@@ -12,5 +13,10 @@ Future<void> main() async {
   if (baseUrl == null || baseUrl.isEmpty) {
     throw StateError('API_BASE_URL is required');
   }
-  runApp(ControlApp(service: AuthService(PocketBase(baseUrl))));
+  runApp(
+    ControlApp(
+      service: AuthService(PocketBase(baseUrl)),
+      platform: detectAppPlatform(),
+    ),
+  );
 }
