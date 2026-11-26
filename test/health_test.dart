@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:control_client/core/app.dart';
 import 'package:control_client/features/health/data/health_service.dart';
+import 'package:control_client/features/health/presentation/pages/health_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -53,7 +53,7 @@ void main() {
       MockClient((_) => response.future),
       'http://localhost:8090',
     );
-    await tester.pumpWidget(ControlApp(service: service));
+    await tester.pumpWidget(MaterialApp(home: HealthPage(service: service)));
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     response.complete(http.Response('{"message":"OK","data":{}}', 200));
     await tester.pumpAndSettle();
@@ -65,7 +65,7 @@ void main() {
       MockClient((_) async => http.Response('error', 500)),
       'http://localhost:8090',
     );
-    await tester.pumpWidget(ControlApp(service: service));
+    await tester.pumpWidget(MaterialApp(home: HealthPage(service: service)));
     await tester.pumpAndSettle();
     expect(
       find.text('No se pudo consultar el estado del servidor.'),

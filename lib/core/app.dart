@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 
-import '../features/health/data/health_service.dart';
-import '../features/health/presentation/pages/health_page.dart';
+import '../features/auth/data/auth_service.dart';
+import '../features/auth/presentation/login_page.dart';
+import 'theme/app_theme.dart';
 
 class ControlApp extends StatelessWidget {
   const ControlApp({super.key, required this.service});
 
-  final HealthService service;
+  final AuthService service;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    home: HealthPage(service: service),
+    theme: appTheme,
+    home: LoginPage(service: service),
   );
 }

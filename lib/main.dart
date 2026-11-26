@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
+import 'package:pocketbase/pocketbase.dart';
 
 import 'core/app.dart';
-import 'features/health/data/health_service.dart';
+import 'features/auth/data/auth_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,5 +12,5 @@ Future<void> main() async {
   if (baseUrl == null || baseUrl.isEmpty) {
     throw StateError('API_BASE_URL is required');
   }
-  runApp(ControlApp(service: HealthService(http.Client(), baseUrl)));
+  runApp(ControlApp(service: AuthService(PocketBase(baseUrl))));
 }
