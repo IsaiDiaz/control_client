@@ -90,7 +90,15 @@ class _LoginPageState extends State<LoginPage> {
       body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 700;
-          final identity = _IdentityPanel();
+          final panelWidth = wide
+              ? constraints.maxWidth / 2
+              : constraints.maxWidth;
+          final contentWidth = math.max(0.0, panelWidth - 64);
+          final fitColumns = ((contentWidth + 8) / 44).floor().clamp(1, 1000);
+          final mosaicColumns = fitColumns < 6
+              ? fitColumns
+              : ((contentWidth * 0.7 + 8) / 44).floor().clamp(6, fitColumns);
+          final identity = _IdentityPanel(mosaicColumns: mosaicColumns);
           final form = Padding(
             padding: const EdgeInsets.all(24),
             child: Center(
@@ -116,7 +124,8 @@ class _LoginPageState extends State<LoginPage> {
                           const SizedBox(height: 16),
                           Text(
                             'Iniciar sesión',
-                            style: Theme.of(context).textTheme.headlineSmall,
+                            style: Theme.of(context).textTheme.headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 24),
                           if (unsupported) ...[
@@ -205,6 +214,10 @@ class _LoginPageState extends State<LoginPage> {
 }
 
 class _IdentityPanel extends StatelessWidget {
+  const _IdentityPanel({required this.mosaicColumns});
+
+  final int mosaicColumns;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -223,7 +236,7 @@ class _IdentityPanel extends StatelessWidget {
                 'Control',
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                   color: Colors.white,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
               const SizedBox(height: 12),
@@ -233,8 +246,7 @@ class _IdentityPanel extends StatelessWidget {
                     ?.copyWith(color: Colors.white),
               ),
               const SizedBox(height: 24),
-              const SizedBox(height: 4),
-              const _BlockMosaic(),
+              Center(child: _BlockMosaic(columns: mosaicColumns)),
             ],
           ),
         ),
@@ -244,7 +256,9 @@ class _IdentityPanel extends StatelessWidget {
 }
 
 class _BlockMosaic extends StatefulWidget {
-  const _BlockMosaic();
+  const _BlockMosaic({required this.columns});
+
+  final int columns;
 
   @override
   State<_BlockMosaic> createState() => _BlockMosaicState();
@@ -257,14 +271,29 @@ class _BlockMosaicState extends State<_BlockMosaic> {
     Color(0xFFC43B42),
     Color(0xFFF5F3ED),
   ];
-  static const _blockCount = 18;
   final _random = math.Random();
-  late final List<Color> _blockColors = [
-    ...List.filled(11, _colors[0]),
-    ...List.generate(7, (_) => _colors[1 + _random.nextInt(3)]),
-  ]..shuffle(_random);
+  late List<Color> _blockColors = _newColors(widget.columns * 3);
   Timer? _timer;
   bool? _reduceMotion;
+
+  List<Color> _newColors(int count) {
+    final whiteCount = (count * 3 / 5).round();
+    return [
+      ...List.filled(whiteCount, _colors[0]),
+      ...List.generate(
+        count - whiteCount,
+        (_) => _colors[1 + _random.nextInt(3)],
+      ),
+    ]..shuffle(_random);
+  }
+
+  @override
+  void didUpdateWidget(covariant _BlockMosaic oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.columns != widget.columns) {
+      _blockColors = _newColors(widget.columns * 3);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -285,7 +314,7 @@ class _BlockMosaicState extends State<_BlockMosaic> {
     _timer = Timer(Duration(milliseconds: 2000 + _random.nextInt(1001)), () {
       if (!mounted || _reduceMotion == true) return;
       setState(() {
-        final indices = List.generate(_blockCount, (index) => index)
+        final indices = List.generate(_blockColors.length, (index) => index)
           ..shuffle(_random);
         final count = 2 + _random.nextInt(3);
         for (final index in indices.take(count)) {
@@ -305,19 +334,33 @@ class _BlockMosaicState extends State<_BlockMosaic> {
   @override
   Widget build(BuildContext context) {
     return ExcludeSemantics(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 280),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: List.generate(_blockCount, (index) {
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 600),
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: _blockColors[index],
-                borderRadius: BorderRadius.circular(4),
+      child: SizedBox(
+        width: widget.columns * 36.0 + (widget.columns - 1) * 8,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(3, (row) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: row == 2 ? 0 : 8),
+              child: Row(
+                children: List.generate(widget.columns, (column) {
+                  final index = row * widget.columns + column;
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      right: column == widget.columns - 1 ? 0 : 8,
+                    ),
+                    child: SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 600),
+                        decoration: BoxDecoration(
+                          color: _blockColors[index],
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
               ),
             );
           }),
