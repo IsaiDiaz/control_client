@@ -5,6 +5,9 @@ final appTheme = ThemeData(
   colorScheme: ColorScheme.fromSeed(
     seedColor: const Color(0xFF24569A),
     primary: const Color(0xFF24569A),
+    // posible color para el tema oscuro: 0xFF0F172A
+    // seedColor: const Color(0xFF0F172A),
+    // primary: const Color(0xFF0F172A),
     secondary: const Color(0xFFE6BD36),
     error: const Color(0xFFC43B42),
     surface: Colors.white,
