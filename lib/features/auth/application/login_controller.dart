@@ -90,8 +90,13 @@ class LoginController extends ChangeNotifier {
         AuthFailure.network =>
           'No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.',
         AuthFailure.rolePlatform => roleDeniedMessage!,
+        AuthFailure.locked => 'Cuenta bloqueada.',
         AuthFailure.other => 'No se pudo iniciar sesión. Inténtalo de nuevo.',
       };
+    } on AccountLockedFailure catch (failure) {
+      final time = failure.unlocksAt;
+      error =
+          'Cuenta bloqueada hasta ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
     } catch (_) {
       error = 'No se pudo iniciar sesión. Inténtalo de nuevo.';
     } finally {

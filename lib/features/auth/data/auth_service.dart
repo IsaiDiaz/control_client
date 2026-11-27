@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
-enum AuthFailure { credentials, network, rolePlatform, other }
+enum AuthFailure { credentials, network, rolePlatform, locked, other }
 
 class ActiveProject {
   const ActiveProject(this.id, this.name);
@@ -96,9 +96,27 @@ class AuthService {
       );
       if (error.statusCode == 0) throw AuthFailure.network;
       if (error.statusCode == 400) throw AuthFailure.credentials;
+      if (error.statusCode == 423 &&
+          error.response['code'] == 'ACCOUNT_LOCKED') {
+        final unlocksAt = error.response['unlocksAt'];
+        if (unlocksAt is String) {
+          try {
+            throw AccountLockedFailure(DateTime.parse(unlocksAt).toLocal());
+          } on FormatException {
+            throw AuthFailure.locked;
+          }
+        }
+        throw AuthFailure.locked;
+      }
       throw AuthFailure.other;
     }
   }
 
   void logout() => client.authStore.clear();
+}
+
+class AccountLockedFailure implements Exception {
+  const AccountLockedFailure(this.unlocksAt);
+
+  final DateTime unlocksAt;
 }
