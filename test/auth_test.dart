@@ -67,9 +67,10 @@ void main() {
 
     await service.login(' maria ', 'secret');
     final (project, role) = await service.resolveProjectRole();
-    expect((project.id, project.name, role), ('project-1', 'Test', 'LAPTOP'));
+    expect((project!.id, project.name, role), ('project-1', 'Test', 'LAPTOP'));
     expect(requests, [
       '/api/collections/usuario/auth-with-password',
+      '/api/collections/rol/records/role-1',
       '/api/collections/proyecto/records',
       '/api/collections/proyecto_usuario/records',
       '/api/collections/rol/records/role-2',

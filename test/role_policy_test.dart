@@ -8,7 +8,10 @@ void main() {
   test('requires exactly one active project', () {
     final project = RecordModel({'id': 'project-1', 'nombre_proyecto': 'Test'});
     expect(requireSingleActiveProject([project]).id, 'project-1');
-    expect(() => requireSingleActiveProject([]), throwsA(AuthFailure.other));
+    expect(
+      () => requireSingleActiveProject([]),
+      throwsA(AuthFailure.noActiveProject),
+    );
     expect(
       () => requireSingleActiveProject([project, project]),
       throwsA(AuthFailure.other),

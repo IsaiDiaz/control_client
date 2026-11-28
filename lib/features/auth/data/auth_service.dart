@@ -1,7 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
-enum AuthFailure { credentials, network, rolePlatform, locked, other }
+enum AuthFailure {
+  credentials,
+  network,
+  rolePlatform,
+  locked,
+  noActiveProject,
+  other,
+}
 
 class ActiveProject {
   const ActiveProject(this.id, this.name);
@@ -10,6 +17,7 @@ class ActiveProject {
 }
 
 ActiveProject requireSingleActiveProject(List<RecordModel> projects) {
+  if (projects.isEmpty) throw AuthFailure.noActiveProject;
   if (projects.length != 1) throw AuthFailure.other;
   final project = projects.single;
   return ActiveProject(
@@ -47,11 +55,25 @@ class AuthService {
     }
   }
 
-  Future<(ActiveProject, String)> resolveProjectRole() async {
+  Future<(ActiveProject?, String)> resolveProjectRole() async {
     final user = client.authStore.record;
     if (user == null) {
       debugPrint('[auth] No authenticated user');
       throw AuthFailure.other;
+    }
+    final principalRoleId = user.data['rol'] as String?;
+    RecordModel? principalRole;
+    ClientException? principalRoleError;
+    if (principalRoleId != null && principalRoleId.isNotEmpty) {
+      try {
+        principalRole = await client.collection('rol').getOne(principalRoleId);
+      } on ClientException catch (error) {
+        // An unavailable principal role must not prevent a membership override.
+        principalRoleError = error;
+      }
+      if (principalRole?.data['nombre_rol'] == 'ADMINISTRADOR') {
+        return (null, 'ADMINISTRADOR');
+      }
     }
     debugPrint('[auth] Resolving active project for userId=${user.id}');
     final projects = await client
@@ -60,6 +82,9 @@ class AuthService {
     debugPrint(
       '[auth] Active project resolution count=${projects.length} ids=${projects.map((project) => project.id).toList()}',
     );
+    if (projects.isEmpty && principalRoleError != null) {
+      throw principalRoleError;
+    }
     final activeProject = requireSingleActiveProject(projects);
     debugPrint('[auth] Active project id=${activeProject.id}');
     final memberships = await client
@@ -73,7 +98,9 @@ class AuthService {
     final roleId = resolveRoleId(user, memberships);
     debugPrint('[auth] Resolved role id=$roleId');
     if (roleId == null || roleId.isEmpty) throw AuthFailure.other;
-    final role = await client.collection('rol').getOne(roleId);
+    final role = roleId == principalRoleId && principalRole != null
+        ? principalRole
+        : await client.collection('rol').getOne(roleId);
     final roleName = role.data['nombre_rol'];
     if (roleName is! String || roleName.isEmpty) throw AuthFailure.other;
     debugPrint('[auth] Resolved role name=$roleName');

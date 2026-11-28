@@ -81,7 +81,7 @@ class LoginController extends ChangeNotifier {
           // Authenticated session remains successful if local persistence fails.
         }
       }
-      activeProjectName = project.name;
+      activeProjectName = project?.name;
       activeRole = role;
       signedIn = true;
     } on AuthFailure catch (failure) {
@@ -91,6 +91,7 @@ class LoginController extends ChangeNotifier {
           'No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.',
         AuthFailure.rolePlatform => roleDeniedMessage!,
         AuthFailure.locked => 'Cuenta bloqueada.',
+        AuthFailure.noActiveProject => 'No estás asignado a ningún proyecto. Por el momento no puedes iniciar sesión.',
         AuthFailure.other => 'No se pudo iniciar sesión. Inténtalo de nuevo.',
       };
     } on AccountLockedFailure catch (failure) {
