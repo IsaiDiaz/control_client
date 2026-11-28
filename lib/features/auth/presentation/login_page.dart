@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../../../core/app.dart';
 import '../../../core/app_platform.dart';
+import '../../admin/data/project_service.dart';
+import '../../admin/presentation/admin_page.dart';
 import '../application/login_controller.dart';
 import '../data/auth_service.dart';
 import 'session_page.dart';
@@ -80,6 +82,12 @@ class _LoginPageState extends State<LoginPage> {
   Widget build(BuildContext context) {
     final unsupported = AppPlatformScope.of(context) == AppPlatform.unsupported;
     if (_controller.signedIn) {
+      if (_controller.activeRole == 'ADMINISTRADOR') {
+        return AdminPage(
+          service: ProjectService(widget.service.client),
+          onLogout: _controller.logout,
+        );
+      }
       return SessionPage(
         onLogout: _controller.logout,
         projectName: _controller.activeProjectName,
