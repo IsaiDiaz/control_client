@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app_platform.dart';
+import 'app_providers.dart';
 import '../features/auth/data/auth_service.dart';
 import '../features/auth/presentation/login_page.dart';
 import 'theme/app_theme.dart';
@@ -12,11 +14,14 @@ class ControlApp extends StatelessWidget {
   final AppPlatform platform;
 
   @override
-  Widget build(BuildContext context) => AppPlatformScope(
-    platform: platform,
-    child: MaterialApp(
-      theme: appTheme,
-      home: LoginPage(service: service),
+  Widget build(BuildContext context) => ProviderScope(
+    overrides: [
+      authServiceProvider.overrideWithValue(service),
+      platformProvider.overrideWithValue(platform),
+    ],
+    child: AppPlatformScope(
+      platform: platform,
+      child: MaterialApp(theme: appTheme, home: const LoginPage()),
     ),
   );
 }

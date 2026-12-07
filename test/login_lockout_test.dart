@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:control_client/core/app_platform.dart';
-import 'package:control_client/features/auth/application/login_controller.dart';
+
+import 'support/provider_harness.dart';
+
 import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -29,13 +31,13 @@ void main() {
         throwsA(isA<AccountLockedFailure>()),
       );
 
-      final controller = LoginController(
+      final controller = createLoginController(
         AuthService(_client({'code': 'ACCOUNT_LOCKED', 'unlocksAt': 'bad'})),
         AppPlatform.androidMobile,
       );
       await controller.login('user', 'pw');
       expect(controller.error, 'Cuenta bloqueada.');
-      controller.dispose();
+      disposeController(controller);
     },
   );
 }

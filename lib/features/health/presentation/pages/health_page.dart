@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/widgets/mosaic_loader.dart';
+
 import '../../data/health_service.dart';
 
 class HealthPage extends StatefulWidget {
@@ -22,7 +24,7 @@ class _HealthPageState extends State<HealthPage> {
         future: health,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            return const CircularProgressIndicator();
+            return const MosaicLoader();
           }
           if (snapshot.hasError) {
             return const Text('No se pudo consultar el estado del servidor.');

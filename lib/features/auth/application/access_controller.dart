@@ -1,0 +1,231 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pocketbase/pocketbase.dart';
+
+import '../data/access_service.dart';
+import '../../../core/app_platform.dart';
+import '../../../core/app_providers.dart';
+import 'login_controller.dart';
+
+final accessProvider = NotifierProvider.autoDispose
+    .family<AccessController, AccessState, SessionKey>(AccessController.new);
+
+class AccessState {
+  const AccessState({
+    this.snapshot,
+    this.principalAdministrator,
+    this.known = false,
+    this.refreshing = false,
+    this.error,
+  });
+  final AccessSnapshot? snapshot;
+  final bool? principalAdministrator;
+  final bool known, refreshing;
+  final String? error;
+  bool get administrator =>
+      principalAdministrator != false && snapshot?.administrator == true;
+  bool allows(AppPlatform platform, bool admittedAdmin) {
+    final current = snapshot;
+    if (!known || current == null) return false;
+    if (current.administrator && !administrator) return false;
+    if (current.administrator && !admittedAdmin) return false;
+    final role = current.role.getStringValue('nombre_rol');
+    if (!current.administrator && role == 'ADMINISTRADOR') return false;
+    return roleAllowed(platform, role, admittedAdmin);
+  }
+}
+
+class AccessController extends Notifier<AccessState> {
+  AccessController(this.session);
+  final SessionKey session;
+  late AccessService service;
+  (String, bool)? _authoritySubscriptions;
+  final Map<String, (String?, UnsubscribeFunc)> _subscriptions = {};
+  UnsubscribeFunc? _connect;
+  bool _disposed = false, _running = false, _pending = false;
+  int _generation = 0;
+  bool _started = false;
+
+  @override
+  AccessState build() {
+    service = ref.watch(accessServiceProvider(session));
+    ref.onDispose(_dispose);
+    return const AccessState();
+  }
+
+  AccessSnapshot? get snapshot => state.snapshot;
+  bool? get principalAdministrator => state.principalAdministrator;
+  bool get administrator => state.administrator;
+  bool get known => state.known;
+  String? get error => state.error;
+
+  bool allows(AppPlatform platform, bool admittedAdmin) {
+    return _alive && state.allows(platform, admittedAdmin);
+  }
+
+  bool get _alive => !_disposed && ref.read(currentSessionProvider) == session;
+
+  Future<void> start() async {
+    if (_started) return resync();
+    _started = true;
+    service.onDisconnect(() {
+      if (!_alive) return;
+      ++_generation;
+      state = AccessState(
+        snapshot: snapshot,
+        principalAdministrator: principalAdministrator,
+        error: 'Conexión interrumpida. Acceso desconocido hasta resincronizar.',
+      );
+    });
+    await resync();
+  }
+
+  void invalidate() {
+    if (!_alive) return;
+    ++_generation;
+    state = AccessState(
+      snapshot: snapshot,
+      principalAdministrator: principalAdministrator,
+      refreshing: true,
+    );
+    unawaited(resync());
+  }
+
+  Future<void> _unsubscribe(UnsubscribeFunc callback) async {
+    try {
+      await callback();
+    } catch (_) {
+      // Local access remains blocked; do not expose unsubscribe response data.
+    }
+  }
+
+  bool _current(int generation) => _alive && generation == _generation;
+
+  Future<void> _syncTopics(Map<String, String?> topics, int generation) async {
+    for (final topic in _subscriptions.keys.toList()) {
+      if (!_current(generation)) return;
+      if (!topics.containsKey(topic) ||
+          topics[topic] != _subscriptions[topic]!.$1) {
+        await _unsubscribe(_subscriptions.remove(topic)!.$2);
+      }
+    }
+    for (final entry in topics.entries) {
+      if (!_current(generation)) return;
+      if (!_subscriptions.containsKey(entry.key)) {
+        final unsubscribe = await service.watch(
+          entry.key,
+          invalidate,
+          filter: entry.value,
+        );
+        if (!_current(generation)) {
+          await _unsubscribe(unsubscribe);
+          return;
+        }
+        _subscriptions[entry.key] = (entry.value, unsubscribe);
+      }
+    }
+  }
+
+  Future<AccessSnapshot> _read(int generation) => service.read(
+    onPrincipalVerified: (user, principal) async {
+      if (!_current(generation)) return;
+      final admin = principal.getStringValue('nombre_rol') == 'ADMINISTRADOR';
+      if (principalAdministrator != admin) {
+        state = AccessState(
+          snapshot: snapshot,
+          principalAdministrator: admin,
+          known: known,
+          refreshing: state.refreshing,
+          error: error,
+        );
+        if (kDebugMode) {
+          debugPrint(
+            '[access] Verified principal authority administrator=$admin',
+          );
+        }
+      }
+      final authority = (principal.id, admin);
+      if (_authoritySubscriptions != authority) {
+        await _syncTopics({
+          'usuario/${user.id}': null,
+          if (principal.id.isNotEmpty) 'rol/${principal.id}': null,
+        }, generation);
+        if (_current(generation)) _authoritySubscriptions = authority;
+      }
+    },
+  );
+
+  Future<void> resync() async {
+    if (!_alive) return;
+    _pending = true;
+    if (_running) return;
+    _running = true;
+    var attemptGeneration = _generation;
+    state = AccessState(
+      snapshot: snapshot,
+      principalAdministrator: principalAdministrator,
+      refreshing: true,
+    );
+    try {
+      if (_connect == null) {
+        final unsubscribe = await service.watch('PB_CONNECT', invalidate);
+        if (!_alive) {
+          await _unsubscribe(unsubscribe);
+          return;
+        }
+        _connect = unsubscribe;
+      }
+      while (_pending && _alive) {
+        _pending = false;
+        final generation = _generation;
+        attemptGeneration = generation;
+        var next = await _read(generation);
+        if (!_alive) return;
+        if (!_current(generation)) continue;
+        final topics = service.topics(next);
+        await _syncTopics(topics, generation);
+        if (!_current(generation)) continue;
+        // Subscribe first, then reread to close the initial read/subscribe race.
+        next = await _read(generation);
+        if (!_alive) return;
+        if (!mapEquals(topics, service.topics(next))) {
+          _pending = true;
+          continue;
+        }
+        if (generation != _generation) continue;
+        if (!service.connected) throw StateError('Disconnected');
+        state = AccessState(
+          snapshot: next,
+          principalAdministrator: principalAdministrator,
+          known: true,
+        );
+      }
+    } catch (_) {
+      if (attemptGeneration == _generation) _pending = false;
+      if (_alive) {
+        state = AccessState(
+          snapshot: snapshot,
+          principalAdministrator: principalAdministrator,
+          error: 'Acceso desconocido: lectura o suscripción denegada/no disponible. Reintenta.',
+        );
+      }
+    } finally {
+      _running = false;
+      if (_alive && _pending) unawaited(resync());
+    }
+  }
+
+  void _dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    ++_generation;
+    service.close();
+    if (_connect != null) unawaited(_unsubscribe(_connect!));
+    for (final entry in _subscriptions.values) {
+      unawaited(_unsubscribe(entry.$2));
+    }
+    _subscriptions.clear();
+  }
+}

@@ -4,16 +4,19 @@ import 'dart:convert';
 import 'package:control_client/core/app.dart';
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/core/theme/app_theme.dart';
-import 'package:control_client/features/admin/application/admin_controller.dart';
+
+import 'support/provider_harness.dart';
+
 import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
-import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:control_client/features/auth/presentation/session_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pocketbase/pocketbase.dart';
+
+import 'support/access_fake.dart';
 
 Map<String, dynamic> project(String id, String name, {bool current = false}) =>
     {
@@ -73,7 +76,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: appTheme,
-          home: AdminPage(service: service, onLogout: () {}),
+          home: adminPage(service: service, onLogout: () {}),
         ),
       );
       await tester.pumpAndSettle();
@@ -141,7 +144,7 @@ void main() {
     () async {
       var records = <Map<String, dynamic>>[];
       var writes = 0;
-      final controller = AdminController(
+      final controller = createAdminController(
         ProjectService(
           client((request) async {
             if (request.method == 'GET') return list(records);
@@ -181,13 +184,13 @@ void main() {
       expect(controller.current, true);
       controller.select(null);
       expect(controller.current, false);
-      controller.dispose();
+      disposeController(controller);
     },
   );
 
   test('successful save with failed refresh is not a failed save', () async {
     var writes = 0;
-    final controller = AdminController(
+    final controller = createAdminController(
       ProjectService(
         client((request) async {
           if (request.method == 'GET') return json({}, 503);
@@ -204,12 +207,12 @@ void main() {
     expect(controller.message, 'Guardado; no se pudo actualizar la lista');
     expect(controller.name, 'Conservar');
     expect(controller.busy, false);
-    controller.dispose();
+    disposeController(controller);
   });
 
   test('failed preflight does not write or discard current draft', () async {
     var writes = 0;
-    final controller = AdminController(
+    final controller = createAdminController(
       ProjectService(
         client((request) async {
           if (request.method != 'GET') writes++;
@@ -225,7 +228,7 @@ void main() {
     expect(controller.name, 'Borrador');
     expect(controller.error, contains('Tus cambios se conservan'));
     expect(controller.busy, false);
-    controller.dispose();
+    disposeController(controller);
   });
 
   test(
@@ -356,7 +359,7 @@ void main() {
     final first = project('first', 'Igual');
     final second = project('second', 'Igual');
     final writes = <http.Request>[];
-    final controller = AdminController(
+    final controller = createAdminController(
       ProjectService(
         client((request) async {
           if (request.method == 'GET') {
@@ -408,7 +411,7 @@ void main() {
     expect(controller.selectedId, 'created');
     await controller.reload();
     expect(controller.selectedId, 'created');
-    controller.dispose();
+    disposeController(controller);
   });
 
   test(
@@ -416,7 +419,7 @@ void main() {
     () async {
       for (final status in [0, 400, 401, 403, 500]) {
         var fail = false;
-        final controller = AdminController(
+        final controller = createAdminController(
           ProjectService(
             client((request) async {
               if (fail) {
@@ -453,7 +456,7 @@ void main() {
         await controller.save();
         expect(controller.error, isNull);
         expect(controller.message, 'Proyecto guardado.');
-        controller.dispose();
+        disposeController(controller);
       }
     },
   );
@@ -463,7 +466,7 @@ void main() {
     () async {
       final pending = Completer<http.Response>();
       var writes = 0;
-      final controller = AdminController(
+      final controller = createAdminController(
         ProjectService(
           client((request) {
             if (request.method == 'GET') {
@@ -484,7 +487,7 @@ void main() {
       await saving;
       expect(writes, 1);
       expect(controller.selectedId, 'created');
-      controller.dispose();
+      disposeController(controller);
     },
   );
 
@@ -504,7 +507,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: appTheme,
-          home: AdminPage(service: service, onLogout: () {}),
+          home: adminPage(service: service, onLogout: () {}),
         ),
       );
       await tester.pumpAndSettle();
@@ -541,12 +544,17 @@ void main() {
         requests.add(request);
         if (request.url.path.endsWith('auth-with-password')) {
           return json({
-            'token': 'token',
+            'token':
+                'e30.${base64Url.encode(utf8.encode(jsonEncode({'exp': 4102444800, 'type': 'auth', 'id': 'user'}))).replaceAll('=', '')}.test',
             'record': {'id': 'user', 'rol': 'role'},
           });
         }
         if (request.url.path.contains('/rol/')) {
           return json({'id': 'role', 'nombre_rol': role});
+        }
+        if (request.url.path.endsWith('/usuario/records/user')) {
+          expect(request.method, 'GET');
+          return json({'id': 'user', 'rol': 'role'});
         }
         if (request.url.path == '/api/health') return json({'code': 200});
         if (request.url.path.contains('/proyecto_usuario/')) return list([]);
@@ -559,18 +567,22 @@ void main() {
         }
         throw StateError('Unexpected request ${request.url}');
       });
+      final auth = RealtimeTestAuth(pb);
+      expect(identical(auth.access.client, pb), true);
       await tester.pumpWidget(
-        ControlApp(
-          service: AuthService(pb),
-          platform: AppPlatform.windowsDesktop,
-        ),
+        ControlApp(service: auth, platform: AppPlatform.windowsDesktop),
       );
       await tester.enterText(find.byType(TextFormField).first, 'user');
       await tester.enterText(find.byType(TextFormField).last, 'secret');
       await tester.tap(find.text('Entrar'));
       await tester.pumpAndSettle();
+      expect(pb.authStore.record?.id, 'user');
       if (role == 'ADMINISTRADOR') {
-        expect(find.byType(AdminPage), findsOneWidget);
+        expect(
+          find.byType(AdminPage),
+          findsOneWidget,
+          reason: requests.map((r) => r.url.path).join('\n'),
+        );
         expect(
           requests.any(
             (r) => r.url.queryParameters['filter'] == 'proyecto_actual = true',
@@ -583,10 +595,11 @@ void main() {
           of: find.byType(Drawer),
           matching: find.byType(ListTile),
         );
-        expect(menu, findsOneWidget);
+        expect(menu, findsNWidgets(2));
+        expect(find.text('Usuarios'), findsOneWidget);
         expect(find.textContaining('EXCEL'), findsNothing);
         expect(find.textContaining('Eliminar'), findsNothing);
-        await tester.tap(menu);
+        await tester.tap(menu.first);
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Cerrar sesión'));
       } else {
@@ -622,7 +635,7 @@ void main() {
         theme: appTheme,
         home: MediaQuery(
           data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
-          child: AdminPage(
+          child: adminPage(
             service: ProjectService(
               client((_) async => list([project('one', 'Proyecto de prueba')])),
             ),

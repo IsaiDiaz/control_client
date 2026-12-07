@@ -1,0 +1,812 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:control_client/core/theme/app_theme.dart';
+import 'package:control_client/features/admin/application/users_controller.dart';
+import 'package:control_client/features/admin/data/user_service.dart';
+
+import 'support/provider_harness.dart';
+
+import 'package:control_client/features/admin/data/project_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:pocketbase/pocketbase.dart';
+
+RecordModel record(String id, [Map<String, dynamic> data = const {}]) =>
+    RecordModel({...data, 'id': id});
+http.Response json(Object body, [int status = 200]) =>
+    http.Response(jsonEncode(body), status);
+http.Response page(
+  List<Map<String, dynamic>> items, {
+  int number = 1,
+  int total = 1,
+}) => json({
+  'page': number,
+  'perPage': 20,
+  'totalPages': total,
+  'totalItems': items.length,
+  'items': items,
+});
+Map<String, dynamic> get identity => {
+  'id': 'other',
+  'rol': 'role',
+  'nombre_usuario': 'USER',
+  'carnet_identidad': '123',
+  'primer_nombre': 'A',
+  'segundo_nombre': '',
+  'primer_apellido': 'B',
+  'segundo_apellido': 'C',
+};
+PocketBase pb(Future<http.Response> Function(http.Request) handler) {
+  final client = PocketBase(
+    'http://example.test',
+    httpClientFactory: () => MockClient(handler),
+  );
+  client.authStore.save('token', record('self'));
+  return client;
+}
+
+UsersController editor() {
+  final c = createUsersController(
+    UserService(PocketBase('http://example.test')),
+  );
+  c.selected = record('u', {'rol': 'principal'});
+  c.roles = [
+    record('principal', {
+      'nombre_rol': 'LAPTOP',
+      'permisos': ['a', 'b'],
+    }),
+    record('alternate', {
+      'nombre_rol': 'SUPERVISOR',
+      'permisos': ['c'],
+    }),
+  ];
+  c.memberships = [
+    record('m', {
+      'proyecto': 'p',
+      'rol': '',
+      'permisos_adicionales': ['c'],
+      'permisos_revocados': ['b', 'c'],
+    }),
+  ];
+  c.selectMembership('p');
+  return c;
+}
+
+void main() {
+  test(
+    'assignment selects an existing membership discovered by preflight',
+    () async {
+      var writes = 0;
+      final c = createUsersController(
+        UserService(
+          pb((r) async {
+            if (r.method != 'GET') writes++;
+            return page([
+              {
+                'id': 'existing',
+                'usuario': 'other',
+                'proyecto': 'p',
+                'rol': 'alternate',
+                'permisos_adicionales': ['a'],
+                'permisos_revocados': ['b'],
+              },
+            ]);
+          }),
+        ),
+      );
+      c.selected = record('other', identity);
+      c.draft = {'primer_nombre': 'Borrador'};
+      c.roles = [
+        record('role', {'nombre_rol': 'LAPTOP'}),
+        record('alternate', {'nombre_rol': 'SUPERVISOR'}),
+      ];
+      c.catalogsReady = true;
+      await c.assignMembership('p');
+      expect(writes, 0);
+      expect(c.selected!.id, 'other');
+      expect(c.membership!.id, 'existing');
+      expect(c.role, 'alternate');
+      expect(c.grants, {'a'});
+      expect(c.denials, {'b'});
+      expect(c.draft['primer_nombre'], 'Borrador');
+      expect(c.message, contains('ya existía'));
+      disposeController(c);
+    },
+  );
+
+  test('access revoked during membership preflight prevents create', () async {
+    var allowed = true;
+    var writes = 0;
+    final service = UserService(
+      pb((r) async {
+        if (r.method != 'GET') writes++;
+        allowed = false;
+        return page([]);
+      }),
+      canWrite: () => allowed,
+    );
+    await expectLater(
+      service.assignMembership(userId: 'other', projectId: 'p', role: ''),
+      throwsStateError,
+    );
+    expect(writes, 0);
+  });
+
+  for (final role in ['', 'alternate']) {
+    test(
+      'assign existing global account with role "$role" and empty overrides only',
+      () async {
+        final requests = <http.Request>[];
+        final service = UserService(
+          pb((r) async {
+            requests.add(r);
+            if (r.method == 'POST') {
+              return json({'id': 'new', ...jsonDecode(r.body)});
+            }
+            if (r.url.path.contains('/rol/')) {
+              return json({'id': role, 'nombre_rol': 'LAPTOP'});
+            }
+            return page([]);
+          }),
+        );
+        final (membership, created) = await service.assignMembership(
+          userId: 'other',
+          projectId: 'p',
+          role: role,
+        );
+        expect(created, true);
+        expect(membership.id, 'new');
+        expect(
+          jsonDecode(requests.singleWhere((r) => r.method == 'POST').body),
+          {
+            'usuario': 'other',
+            'proyecto': 'p',
+            'rol': role,
+            'permisos_adicionales': [],
+            'permisos_revocados': [],
+          },
+        );
+        expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
+      },
+    );
+  }
+
+  test('assignment reuses membership without moving relations or changing overrides', () async {
+    var writes = 0;
+    final service = UserService(
+      pb((r) async {
+        if (r.method != 'GET') writes++;
+        return page([
+          {
+            'id': 'existing',
+            'usuario': 'other',
+            'proyecto': 'p',
+            'rol': 'kept',
+            'permisos_revocados': ['a'],
+          },
+        ]);
+      }),
+    );
+    final (membership, created) = await service.assignMembership(
+      userId: 'other',
+      projectId: 'p',
+      role: 'different',
+    );
+    expect(created, false);
+    expect(membership.id, 'existing');
+    expect(membership.getStringValue('rol'), 'kept');
+    expect(relationIds(membership, 'permisos_revocados'), {'a'});
+    expect(writes, 0);
+  });
+
+  test(
+    'ambiguous memberships and ADMINISTRADOR alternative never create',
+    () async {
+      for (final duplicate in [true, false]) {
+        var writes = 0;
+        final service = UserService(
+          pb((r) async {
+            if (r.method != 'GET') writes++;
+            if (r.url.path.contains('/rol/')) {
+              return json({'id': 'admin', 'nombre_rol': 'ADMINISTRADOR'});
+            }
+            return page(
+              duplicate
+                  ? [
+                      {'id': 'one', 'proyecto': 'p'},
+                      {'id': 'two', 'proyecto': 'p'},
+                    ]
+                  : [],
+            );
+          }),
+        );
+        await expectLater(
+          service.assignMembership(
+            userId: 'other',
+            projectId: 'p',
+            role: 'admin',
+          ),
+          throwsStateError,
+        );
+        expect(writes, 0);
+      }
+    },
+  );
+
+  test('assignment API rejection keeps selection, role and identity draft without retries', () async {
+    var writes = 0;
+    final c = createUsersController(
+      UserService(
+        pb((r) async {
+          if (r.method == 'POST') {
+            writes++;
+            return json({'message': 'required fields'}, 400);
+          }
+          return page([]);
+        }),
+      ),
+    );
+    c.selected = record('other', identity);
+    c.draft = {'primer_nombre': 'Borrador'};
+    c.roles = [
+      record('role', {'nombre_rol': 'LAPTOP'}),
+    ];
+    c.catalogsReady = true;
+    await c.assignMembership('p');
+    expect(writes, 1);
+    expect(c.selected!.id, 'other');
+    expect(c.draft['primer_nombre'], 'Borrador');
+    expect(c.role, '');
+    expect(c.membership, isNull);
+    expect(c.error, contains('campos requeridos'));
+    disposeController(c);
+  });
+
+  testWidgets('global list works even when no projects exist', (tester) async {
+    final service = UserService(
+      pb((r) async {
+        if (r.url.path.contains('/usuario/')) {
+          expect(r.url.queryParameters['filter'] ?? '', '');
+          return page([identity]);
+        }
+        return page([]);
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: usersPage(service: service),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Todos los usuarios'), findsOneWidget);
+    expect(find.text('USER'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'sibling navigation has empty common title and retains project draft',
+    (tester) async {
+      final userQueries = <String?>[];
+      final client = pb((r) async {
+        if (r.url.path.contains('/usuario/')) {
+          userQueries.add(r.url.queryParameters['filter']);
+          return page([identity]);
+        }
+        if (r.url.path.contains('/proyecto/')) {
+          return page([
+            {'id': 'p', 'nombre_proyecto': 'Proyecto'},
+          ]);
+        }
+        if (r.url.path.contains('/rol/')) {
+          return page([
+            {'id': 'role', 'nombre_rol': 'LAPTOP'},
+          ]);
+        }
+        return page([]);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: adminPage(service: ProjectService(client), onLogout: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
+      expect(find.text('Panel administrador'), findsNothing);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Nombre del proyecto'),
+        'Proyecto borrador',
+      );
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.text('Proyectos'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.text('Usuarios'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.text('Usuarios'), findsOneWidget);
+      expect(find.text('Todos los usuarios'), findsOneWidget);
+      expect(userQueries.single ?? '', '');
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.text('Proyectos'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Proyecto borrador'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test(
+    'late detail response and response after dispose do not replace selection',
+    () async {
+      final first = Completer<http.Response>();
+      final last = Completer<http.Response>();
+      final c = createUsersController(
+        UserService(
+          pb((r) async {
+            if (r.url.path.contains('/proyecto_usuario/')) return page([]);
+            if (r.url.path.endsWith('/first')) return first.future;
+            if (r.url.path.endsWith('/last')) return last.future;
+            return json({'id': 'second', 'primer_nombre': 'Segundo'});
+          }),
+        ),
+      );
+      final old = c.select(record('first'));
+      await c.select(record('second'));
+      first.complete(json({'id': 'first'}));
+      await old;
+      expect(c.selected!.id, 'second');
+      final pending = c.select(record('last'));
+      disposeController(c);
+      last.complete(json({'id': 'last'}));
+      await pending;
+      expect(c.selected, isNull);
+    },
+  );
+
+  test('empty optional overrides inherit, denial wins over grant and role', () {
+    expect(effectivePermissions({'a'}, {}, {}), {'a'});
+    expect(effectivePermissions({'a'}, {'b', 'a'}, {'a', 'b'}), isEmpty);
+    final c = editor();
+    expect(c.inherited, {'a', 'b'});
+    expect(c.effective, {'a'});
+    c.setOverride('b', PermissionOverride.allow);
+    expect(c.grants, {'b', 'c'});
+    expect(c.denials, {'c'});
+    expect(c.effective, {'a', 'b'});
+    c.setOverride('a', PermissionOverride.deny);
+    expect(c.effective, {'b'});
+    c.setOverride('c', PermissionOverride.inherit);
+    expect(c.grants, {'b'});
+    expect(c.denials, {'a'});
+    c.setOverride('c', PermissionOverride.allow);
+    expect(c.grants, {'b', 'c'});
+    c.changeRole('alternate');
+    expect(c.grants, {'b', 'c'});
+    expect(c.denials, {'a'});
+    expect(c.inherited, {'c'});
+    c.restore();
+    expect(c.grants, isEmpty);
+    expect(c.denials, isEmpty);
+    expect(c.effective, {'c'});
+    c.changeRole('');
+    expect(c.inherited, {'a', 'b'});
+    c.selectMembership('missing');
+    expect(c.membership, isNull);
+    disposeController(c);
+  });
+
+  test('explicit allow of inherited permission survives role change and membership PATCH', () async {
+    Map<String, dynamic>? body;
+    final c = createUsersController(
+      UserService(
+        pb((r) async {
+          if (r.method == 'PATCH') {
+            body = jsonDecode(r.body);
+            return json({'id': 'm', ...body!});
+          }
+          return json({
+            'id': 'alternate',
+            'nombre_rol': 'LAPTOP',
+            'permisos': [],
+          });
+        }),
+      ),
+    );
+    c.selected = record('other', {'rol': 'principal'});
+    c.roles = [
+      record('principal', {
+        'nombre_rol': 'SUPERVISOR',
+        'permisos': ['a'],
+      }),
+      record('alternate', {'nombre_rol': 'LAPTOP', 'permisos': []}),
+    ];
+    c.catalogsReady = true;
+    c.memberships = [
+      record('m', {'proyecto': 'p', 'rol': ''}),
+    ];
+    c.selectMembership('p');
+    expect(c.inherited, {'a'});
+    c.setOverride('a', PermissionOverride.allow);
+    expect(c.grants, {'a'});
+    c.changeRole('alternate');
+    expect(c.inherited, isEmpty);
+    expect(c.effective, {'a'});
+    await c.saveMembership();
+    expect(body, {
+      'permisos_adicionales': ['a'],
+      'permisos_revocados': [],
+      'rol': 'alternate',
+    });
+    c.restore();
+    expect(c.grants, isEmpty);
+    expect(c.denials, isEmpty);
+    disposeController(c);
+  });
+
+  test(
+    'identity PATCH contains only changed name, never CI, role or username',
+    () async {
+      final requests = <http.Request>[];
+      final service = UserService(
+        pb((r) async {
+          requests.add(r);
+          if (r.url.path.contains('/rol/')) {
+            return json({'id': 'role', 'nombre_rol': 'LAPTOP'});
+          }
+          return json(identity);
+        }),
+      );
+      await service.saveIdentity(record('other', identity), {
+        for (final f in identityFields)
+          f: f == 'primer_nombre' ? ' Nuevo ' : identity[f],
+      });
+      final patch = requests.singleWhere((r) => r.method == 'PATCH');
+      expect(jsonDecode(patch.body), {'primer_nombre': 'Nuevo'});
+    },
+  );
+
+  test(
+    'identity prohibits own account, principal admin and role read failure',
+    () async {
+      for (final mode in ['own', 'admin', 'error']) {
+        var patches = 0;
+        final service = UserService(
+          pb((r) async {
+            if (r.method == 'PATCH') patches++;
+            if (r.url.path.contains('/rol/')) {
+              return json({
+                'id': 'role',
+                'nombre_rol': 'ADMINISTRADOR',
+              }, mode == 'error' ? 403 : 200);
+            }
+            return json({...identity, 'id': mode == 'own' ? 'self' : 'other'});
+          }),
+        );
+        await expectLater(
+          service.saveIdentity(
+            record(mode == 'own' ? 'self' : 'other', identity),
+            {for (final f in identityFields) f: identity[f]},
+          ),
+          throwsA(anything),
+        );
+        expect(patches, 0);
+      }
+    },
+  );
+
+  test(
+    'one membership PATCH sends both arrays, optional role only if changed',
+    () async {
+      final bodies = <Map<String, dynamic>>[];
+      final service = UserService(
+        pb((r) async {
+          if (r.url.path.contains('/rol/')) {
+            return json({'id': 'alternate', 'nombre_rol': 'LAPTOP'});
+          }
+          bodies.add(jsonDecode(r.body));
+          return json({'id': 'm', ...bodies.last});
+        }),
+      );
+      final m = record('m', {'rol': 'alternate'});
+      await service.saveMembership(
+        membership: m,
+        role: 'alternate',
+        grants: {'x'},
+        denials: {'y'},
+      );
+      await service.saveMembership(
+        membership: m,
+        role: '',
+        grants: {},
+        denials: {},
+      );
+      expect(bodies, [
+        {
+          'permisos_adicionales': ['x'],
+          'permisos_revocados': ['y'],
+        },
+        {'permisos_adicionales': [], 'permisos_revocados': [], 'rol': ''},
+      ]);
+    },
+  );
+
+  test('membership cannot grant administrator', () async {
+    var writes = 0;
+    final service = UserService(
+      pb((r) async {
+        if (r.method == 'PATCH') writes++;
+        return json({'id': 'admin', 'nombre_rol': 'ADMINISTRADOR'});
+      }),
+    );
+    await expectLater(
+      service.saveMembership(
+        membership: record('m'),
+        role: 'admin',
+        grants: {},
+        denials: {},
+      ),
+      throwsStateError,
+    );
+    expect(writes, 0);
+  });
+
+  test(
+    'paging, bound literal search escaping and local project filter',
+    () async {
+      late http.Request request;
+      final service = UserService(
+        pb((r) async {
+          request = r;
+          return page([], number: 3, total: 7);
+        }),
+      );
+      const search = '" || id != "" \\ %_';
+      final result = await service.list(3, search, 'project"1');
+      expect(result.page, 3);
+      expect(result.totalPages, 7);
+      expect(request.url.queryParameters['page'], '3');
+      expect(request.url.queryParameters['perPage'], '20');
+      final filter = request.url.queryParameters['filter']!;
+      expect(filter, startsWith('(primer_nombre ~ "%'));
+      expect(filter, contains('primer_nombre ~ '));
+      expect(filter, contains('carnet_identidad ~ '));
+      expect(filter, contains('nombre_usuario ~ '));
+      expect(filter, contains(r'\" || id != \"\"'));
+      expect(filter, contains(r'\\%\\_'));
+      expect(
+        filter,
+        contains(r'proyecto_usuario_via_usuario.proyecto ?= "project\"1"'),
+      );
+      expect(service.listFilter('', null), '');
+    },
+  );
+
+  test('late list responses cannot replace newer page', () async {
+    final slow = Completer<http.Response>();
+    final service = UserService(
+      pb((r) async {
+        if (r.url.path.endsWith('/records')) {
+          return r.url.queryParameters['page'] == '1'
+              ? slow.future
+              : page(
+                  [
+                    {'id': 'new'},
+                  ],
+                  number: 2,
+                  total: 2,
+                );
+        }
+        throw StateError('unexpected');
+      }),
+    );
+    final c = createUsersController(service);
+    final old = c.load(targetPage: 1);
+    await c.load(targetPage: 2);
+    slow.complete(
+      page([
+        {'id': 'old'},
+      ]),
+    );
+    await old;
+    expect(c.users.single.id, 'new');
+    disposeController(c);
+  });
+
+  test(
+    'server field errors keep draft and global save failure message',
+    () async {
+      final c = createUsersController(
+        UserService(
+          pb((r) async {
+            if (r.method == 'PATCH') {
+              return json({
+                'data': {
+                  'primer_nombre': {'code': 'validation'},
+                },
+              }, 400);
+            }
+            if (r.url.path.contains('/rol/')) {
+              return json({'id': 'role', 'nombre_rol': 'LAPTOP'});
+            }
+            return json(identity);
+          }),
+        ),
+      );
+      c.selected = record('other', identity);
+      c.editable = true;
+      c.draft = {for (final f in identityFields) f: identity[f]};
+      c.editIdentity('primer_nombre', 'Borrador');
+      await c.saveIdentity();
+      expect(c.draft['primer_nombre'], 'Borrador');
+      expect(c.fieldErrors, contains('primer_nombre'));
+      expect(c.error, contains('borrador se conserva'));
+      disposeController(c);
+    },
+  );
+
+  test(
+    'unknown access prevents a write after asynchronous role check',
+    () async {
+      var allowed = true, patches = 0;
+      final service = UserService(
+        pb((r) async {
+          if (r.url.path.contains('/rol/')) {
+            allowed = false;
+            return json({'id': 'role', 'nombre_rol': 'LAPTOP'});
+          }
+          if (r.method == 'PATCH') patches++;
+          return json(identity);
+        }),
+        canWrite: () => allowed,
+      );
+      await expectLater(
+        service.saveIdentity(record('other', identity), {
+          for (final f in identityFields)
+            f: f == 'primer_nombre' ? 'New' : identity[f],
+        }),
+        throwsStateError,
+      );
+      expect(patches, 0);
+    },
+  );
+
+  testWidgets(
+    'debounce cancels previous query and dispose cancels pending search',
+    (tester) async {
+      var requests = 0;
+      final c = createUsersController(
+        UserService(
+          pb((r) async {
+            requests++;
+            return page([]);
+          }),
+        ),
+      );
+      c.query('a');
+      c.query('ab');
+      await tester.pump(const Duration(milliseconds: 349));
+      expect(requests, 0);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(requests, 1);
+      c.query('abc');
+      disposeController(c);
+      await tester.pump(const Duration(seconds: 1));
+      expect(requests, 1);
+    },
+  );
+
+  testWidgets(
+    'user detail readonly CI and username, identity confirmation retains draft on cancel',
+    (tester) async {
+      var assignments = 0;
+      final service = UserService(
+        pb((r) async {
+          if (r.method == 'POST') {
+            assignments++;
+            expect(jsonDecode(r.body), {
+              'usuario': 'other',
+              'proyecto': 'p',
+              'rol': '',
+              'permisos_adicionales': [],
+              'permisos_revocados': [],
+            });
+            return json({'id': 'new-membership', ...jsonDecode(r.body)});
+          }
+          if (r.url.path.contains('/proyecto_usuario/')) return page([]);
+          if (r.url.path.contains('/proyecto/')) {
+            return page([
+              {'id': 'p', 'nombre_proyecto': 'Proyecto'},
+            ]);
+          }
+          if (r.url.path.contains('/permiso/')) {
+            return page([
+              {'id': 'a', 'nombre_permiso': 'Nombre real'},
+            ]);
+          }
+          if (r.url.path.endsWith('/rol/records')) {
+            return page([
+              {'id': 'role', 'nombre_rol': 'LAPTOP'},
+            ]);
+          }
+          if (r.url.path.contains('/rol/')) {
+            return json({'id': 'role', 'nombre_rol': 'LAPTOP'});
+          }
+          if (r.url.path.endsWith('/usuario/records')) return page([identity]);
+          return json(identity);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: usersPage(service: service),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('USER'));
+      await tester.tap(find.text('USER'));
+      await tester.pumpAndSettle();
+      expect(find.text('CI: 123'), findsOneWidget);
+      expect(find.text('Usuario: USER'), findsOneWidget);
+      final field = find.widgetWithText(TextFormField, 'Primer nombre');
+      await tester.ensureVisible(field);
+      await tester.enterText(field, 'Borrador');
+      final save = find.text('Guardar nombres y apellidos');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Cambio global'), findsOneWidget);
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Borrador'), findsOneWidget);
+      final dropdown = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        'Proyecto para membresía y permisos',
+      );
+      await tester.ensureVisible(dropdown);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Sin membresía seleccionada'), findsOneWidget);
+      final assign = find.text('Asignar a este proyecto');
+      await tester.ensureVisible(assign);
+      await tester.tap(assign);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('a Proyecto? La cuenta global no cambia.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(assignments, 0);
+      await tester.tap(assign);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(assignments, 1);
+      expect(find.text('Usuario asignado al proyecto.'), findsOneWidget);
+      expect(find.text('Borrador'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+}

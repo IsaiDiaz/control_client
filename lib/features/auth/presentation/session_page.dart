@@ -6,11 +6,13 @@ class SessionPage extends StatelessWidget {
     required this.onLogout,
     this.projectName,
     this.role,
+    this.permissions,
   });
 
   final VoidCallback onLogout;
   final String? projectName;
   final String? role;
+  final Set<String>? permissions;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -43,6 +45,8 @@ class SessionPage extends StatelessWidget {
                   ),
                   if (projectName != null) Text('Proyecto: $projectName'),
                   if (role != null) Text('Rol: $role'),
+                  if (permissions != null)
+                    Text('Permisos efectivos: ${permissions!.length}'),
                   const SizedBox(height: 16),
                   TextButton(
                     onPressed: onLogout,

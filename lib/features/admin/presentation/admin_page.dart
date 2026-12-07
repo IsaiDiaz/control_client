@@ -1,21 +1,37 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/app_providers.dart';
+import '../../../shared/widgets/mosaic_loader.dart';
 
 import '../application/admin_controller.dart';
 import '../data/project_service.dart';
+import 'users_page.dart';
 
-class AdminPage extends StatefulWidget {
-  const AdminPage({super.key, required this.service, required this.onLogout});
+class AdminPage extends ConsumerStatefulWidget {
+  const AdminPage({super.key, required this.session, required this.onLogout});
 
-  final ProjectService service;
+  final SessionKey session;
   final VoidCallback onLogout;
 
   @override
-  State<AdminPage> createState() => _AdminPageState();
+  ConsumerState<AdminPage> createState() => _AdminPageState();
 }
 
-class _AdminPageState extends State<AdminPage> {
-  late final _controller = AdminController(widget.service)..reload();
+class _AdminPageState extends ConsumerState<AdminPage> {
+  AdminController get _controller =>
+      ref.read(adminProvider(widget.session).notifier);
   final _form = GlobalKey<FormState>();
+  bool _users = false;
+  bool _visitedUsers = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) _controller.reload();
+    });
+  }
 
   Future<bool> _confirmChange(String previousName) async {
     if (!mounted) return false;
@@ -33,7 +49,14 @@ class _AdminPageState extends State<AdminPage> {
                 child: const Text('Cancelar'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: () => Navigator.pop(
+                  context,
+                  ref
+                          .read(projectServiceProvider(widget.session))
+                          .canWrite
+                          ?.call() ??
+                      true,
+                ),
                 child: const Text('Cambiar'),
               ),
             ],
@@ -43,119 +66,138 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _controller,
-    builder: (context, _) {
-      final controller = _controller;
-      final colors = Theme.of(context).colorScheme;
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Panel administrador'),
-          backgroundColor: colors.primary,
-          foregroundColor: colors.onPrimary,
-          actions: [
-            IconButton(
-              tooltip: 'Cerrar sesión',
-              onPressed: widget.onLogout,
-              icon: const Icon(Icons.logout),
-            ),
-          ],
-        ),
-        drawer: Drawer(
-          child: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('Control · ADMINISTRADOR'),
+  Widget build(BuildContext context) {
+    ref.watch(adminProvider(widget.session));
+    final controller = _controller;
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: colors.primary,
+        foregroundColor: colors.onPrimary,
+        actions: [
+          IconButton(
+            tooltip: 'Cerrar sesión',
+            onPressed: widget.onLogout,
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+      drawer: Drawer(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Control · ADMINISTRADOR',
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-                ListTile(
-                  selected: true,
-                  leading: const Icon(Icons.admin_panel_settings_outlined),
-                  title: const Text('Panel administrador'),
-                  onTap: () => Navigator.pop(context),
-                ),
-              ],
-            ),
+              ),
+              ListTile(
+                selected: !_users,
+                leading: const Icon(Icons.admin_panel_settings_outlined),
+                title: const Text('Proyectos'),
+                onTap: () {
+                  Navigator.pop(context);
+                  setState(() => _users = false);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.people_outline),
+                title: const Text('Usuarios'),
+                selected: _users,
+                onTap: () {
+                  Navigator.pop(context);
+                  setState(() {
+                    _users = true;
+                    _visitedUsers = true;
+                  });
+                },
+              ),
+            ],
           ),
         ),
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1100),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Proyectos',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Administra la configuración. La selección es local y no cambia el proyecto activo.',
-                    ),
-                    const SizedBox(height: 24),
-                    if (controller.busy) const LinearProgressIndicator(),
-                    if (controller.error != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            controller.error!,
-                            style: TextStyle(color: colors.error),
+      ),
+      body: IndexedStack(
+        index: _users ? 1 : 0,
+        children: [
+          SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1100),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Proyectos',
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Administra la configuración. La selección es local y no cambia el proyecto activo.',
+                      ),
+                      const SizedBox(height: 24),
+                      if (controller.busy) const Center(child: MosaicLoader()),
+                      if (controller.error != null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              controller.error!,
+                              style: TextStyle(color: colors.error),
+                            ),
                           ),
                         ),
-                      ),
-                    if (controller.message != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(controller.message!),
+                      if (controller.message != null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(controller.message!),
+                          ),
                         ),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final list = _projectList();
+                          final editor = _editor();
+                          return constraints.maxWidth >= 800
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: list),
+                                    const SizedBox(width: 24),
+                                    Expanded(child: editor),
+                                  ],
+                                )
+                              : Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    list,
+                                    const SizedBox(height: 24),
+                                    editor,
+                                  ],
+                                );
+                        },
                       ),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final list = _projectList();
-                        final editor = _editor();
-                        return constraints.maxWidth >= 800
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(child: list),
-                                  const SizedBox(width: 24),
-                                  Expanded(child: editor),
-                                ],
-                              )
-                            : Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  list,
-                                  const SizedBox(height: 24),
-                                  editor,
-                                ],
-                              );
-                      },
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-    },
-  );
+          if (_visitedUsers)
+            UsersPage(session: widget.session)
+          else
+            const SizedBox.shrink(),
+        ],
+      ),
+    );
+  }
 
   Widget _projectList() => Card(
     child: Padding(

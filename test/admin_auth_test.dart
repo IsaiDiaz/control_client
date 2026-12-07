@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:control_client/core/app_platform.dart';
-import 'package:control_client/features/auth/application/login_controller.dart';
+
+import 'support/provider_harness.dart';
+
 import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:control_client/features/auth/presentation/session_page.dart';
 import 'package:flutter/material.dart';
@@ -105,7 +107,7 @@ void main() {
   });
 
   test('controller explains when no active project is available', () async {
-    final controller = LoginController(
+    final controller = createLoginController(
       AuthService(_client([], principal: 'LAPTOP')),
       AppPlatform.windowsDesktop,
     );
@@ -115,7 +117,7 @@ void main() {
       controller.error,
       'No estás asignado a ningún proyecto. Por el momento no puedes iniciar sesión.',
     );
-    controller.dispose();
+    disposeController(controller);
   });
 
   test(
@@ -129,7 +131,7 @@ void main() {
         _client([], principal: 'LAPTOP', projects: 1, membershipStatus: 403),
         _client([], principal: '', projects: 1),
       ]) {
-        final controller = LoginController(
+        final controller = createLoginController(
           AuthService(client),
           AppPlatform.windowsDesktop,
         );
@@ -139,7 +141,7 @@ void main() {
           controller.error,
           'No se pudo iniciar sesión. Inténtalo de nuevo.',
         );
-        controller.dispose();
+        disposeController(controller);
       }
     },
   );
@@ -147,7 +149,7 @@ void main() {
   test(
     'controller still admits principal fallback without membership',
     () async {
-      final controller = LoginController(
+      final controller = createLoginController(
         AuthService(_client([], principal: 'LAPTOP', projects: 1)),
         AppPlatform.windowsDesktop,
       );
@@ -156,7 +158,7 @@ void main() {
       expect(controller.activeRole, 'LAPTOP');
       expect(controller.activeProjectName, 'Test');
       expect(controller.error, isNull);
-      controller.dispose();
+      disposeController(controller);
     },
   );
 
@@ -211,7 +213,7 @@ void main() {
     ]) {
       for (final loopback in [true, false]) {
         final client = _client([], loopback: loopback);
-        final controller = LoginController(AuthService(client), platform);
+        final controller = createLoginController(AuthService(client), platform);
         await controller.login('admin', 'secret');
         expect(controller.signedIn, loopback);
         expect(controller.activeProjectName, isNull);
@@ -221,7 +223,7 @@ void main() {
           expect(controller.error, contains('PC anfitrión'));
         }
         expect(client.baseURL, 'http://example.test');
-        controller.dispose();
+        disposeController(controller);
       }
     }
   });

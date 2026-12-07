@@ -2,37 +2,28 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app.dart';
 import '../../../core/app_platform.dart';
-import '../../admin/data/project_service.dart';
-import '../../admin/presentation/admin_page.dart';
+import '../../../shared/widgets/mosaic_loader.dart';
 import '../application/login_controller.dart';
-import '../data/auth_service.dart';
-import 'session_page.dart';
+import 'access_page.dart';
 
-class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, required this.service});
-
-  final AuthService service;
+class LoginPage extends ConsumerStatefulWidget {
+  const LoginPage({super.key});
 
   @override
-  State<LoginPage> createState() => _LoginPageState();
+  ConsumerState<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> {
+class _LoginPageState extends ConsumerState<LoginPage> {
   final _form = GlobalKey<FormState>();
   final _identity = TextEditingController();
   final _password = TextEditingController();
-  late LoginController _controller;
+  LoginController get _controller => ref.read(loginProvider.notifier);
   bool _usernameEdited = false;
   bool? _isAndroid;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = LoginController(widget.service, AppPlatform.unsupported);
-  }
 
   @override
   void didChangeDependencies() {
@@ -41,10 +32,6 @@ class _LoginPageState extends State<LoginPage> {
     final isAndroid = platform == AppPlatform.androidMobile;
     if (_isAndroid != isAndroid) {
       _isAndroid = isAndroid;
-      _controller.removeListener(_refresh);
-      _controller.dispose();
-      _controller = LoginController(widget.service, platform);
-      _controller.addListener(_refresh);
       if (isAndroid) {
         _controller.restoreUsername(
           (value) => _identity.text = value,
@@ -54,16 +41,10 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  void _refresh() {
-    if (mounted) setState(() {});
-  }
-
   @override
   void dispose() {
     _identity.dispose();
     _password.dispose();
-    _controller.removeListener(_refresh);
-    _controller.dispose();
     super.dispose();
   }
 
@@ -75,23 +56,17 @@ class _LoginPageState extends State<LoginPage> {
     if (!_form.currentState!.validate()) return;
     await _controller.login(_identity.text, _password.text);
     if (mounted && _controller.signedIn) _password.clear();
-    if (!mounted && _controller.signedIn) _controller.abandonLogin();
   }
 
   @override
   Widget build(BuildContext context) {
+    final login = ref.watch(loginProvider);
     final unsupported = AppPlatformScope.of(context) == AppPlatform.unsupported;
     if (_controller.signedIn) {
-      if (_controller.activeRole == 'ADMINISTRADOR') {
-        return AdminPage(
-          service: ProjectService(widget.service.client),
-          onLogout: _controller.logout,
-        );
-      }
-      return SessionPage(
+      return AccessPage(
+        key: ValueKey(login.session),
+        session: login.session!,
         onLogout: _controller.logout,
-        projectName: _controller.activeProjectName,
-        role: _controller.activeRole,
       );
     }
     return Scaffold(
@@ -132,8 +107,7 @@ class _LoginPageState extends State<LoginPage> {
                           const SizedBox(height: 16),
                           Text(
                             'Iniciar sesión',
-                            style: Theme.of(context).textTheme.headlineSmall
-                                ?.copyWith(fontWeight: FontWeight.w800),
+                            style: Theme.of(context).textTheme.headlineSmall,
                           ),
                           const SizedBox(height: 24),
                           if (unsupported) ...[
@@ -242,10 +216,8 @@ class _IdentityPanel extends StatelessWidget {
             children: [
               Text(
                 'Control',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                ),
+                style: Theme.of(context).textTheme.headlineMedium
+                    ?.copyWith(color: Colors.white),
               ),
               const SizedBox(height: 12),
               Text(
@@ -273,12 +245,7 @@ class _BlockMosaic extends StatefulWidget {
 }
 
 class _BlockMosaicState extends State<_BlockMosaic> {
-  static const _colors = [
-    Color(0xFFFFFFFF),
-    Color(0xFFE6BD36),
-    Color(0xFFC43B42),
-    Color(0xFFF5F3ED),
-  ];
+  static const _colors = mosaicColors;
   final _random = math.Random();
   late List<Color> _blockColors = _newColors(widget.columns * 3);
   Timer? _timer;

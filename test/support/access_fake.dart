@@ -1,0 +1,57 @@
+import 'package:control_client/features/auth/data/access_service.dart';
+import 'package:control_client/features/auth/data/auth_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:pocketbase/pocketbase.dart';
+
+class FakeAccessService extends AccessService {
+  FakeAccessService(super.client);
+  final callbacks = <String, VoidCallback>{};
+  final filters = <String, String?>{};
+  final removed = <String>[];
+  VoidCallback? disconnected;
+  bool online = true, failWatch = false, failRead = false;
+  Future<AccessSnapshot> Function()? reader;
+  int reads = 0;
+  @override
+  bool get connected => online;
+  @override
+  void onDisconnect(VoidCallback callback) => disconnected = callback;
+  @override
+  void close() => disconnected = null;
+  @override
+  Future<AccessSnapshot> read({
+    Future<void> Function(RecordModel user, RecordModel principal)?
+    onPrincipalVerified,
+  }) async {
+    reads++;
+    if (failRead) throw StateError('Read denied');
+    if (reader == null) {
+      return super.read(onPrincipalVerified: onPrincipalVerified);
+    }
+    final result = await reader!();
+    await onPrincipalVerified?.call(result.user, result.principalRole);
+    return result;
+  }
+
+  @override
+  Future<UnsubscribeFunc> watch(
+    String topic,
+    VoidCallback callback, {
+    String? filter,
+  }) async {
+    if (failWatch) throw StateError('Subscription denied');
+    callbacks[topic] = callback;
+    filters[topic] = filter;
+    return () async {
+      removed.add(topic);
+      if (callbacks[topic] == callback) callbacks.remove(topic);
+    };
+  }
+}
+
+class RealtimeTestAuth extends AuthService {
+  RealtimeTestAuth(super.client);
+  late final access = FakeAccessService(client);
+  @override
+  AccessService createAccessService() => access;
+}

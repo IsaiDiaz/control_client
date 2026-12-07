@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:control_client/features/health/data/health_service.dart';
 import 'package:control_client/features/health/presentation/pages/health_page.dart';
 import 'package:flutter/material.dart';
+import 'package:control_client/shared/widgets/mosaic_loader.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -54,7 +55,7 @@ void main() {
       'http://localhost:8090',
     );
     await tester.pumpWidget(MaterialApp(home: HealthPage(service: service)));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(MosaicLoader), findsOneWidget);
     response.complete(http.Response('{"message":"OK","data":{}}', 200));
     await tester.pumpAndSettle();
     expect(find.text('OK'), findsOneWidget);

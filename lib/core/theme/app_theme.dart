@@ -15,6 +15,14 @@ final appTheme = ThemeData(
   ),
   scaffoldBackgroundColor: const Color(0xFFF5F3ED),
   fontFamily: 'Roboto',
+  textTheme: const TextTheme(
+    headlineLarge: TextStyle(fontWeight: FontWeight.bold),
+    headlineMedium: TextStyle(fontWeight: FontWeight.bold),
+    headlineSmall: TextStyle(fontWeight: FontWeight.bold),
+    titleLarge: TextStyle(fontWeight: FontWeight.bold),
+    titleMedium: TextStyle(fontWeight: FontWeight.bold),
+    titleSmall: TextStyle(fontWeight: FontWeight.bold),
+  ),
   cardTheme: CardThemeData(
     color: Colors.white,
     elevation: 0,

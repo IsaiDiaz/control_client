@@ -2,9 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 class ProjectService {
-  ProjectService(this.client);
+  ProjectService(this.client, {this.canWrite});
 
   final PocketBase client;
+  final bool Function()? canWrite;
   static const colors = ['AMARILLO', 'VERDE', 'CELESTE', 'ROSADO'];
 
   static String? validateName(String? value) {
@@ -61,6 +62,9 @@ class ProjectService {
       debugPrint('[project] $operation start id=${id ?? 'new'}');
     }
     try {
+      if (canWrite != null && !canWrite!()) {
+        throw StateError('Access unknown or revoked');
+      }
       for (final error in [
         validateName(name),
         validateColor(color),

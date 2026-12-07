@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
+import 'access_service.dart';
+
 enum AuthFailure {
   credentials,
   network,
@@ -40,25 +42,33 @@ class AuthService {
   AuthService(this.client);
 
   final PocketBase client;
+  AccessService createAccessService() => AccessService(client);
+  bool principalAdministrator = false;
   Future<bool> get isLoopbackHost async {
-    var originalBaseURL = client.baseURL; // Store the original baseURL
+    if (kDebugMode) debugPrint('[auth] Host check start');
     try {
-      client.baseURL = 'http://localhost:8090';
-      final response = await client.send('/api/health');
-      return response['code'] == 200;
-    } catch (_) {
+      // Changing the session client's baseURL clears its auth store in SDK 0.26.
+      final health = PocketBase(
+        'http://localhost:8090',
+        httpClientFactory: client.httpClientFactory,
+      );
+      final response = await health.send('/api/health');
+      final available = response['code'] == 200;
+      if (kDebugMode) debugPrint('[auth] Host check result=$available');
+      return available;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('[auth] Host check error type=${error.runtimeType}');
+      }
       return false;
-    }
-    //once verified that localhost is reachable, reset the baseURL to the original value
-    finally {
-      client.baseURL = originalBaseURL;
     }
   }
 
   Future<(ActiveProject?, String)> resolveProjectRole() async {
+    principalAdministrator = false;
     final user = client.authStore.record;
     if (user == null) {
-      debugPrint('[auth] No authenticated user');
+      if (kDebugMode) debugPrint('[auth] No authenticated user');
       throw AuthFailure.other;
     }
     final principalRoleId = user.data['rol'] as String?;
@@ -72,55 +82,53 @@ class AuthService {
         principalRoleError = error;
       }
       if (principalRole?.data['nombre_rol'] == 'ADMINISTRADOR') {
+        principalAdministrator = true;
         return (null, 'ADMINISTRADOR');
       }
     }
-    debugPrint('[auth] Resolving active project for userId=${user.id}');
+    if (kDebugMode) debugPrint('[auth] Resolving active project');
     final projects = await client
         .collection('proyecto')
         .getFullList(filter: 'proyecto_actual = true');
-    debugPrint(
-      '[auth] Active project resolution count=${projects.length} ids=${projects.map((project) => project.id).toList()}',
-    );
+    if (kDebugMode) {
+      debugPrint('[auth] Active project count=${projects.length}');
+    }
     if (projects.isEmpty && principalRoleError != null) {
       throw principalRoleError;
     }
     final activeProject = requireSingleActiveProject(projects);
-    debugPrint('[auth] Active project id=${activeProject.id}');
     final memberships = await client
         .collection('proyecto_usuario')
         .getFullList(
-          filter: 'usuario = "${user.id}" && proyecto = "${activeProject.id}"',
+          filter: client.filter('usuario = {:user} && proyecto = {:project}', {
+            'user': user.id,
+            'project': activeProject.id,
+          }),
         );
-    debugPrint(
-      '[auth] Membership resolution count=${memberships.length} ids=${memberships.map((membership) => membership.id).toList()}',
-    );
+    if (kDebugMode) debugPrint('[auth] Membership count=${memberships.length}');
     final roleId = resolveRoleId(user, memberships);
-    debugPrint('[auth] Resolved role id=$roleId');
     if (roleId == null || roleId.isEmpty) throw AuthFailure.other;
     final role = roleId == principalRoleId && principalRole != null
         ? principalRole
         : await client.collection('rol').getOne(roleId);
     final roleName = role.data['nombre_rol'];
     if (roleName is! String || roleName.isEmpty) throw AuthFailure.other;
-    debugPrint('[auth] Resolved role name=$roleName');
+    // A membership must never grant global administrator authority or login.
+    if (roleName == 'ADMINISTRADOR') throw AuthFailure.other;
+    if (kDebugMode) debugPrint('[auth] Role resolution success');
     return (activeProject, roleName);
   }
 
   Future<void> login(String identity, String password) async {
     final username = identity.trim().toUpperCase();
-    debugPrint(
-      '[auth] Login start baseURL=${client.baseURL} username=$username',
-    );
+    if (kDebugMode) debugPrint('[auth] Login start');
     try {
       await client.collection('usuario').authWithPassword(username, password);
-      debugPrint(
-        '[auth] Login success baseURL=${client.baseURL} username=$username',
-      );
+      if (kDebugMode) debugPrint('[auth] Login success');
     } on ClientException catch (error) {
-      debugPrint(
-        '[auth] Login failure baseURL=${client.baseURL} username=$username statusCode=${error.statusCode} response=${{'message': error.response['message'], 'code': error.response['code'], 'data': error.response['data']}}',
-      );
+      if (kDebugMode) {
+        debugPrint('[auth] Login failure status=${error.statusCode}');
+      }
       if (error.statusCode == 0) throw AuthFailure.network;
       if (error.statusCode == 400) throw AuthFailure.credentials;
       if (error.statusCode == 423 &&
@@ -139,7 +147,10 @@ class AuthService {
     }
   }
 
-  void logout() => client.authStore.clear();
+  void logout() {
+    principalAdministrator = false;
+    client.authStore.clear();
+  }
 }
 
 class AccountLockedFailure implements Exception {
