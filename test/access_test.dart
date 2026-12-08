@@ -5,6 +5,7 @@ import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
 import 'package:control_client/features/auth/data/access_service.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
+import 'package:control_client/features/auth/presentation/access_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -91,6 +92,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(AdminPage), findsOneWidget);
+      expect(find.byType(AccessPage), findsOneWidget);
+      expect(
+        tester.getRect(find.byType(AdminPage)).top,
+        tester.getRect(find.byType(AccessPage)).top,
+      );
+      expect(find.text('Verificando acceso…'), findsNothing);
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Nombre del proyecto'),
         'Conservar borrador',
@@ -110,6 +117,8 @@ void main() {
             .first,
       );
       expect(blocked.absorbing, true);
+      expect(find.text('Reintentar'), findsOneWidget);
+      expect(find.text('Cerrar sesión'), findsWidgets);
       offline = false;
       admin = false;
       auth.access.callbacks['usuario/self']!();
@@ -433,6 +442,31 @@ void main() {
       expect(find.byType(AdminPage), findsOneWidget);
       final name = find.widgetWithText(TextFormField, 'Nombre del proyecto');
       await tester.enterText(name, 'Borrador de proyecto');
+      final top = tester.getRect(find.byType(AdminPage)).top;
+      final pending = Completer<AccessSnapshot>();
+      auth.access.reader = () => pending.future;
+      auth.access.callbacks['usuario/self']!();
+      await tester.pump();
+      expect(find.byType(AdminPage), findsOneWidget);
+      expect(find.text('Borrador de proyecto'), findsOneWidget);
+      expect(tester.getRect(find.byType(AdminPage)).top, top);
+      expect(
+        tester
+            .widget<AbsorbPointer>(
+              find
+                  .ancestor(
+                    of: find.byType(AdminPage),
+                    matching: find.byType(AbsorbPointer),
+                  )
+                  .first,
+            )
+            .absorbing,
+        true,
+      );
+      pending.complete(current);
+      auth.access.reader = () async => current;
+      await tester.pumpAndSettle();
+      expect(find.text('Borrador de proyecto'), findsOneWidget);
       auth.access.online = false;
       auth.access.disconnected!();
       await tester.pumpAndSettle();

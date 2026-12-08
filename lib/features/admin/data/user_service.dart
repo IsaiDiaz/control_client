@@ -8,6 +8,24 @@ const identityFields = [
   'segundo_apellido',
 ];
 
+class UnverifiedUserCreation implements Exception {
+  UnverifiedUserCreation(this.username);
+  final String username;
+}
+
+String initialUsername(Map<String, String> names, Set<String> taken) {
+  final base =
+      '${names['primer_nombre']!.trim().toUpperCase()}.'
+      '${names['primer_apellido']!.trim()[0].toUpperCase()}'
+      '${names['segundo_apellido']!.trim()[0].toUpperCase()}';
+  if (!taken.contains(base)) return base;
+  var suffix = 2;
+  while (taken.contains('$base$suffix')) {
+    suffix++;
+  }
+  return '$base$suffix';
+}
+
 Set<String> relationIds(RecordModel? record, String field) =>
     record == null ? {} : record.getListValue<String>(field).toSet();
 
@@ -41,46 +59,91 @@ class UserService {
     }
   }
 
-  String listFilter(String search, String? projectId) {
-    final filters = <String>[];
-    if (search.isNotEmpty) {
-      // PB LIKE treats % and _ as wildcards, even inside bound strings.
-      final literal = search
-          .replaceAll(r'\', r'\\')
-          .replaceAll('%', r'\%')
-          .replaceAll('_', r'\_');
-      filters.add(
-        client.filter(
-          '(${[...identityFields, 'carnet_identidad', 'nombre_usuario'].map((f) => '$f ~ {:q}').join(' || ')})',
-          {'q': '%$literal%'},
-        ),
-      );
-    }
-    if (projectId != null) {
-      filters.add(
-        client.filter('proyecto_usuario_via_usuario.proyecto ?= {:project}', {
-          'project': projectId,
-        }),
-      );
-    }
-    return filters.join(' && ');
-  }
-
-  Future<ResultList<RecordModel>> list(
-    int page,
-    String search,
-    String? project,
-  ) => _run(
+  Future<List<RecordModel>> listAll() => _run(
     'List',
-    () => client
-        .collection('usuario')
-        .getList(
-          page: page,
-          perPage: 20,
-          sort: 'nombre_usuario,id',
-          filter: listFilter(search, project),
-        ),
+    () => client.collection('usuario').getFullList(sort: 'nombre_usuario,id'),
   );
+
+  Future<RecordModel> createGlobal({
+    required Map<String, String> names,
+    required String ci,
+    required String role,
+    required String password,
+    required String passwordConfirm,
+  }) => _run('Create global', () async {
+    _requireAccess();
+    final normalized = <String, String>{};
+    for (final field in identityFields) {
+      final value = (names[field] ?? '').trim().toUpperCase();
+      if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
+        throw FormatException('Revisa los nombres y apellidos.');
+      }
+      normalized[field] = value;
+    }
+    if (ci.trim().isEmpty || ci.length > 100) {
+      throw FormatException('Revisa el CI.');
+    }
+    if (password.length < 8 ||
+        password.length > 71 ||
+        password != passwordConfirm ||
+        (ci.length >= 8 && ci.length <= 71 && password != ci)) {
+      throw FormatException('Revisa la contraseña inicial.');
+    }
+    if (role.isEmpty) throw FormatException('Selecciona un rol principal.');
+    final selected = await client.collection('rol').getOne(role);
+    if (selected.getStringValue('nombre_rol').isEmpty ||
+        selected.getStringValue('nombre_rol').toUpperCase() ==
+            'ADMINISTRADOR') {
+      throw StateError('Rol principal no permitido.');
+    }
+    final existing = await listAll();
+    final taken = existing
+        .map((u) => u.getStringValue('nombre_usuario'))
+        .toSet();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final username = initialUsername(normalized, taken);
+      if (username.length > 100) {
+        throw FormatException(
+          'El nombre de usuario generado supera 100 caracteres.',
+        );
+      }
+      _requireAccess();
+      try {
+        return await client
+            .collection('usuario')
+            .create(
+              body: {
+                ...normalized,
+                'carnet_identidad': ci,
+                'nombre_usuario': username,
+                'rol': role,
+                'password': password,
+                'passwordConfirm': passwordConfirm,
+              },
+            );
+      } on ClientException catch (e) {
+        final data = e.response['data'];
+        final field = data is Map ? data['nombre_usuario'] : null;
+        // Only a 400 uniqueness rejection proves this POST was not committed.
+        if (e.statusCode == 400 &&
+            field is Map &&
+            field['code'] == 'validation_not_unique') {
+          taken.add(username);
+          continue;
+        }
+        if (e.statusCode < 400 ||
+            e.statusCode >= 500 ||
+            e.statusCode == 408 ||
+            e.statusCode == 429) {
+          throw UnverifiedUserCreation(username);
+        }
+        rethrow;
+      } catch (_) {
+        throw UnverifiedUserCreation(username);
+      }
+    }
+    throw StateError('No se pudo reservar un nombre de usuario.');
+  });
 
   Future<List<RecordModel>> catalog(String collection) => _run(
     'Catalog $collection',
@@ -94,6 +157,22 @@ class UserService {
         .getFullList(
           filter: client.filter('usuario = {:user}', {'user': userId}),
         ),
+  );
+
+  Future<List<RecordModel>> projectAssignments(String projectId) => _run(
+    'Project assignments',
+    () => client
+        .collection('proyecto_usuario')
+        .getFullList(
+          filter: client.filter('proyecto = {:project}', {
+            'project': projectId,
+          }),
+        ),
+  );
+
+  Future<List<RecordModel>> allAssignments() => _run(
+    'All assignments',
+    () => client.collection('proyecto_usuario').getFullList(),
   );
 
   Future<RecordModel> user(String id) =>
@@ -187,6 +266,9 @@ class UserService {
             'rol': role,
             'permisos_adicionales': <String>[],
             'permisos_revocados': <String>[],
+            'habilitado': true,
+            'incluido': true,
+            'disponible': true,
           },
         );
     return (created, true);

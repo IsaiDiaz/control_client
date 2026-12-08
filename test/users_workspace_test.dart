@@ -3,12 +3,11 @@ import 'dart:convert';
 import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
-import 'package:control_client/features/admin/presentation/user_preview_dialog.dart';
 import 'package:control_client/features/admin/presentation/users_directory.dart';
+import 'package:control_client/shared/widgets/mosaic_mark.dart';
 
 import 'support/provider_harness.dart';
 
-import 'package:control_client/shared/widgets/cube_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,43 +28,70 @@ const _roles = [
   },
   {'id': 'admin', 'nombre_rol': 'ADMINISTRADOR', 'permisos': []},
 ];
-final _users = List.generate(
-  20,
-  (i) => {
-    'id': 'user$i',
-    'nombre_usuario': 'USER${(i + 1).toString().padLeft(2, '0')}',
-    'primer_nombre': 'Nombre$i',
-    'segundo_nombre': 'Segundo nombre',
-    'primer_apellido': 'Apellido compuesto$i',
-    'segundo_apellido': 'Segundo apellido',
-    'carnet_identidad': i < 2 ? '12345678' : 'CI${i}123456',
-    'rol': i < 10 ? 'laptop' : 'supervisor',
-    'password': 'NEVER_SHOW_SECRET',
-  },
-);
+Map<String, dynamic> _user(int i) => {
+  'id': 'user$i',
+  'nombre_usuario': 'USER${(i + 1).toString().padLeft(2, '0')}',
+  'primer_nombre': 'Nombre$i',
+  'segundo_nombre': 'Segundo nombre',
+  'primer_apellido': 'Apellido compuesto$i',
+  'segundo_apellido': 'Segundo apellido',
+  'carnet_identidad': i < 2 ? '12345678' : 'CI${i}123456',
+  'rol': i < 10 ? 'laptop' : 'supervisor',
+  'password': 'NEVER_SHOW_SECRET',
+};
+final _users = List.generate(20, _user);
 
 http.Response _json(Object body) => http.Response.bytes(
   utf8.encode(jsonEncode(body)),
   200,
   headers: {'content-type': 'application/json'},
 );
-http.Response _list(List<Map<String, dynamic>> items, {int? total}) => _json({
+http.Response _list(List<Map<String, dynamic>> items) => _json({
   'items': items,
   'page': 1,
-  'perPage': 20,
-  'totalItems': total ?? items.length,
-  'totalPages': total == null ? 1 : 3,
+  'perPage': 500,
+  'totalPages': 1,
+  'totalItems': items.length,
 });
 
 UserService _service(
   List<http.Request> requests, {
   bool allowMembershipPatch = false,
   String membershipRole = '',
+  List<Map<String, dynamic>>? users,
+  List<Map<String, dynamic>>? assignments,
+  bool allowAssignmentCreate = false,
+  bool allowUserCreate = false,
+  bool ambiguousFirstUserCreate = false,
+  bool hasCurrentProject = true,
 }) {
+  final list = users ?? _users;
   final pb = PocketBase(
     'http://example.test',
     httpClientFactory: () => MockClient((r) async {
       requests.add(r);
+      if (allowUserCreate &&
+          r.method == 'POST' &&
+          r.url.path.endsWith('/usuario/records')) {
+        if (ambiguousFirstUserCreate &&
+            requests.where((request) => request.method == 'POST').length == 1) {
+          return http.Response('{}', 500);
+        }
+        final created = <String, dynamic>{
+          'id': 'created',
+          ...jsonDecode(r.body) as Map<String, dynamic>,
+        };
+        list.add(created);
+        return _json(created);
+      }
+      if (allowAssignmentCreate &&
+          r.method == 'POST' &&
+          r.url.path.endsWith('/proyecto_usuario/records')) {
+        final body = jsonDecode(r.body) as Map<String, dynamic>;
+        final created = {'id': 'new${requests.length}', ...body};
+        assignments?.add(created);
+        return _json(created);
+      }
       if (allowMembershipPatch &&
           r.method == 'PATCH' &&
           r.url.path.contains('/proyecto_usuario/')) {
@@ -76,13 +102,26 @@ UserService _service(
           ...jsonDecode(r.body),
         });
       }
-      if (r.method != 'GET') throw StateError('Preview attempted a write');
+      if (r.method != 'GET') {
+        throw StateError('Pending action attempted a write');
+      }
       final path = r.url.path;
-      if (path.endsWith('/usuario/records')) return _list(_users, total: 45);
-      if (path.contains('/usuario/records/')) return _json(_users.first);
+      if (path.endsWith('/usuario/records')) return _list(list);
+      if (path.contains('/usuario/records/')) {
+        return _json(list.firstWhere((u) => u['id'] == path.split('/').last));
+      }
       if (path.endsWith('/proyecto/records')) {
         return _list([
-          {'id': 'project', 'nombre_proyecto': 'Proyecto Norte'},
+          {
+            'id': 'project',
+            'nombre_proyecto': 'Proyecto Norte',
+            'proyecto_actual': hasCurrentProject,
+          },
+          {
+            'id': 'other-project',
+            'nombre_proyecto': 'Proyecto Sur',
+            'proyecto_actual': false,
+          },
         ]);
       }
       if (path.endsWith('/rol/records')) return _list(_roles);
@@ -99,15 +138,31 @@ UserService _service(
         ]);
       }
       if (path.endsWith('/proyecto_usuario/records')) {
+        if (assignments != null) {
+          final filter = r.url.queryParameters['filter'] ?? '';
+          return _list(
+            assignments
+                .where(
+                  (m) =>
+                      !filter.contains('usuario') ||
+                      filter.contains('"${m['usuario']}"') ||
+                      filter.contains("'${m['usuario']}'"),
+                )
+                .toList(),
+          );
+        }
+        final filter = r.url.queryParameters['filter'] ?? '';
         return _list([
-          {
-            'id': 'membership',
-            'usuario': 'user0',
-            'proyecto': 'project',
-            'rol': membershipRole,
-            'permisos_adicionales': ['extra'],
-            'permisos_revocados': ['deny'],
-          },
+          for (final user in list)
+            if (filter.isEmpty || user['id'] == 'user0')
+              {
+                'id': 'membership-${user['id']}',
+                'usuario': user['id'],
+                'proyecto': 'project',
+                'rol': membershipRole,
+                'permisos_adicionales': ['extra'],
+                'permisos_revocados': ['deny'],
+              },
         ]);
       }
       throw StateError('Unexpected request $path');
@@ -124,6 +179,12 @@ Future<void> _mount(
   double scale = 1,
   bool allowMembershipPatch = false,
   String membershipRole = '',
+  List<Map<String, dynamic>>? users,
+  List<Map<String, dynamic>>? assignments,
+  bool allowAssignmentCreate = false,
+  bool allowUserCreate = false,
+  bool ambiguousFirstUserCreate = false,
+  bool hasCurrentProject = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -144,6 +205,12 @@ Future<void> _mount(
           requests,
           allowMembershipPatch: allowMembershipPatch,
           membershipRole: membershipRole,
+          users: users ?? _users,
+          assignments: assignments,
+          allowAssignmentCreate: allowAssignmentCreate,
+          allowUserCreate: allowUserCreate,
+          ambiguousFirstUserCreate: ambiguousFirstUserCreate,
+          hasCurrentProject: hasCurrentProject,
         ),
       ),
     ),
@@ -152,9 +219,14 @@ Future<void> _mount(
 }
 
 Future<void> _select(WidgetTester tester) async {
-  await tester.ensureVisible(find.text('USER01'));
-  await tester.tap(find.text('USER01'));
+  final action = find.byKey(const ValueKey('account-user0'));
+  await tester.ensureVisible(action);
+  await tester.tap(action);
   await tester.pumpAndSettle();
+}
+
+Future<void> _open(WidgetTester tester) async {
+  expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
 }
 
 Future<void> _membership(WidgetTester tester) async {
@@ -169,7 +241,371 @@ Future<void> _membership(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Texto que explica el estado de implementación y no debe aparecer en pantalla.
+final _implementationText = RegExp(
+  r'Vista previa|VISTA PREVIA|[Pp]endiente|selección local|implementad|no están conectados|borrador local',
+);
+
+Finder _row(int index) => find.byKey(ValueKey('user-row-user$index'));
+
 void main() {
+  testWidgets(
+    'row selects only; action opens; switching rows discards identity draft without confirmation',
+    (tester) async {
+      final requests = <http.Request>[];
+      await _mount(
+        tester,
+        const Size(1440, 900),
+        requests,
+        users: [_user(0), _user(1)],
+      );
+      await tester.tap(find.text('USER01'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('user-account-panel')), findsNothing);
+      expect(
+        tester
+            .widget<DataTable>(find.byKey(const Key('users-table')))
+            .rows
+            .first
+            .selected,
+        true,
+      );
+      await tester.tap(find.text('USER01'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('user-account-panel')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('account-user0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
+      final name = find.widgetWithText(TextFormField, 'Primer nombre');
+      await tester.ensureVisible(name);
+      await tester.enterText(name, 'Sin guardar');
+      await tester.tap(find.text('Cerrar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('USER02'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cambiar cuenta'), findsNothing);
+      expect(find.byKey(const Key('user-account-panel')), findsNothing);
+      expect(
+        tester
+            .widget<DataTable>(find.byKey(const Key('users-table')))
+            .rows
+            .last
+            .selected,
+        true,
+      );
+      await tester.tap(find.byKey(const ValueKey('account-user1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sin guardar'), findsNothing);
+      expect(find.text('Usuario: USER02'), findsOneWidget);
+      expect(requests.every((r) => r.method == 'GET'), true);
+    },
+  );
+
+  testWidgets(
+    'membership summary includes every project, actual and known/unknown status colors',
+    (tester) async {
+      await _mount(
+        tester,
+        const Size(1440, 900),
+        [],
+        users: [_user(0)],
+        assignments: [
+          {
+            'id': 'a',
+            'usuario': 'user0',
+            'proyecto': 'project',
+            'disponible': true,
+            'incluido': true,
+          },
+          {
+            'id': 'b',
+            'usuario': 'user0',
+            'proyecto': 'other-project',
+            'disponible': false,
+            'incluido': false,
+          },
+        ],
+      );
+      await _select(tester);
+      expect(find.text('Datos personales'), findsOneWidget);
+      expect(find.text('Actual'), findsOneWidget);
+      expect(find.text('Proyecto Norte'), findsWidgets);
+      expect(find.text('Proyecto Sur'), findsOneWidget);
+      for (final label in ['LIBRE', 'HABILITADO', 'OCUPADO', 'INHABILITADO']) {
+        final text = find.text(label).last;
+        expect(tester.widget<Text>(text).style?.color, Colors.white);
+        final badge = tester.widget<Container>(
+          find.ancestor(of: text, matching: find.byType(Container)).first,
+        );
+        final color = (badge.decoration! as BoxDecoration).color;
+        expect(
+          color,
+          label == 'LIBRE' || label == 'HABILITADO'
+              ? const Color(0xFF246B45)
+              : appTheme.colorScheme.error,
+        );
+      }
+    },
+  );
+
+  for (final size in [const Size(800, 1280), const Size(1024, 768)]) {
+    testWidgets('scroll reaches last account action and last row on $size', (
+      tester,
+    ) async {
+      await _mount(tester, size, [], users: List.generate(50, _user));
+      final bars = tester.widgetList<Scrollbar>(find.byType(Scrollbar));
+      final horizontal = bars
+          .firstWhere(
+            (s) =>
+                s.controller?.hasClients == true &&
+                s.controller!.position.axis == Axis.horizontal,
+          )
+          .controller!;
+      final vertical = bars
+          .firstWhere(
+            (s) =>
+                s.controller?.hasClients == true &&
+                s.controller!.position.axis == Axis.vertical,
+          )
+          .controller!;
+      expect(horizontal.position.maxScrollExtent, greaterThan(0));
+      expect(vertical.position.maxScrollExtent, greaterThan(0));
+      horizontal.jumpTo(horizontal.position.maxScrollExtent);
+      vertical.jumpTo(vertical.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final last = find.byKey(const ValueKey('account-user49'));
+      expect(last, findsOneWidget);
+      final directory = tester.getRect(find.byType(UsersDirectory));
+      expect(tester.getRect(last).right, lessThanOrEqualTo(directory.right));
+      expect(tester.getRect(last).bottom, lessThanOrEqualTo(directory.bottom));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'project switch scopes summary and rows without changing current project',
+    (tester) async {
+      await _mount(
+        tester,
+        const Size(1024, 768),
+        [],
+        users: [_user(0), _user(1), _user(2)],
+        assignments: [
+          {'id': 'a', 'usuario': 'user0', 'proyecto': 'project'},
+          {
+            'id': 'b',
+            'usuario': 'user1',
+            'proyecto': 'other-project',
+            'disponible': false,
+            'incluido': false,
+          },
+          {'id': 'c', 'usuario': 'user1', 'proyecto': 'project'},
+        ],
+      );
+      expect(
+        tester
+            .widget<DataTable>(find.byKey(const Key('users-table')))
+            .rows
+            .map((r) => r.key),
+        containsAll([
+          const ValueKey('user-row-user0'),
+          const ValueKey('user-row-user1'),
+        ]),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('users-summary')),
+          matching: find.text('2'),
+        ),
+        findsWidgets,
+      );
+      await tester.tap(find.byKey(const Key('directory-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto Sur').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DataTable>(find.byKey(const Key('users-table')))
+            .rows
+            .map((r) => r.key),
+        [const ValueKey('user-row-user1')],
+      );
+      expect(find.text('OCUPADO'), findsOneWidget);
+      expect(find.text('INHABILITADO'), findsOneWidget);
+      expect(find.text('Asignado al actual'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('users-summary')),
+          matching: find.text('1'),
+        ),
+        findsWidgets,
+      );
+      await tester.tap(find.byKey(const Key('directory-project')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('(actual)'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'without current project user chooses a project and sees unknown current membership',
+    (tester) async {
+      await _mount(
+        tester,
+        const Size(800, 1280),
+        [],
+        hasCurrentProject: false,
+        users: [_user(0)],
+        assignments: [
+          {'id': 'a', 'usuario': 'user0', 'proyecto': 'project'},
+        ],
+      );
+      expect(find.text('Elige un proyecto.'), findsOneWidget);
+      expect(find.byKey(const Key('users-table')), findsNothing);
+      await tester.tap(find.byKey(const Key('directory-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto Norte').last);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('users-table')), findsOneWidget);
+      expect(find.text('—'), findsNWidgets(3));
+    },
+  );
+
+  testWidgets(
+    'picker selects all eligible beyond search; cancel writes nothing',
+    (tester) async {
+      final requests = <http.Request>[];
+      final assignments = <Map<String, dynamic>>[];
+      await _mount(
+        tester,
+        const Size(1440, 900),
+        requests,
+        users: [_user(0), _user(1)],
+        assignments: assignments,
+        allowAssignmentCreate: true,
+      );
+      await tester.tap(find.byKey(const Key('directory-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto Sur').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Agregar usuarios'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Buscar usuarios elegibles'),
+        'USER01',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('eligible-user1')), findsNothing);
+      await tester.tap(find.byKey(const Key('select-all-eligible')));
+      await tester.pumpAndSettle();
+      expect(find.text('Seleccionados: 2'), findsOneWidget);
+      await tester.tap(find.text('Cancelar').last);
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'POST'), isEmpty);
+      await tester.tap(find.text('Agregar usuarios'));
+      await tester.pumpAndSettle();
+      expect(find.text('Seleccionados: 0'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('select-all-eligible')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar (2)'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          'Revisar asignación de 2 seleccionados a Proyecto Sur; los ya asignados se omitirán',
+        ),
+        findsOneWidget,
+      );
+      final confirmation = find.byType(AlertDialog).last;
+      final cancel = find.descendant(
+        of: confirmation,
+        matching: find.text('Cancelar'),
+      );
+      final confirm = find.descendant(
+        of: confirmation,
+        matching: find.text('Confirmar'),
+      );
+      final cancelRect = tester.getRect(cancel);
+      final confirmRect = tester.getRect(confirm);
+      expect(cancelRect.center.dy, confirmRect.center.dy);
+      expect(cancelRect.right, lessThanOrEqualTo(confirmRect.left));
+      expect(
+        tester.widget<Text>(cancel).style?.color,
+        appTheme.colorScheme.error,
+      );
+      await tester.tap(find.text('Confirmar').last);
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'POST').length, 2);
+      expect(find.textContaining('Asignados: USER01, USER02'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'unassigned global users are only eligible in picker, never shown in directory',
+    (tester) async {
+      await _mount(
+        tester,
+        const Size(1440, 900),
+        [],
+        users: [
+          {..._user(0), 'disponible': true, 'incluido': true},
+          {..._user(1), 'disponible': false, 'incluido': false},
+        ],
+        assignments: [],
+      );
+      expect(find.text('Sin resultados.'), findsOneWidget);
+      expect(find.text('OCUPADO'), findsNothing);
+      final filter = find.byKey(const Key('directory-project'));
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto Sur').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Sin resultados.'), findsOneWidget);
+      await tester.tap(find.text('Agregar usuarios'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('eligible-user0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('eligible-user1')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'global shows all projects and current statuses; selected project shows only its statuses',
+    (tester) async {
+      await _mount(
+        tester,
+        const Size(1440, 900),
+        [],
+        users: [_user(0)],
+        assignments: [
+          {
+            'id': 'mp',
+            'usuario': 'user0',
+            'proyecto': 'project',
+            'disponible': true,
+            'incluido': false,
+          },
+          {
+            'id': 'mq',
+            'usuario': 'user0',
+            'proyecto': 'other-project',
+            'disponible': false,
+            'incluido': true,
+          },
+        ],
+      );
+      expect(find.textContaining('Proyecto Norte'), findsOneWidget);
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(find.text('LIBRE'), findsOneWidget);
+      expect(find.text('INHABILITADO'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('directory-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto Sur').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Proyecto Sur'), findsOneWidget);
+      expect(find.text('Asignado al actual'), findsOneWidget);
+      expect(find.text('OCUPADO'), findsOneWidget);
+      expect(find.text('HABILITADO'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'unavailable membership role shows unknown permissions, not fake zero or denial; explicit fallback recovers',
     (tester) async {
@@ -181,9 +617,12 @@ void main() {
         membershipRole: 'missing-role',
       );
       await _select(tester);
+      await _open(tester);
       await _membership(tester);
-      expect(find.text('Heredados: No disponible'), findsOneWidget);
-      expect(find.text('0 heredados'), findsNothing);
+      expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
+      expect(find.textContaining(_implementationText), findsNothing);
+      expect(find.text('Heredado del rol'), findsNothing);
+      expect(find.text('Permitido'), findsNothing);
       final save = find.widgetWithText(
         FilledButton,
         'Guardar permisos de esta membresía',
@@ -198,7 +637,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Heredar rol principal').last);
       await tester.pumpAndSettle();
-      expect(find.text('2 heredados'), findsOneWidget);
+      expect(find.text('Heredado del rol'), findsNWidgets(2));
       expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
       expect(requests.every((r) => r.method == 'GET'), true);
       expect(tester.takeException(), isNull);
@@ -212,6 +651,7 @@ void main() {
       final requests = <http.Request>[];
       await _mount(tester, const Size(1024, 768), requests);
       await _select(tester);
+      await _open(tester);
       await _membership(tester);
       final permission = find.byKey(
         const ValueKey('permission-override-print'),
@@ -224,26 +664,40 @@ void main() {
       final name = find.widgetWithText(TextFormField, 'Primer nombre');
       await tester.ensureVisible(name);
       await tester.enterText(name, 'Borrador conservado');
-      final search = find.widgetWithText(
-        TextField,
-        'Buscar nombres, apellidos, CI o usuario',
-      );
-      await tester.ensureVisible(search);
-      await tester.enterText(search, r'literal %_');
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.pumpAndSettle();
       final readCount = requests.length;
       tester.view.physicalSize = const Size(800, 1280);
       await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(search).controller!.text, r'literal %_');
-      expect(find.text('Borrador conservado'), findsOneWidget);
-      expect(find.text('CI: 12345678'), findsOneWidget);
       expect(
         tester.widget<DropdownButton<PermissionOverride>>(permission).value,
         PermissionOverride.allow,
       );
+      expect(find.text('Borrador conservado'), findsOneWidget);
+      expect(find.text('CI: 12345678'), findsOneWidget);
       expect(requests.length, readCount);
       expect(requests.every((r) => r.method == 'GET'), true);
+      expect(tester.takeException(), isNull);
+      // La búsqueda es local: no dispara lecturas ni pierde la selección.
+      await tester.tap(find.text('Cerrar'));
+      await tester.pumpAndSettle();
+      final search = find.byKey(const Key('users-search'));
+      await tester.enterText(search, r'literal %_');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, r'literal %_');
+      expect(_row(0), findsNothing);
+      expect(find.text('Sin resultados.'), findsOneWidget);
+      await tester.enterText(search, '');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DataTable>(find.byKey(const Key('users-table')))
+            .rows
+            .singleWhere(
+              (r) => (r.key! as ValueKey<String>).value == 'user-row-user0',
+            )
+            .selected,
+        true,
+      );
+      expect(requests.length, readCount);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -260,6 +714,7 @@ void main() {
         allowMembershipPatch: true,
       );
       await _select(tester);
+      await _open(tester);
       await _membership(tester);
       final permission = find.byKey(
         const ValueKey('permission-override-print'),
@@ -328,22 +783,309 @@ void main() {
     },
   );
 
-  test('summary uses server result count and non-empty duplicate documents only on loaded page', () async {
-    final service = _service([]);
-    expect((await service.catalog('permiso')).length, 3);
-    final c = createUsersController(service);
-    expect(c.totalItems, isNull);
-    await c.load();
-    expect(c.totalItems, 45);
-    expect(c.principalRoleCountsOnPage, {'laptop': 10, 'supervisor': 10});
-    expect(c.duplicateDocumentsOnPage, {'12345678'});
-    c.users = [
-      RecordModel({'id': 'a'}),
-      RecordModel({'id': 'b'}),
+  group('lista completa', () {
+    final roles = [
+      RecordModel({..._roles[0]}),
+      RecordModel({..._roles[1]}),
+      RecordModel({..._roles[2]}),
+      RecordModel({'id': 'other', 'nombre_rol': 'INVITADO'}),
     ];
-    expect(c.duplicateDocumentsOnPage, isEmpty);
-    expect(c.principalRoleCountsOnPage, {'': 2});
-    disposeController(c);
+    final many = [
+      for (var i = 0; i < 60; i++)
+        {..._user(i), 'rol': 'laptop', 'disponible': true, 'incluido': false},
+      for (var i = 60; i < 120; i++)
+        {..._user(i), 'rol': 'supervisor', 'disponible': false},
+    ];
+    UsersState state({
+      List<RecordModel> users = const [],
+      String search = '',
+      int group = 0,
+    }) => UsersState(
+      users: users,
+      roles: roles,
+      search: search,
+      group: group,
+      projectFilter: 'project',
+      assignments: [
+        for (final user in users)
+          RecordModel({'usuario': user.id, 'proyecto': 'project'}),
+      ],
+    );
+
+    test(
+      'summary counts every user by catalog role; total is not the shown group',
+      () {
+        final s = state(users: many.map(RecordModel.new).toList());
+        expect(s.roleCounts, {
+          'laptop': 60,
+          'supervisor': 60,
+          'admin': 0,
+          'other': 0,
+        });
+        expect(s.visibleUsers.length, usersGroupSize);
+        expect(usersGroupSize, 50);
+      },
+    );
+
+    test(
+      'summary keeps the original role order and lists unknown roles last',
+      () {
+        expect(
+          state().orderedRoles.map((r) => r.getStringValue('nombre_rol')),
+          ['ADMINISTRADOR', 'LAPTOP', 'SUPERVISOR', 'INVITADO'],
+        );
+      },
+    );
+
+    test('table sorts by role and then by usuario', () {
+      final s = state(
+        users: [
+          RecordModel({
+            ..._user(0),
+            'rol': 'supervisor',
+            'nombre_usuario': 'B',
+          }),
+          RecordModel({..._user(1), 'rol': 'laptop', 'nombre_usuario': 'Z'}),
+          RecordModel({..._user(2), 'rol': 'admin', 'nombre_usuario': 'A'}),
+          RecordModel({
+            ..._user(3),
+            'rol': 'supervisor',
+            'nombre_usuario': 'A',
+          }),
+          RecordModel({..._user(4), 'rol': 'other'}),
+        ],
+      );
+      expect(s.sortedUsers.map((u) => u.getStringValue('nombre_usuario')), [
+        'A',
+        'A',
+        'B',
+        'Z',
+        'USER05',
+      ]);
+    });
+
+    test('search matches CI, full name and role over the whole list', () {
+      final users = many.map(RecordModel.new).toList();
+      expect(
+        state(users: users, search: 'ci70123456').filteredUsers.single.id,
+        'user70',
+      );
+      expect(
+        state(users: users, search: 'COMPUESTO115').filteredUsers.single.id,
+        'user115',
+      );
+      final byRole = state(users: users, search: 'supervisor').filteredUsers;
+      expect(byRole.length, 60);
+      expect(
+        byRole.first.id,
+        state(users: users).sortedUsers
+            .firstWhere((u) => u.getStringValue('rol') == 'supervisor')
+            .id,
+      );
+      // Como el original, la búsqueda también alcanza al nombre de usuario.
+      final byUser = state(users: users, search: 'user100').filteredUsers;
+      expect(byUser.single.id, 'user99');
+      final byPrefix = state(users: users, search: 'USER1').filteredUsers;
+      expect(
+        byPrefix.map((u) => u.id),
+        containsAll(['user9', 'user10', 'user119']),
+      );
+      expect(byPrefix.map((u) => u.id), isNot(contains('user20')));
+      expect(byPrefix.length, 31);
+      expect(state(users: users, search: 'no existe').filteredUsers, isEmpty);
+    });
+
+    test('groups of 50 paginate the filtered list', () {
+      final s0 = state(users: many.map(RecordModel.new).toList());
+      expect(s0.groupCount, 3);
+      expect(s0.visibleUsers.first.id, 'user99');
+      final s2 = state(users: many.map(RecordModel.new).toList(), group: 2);
+      expect(s2.visibleUsers.length, 20);
+      expect(s2.visibleUsers.first.id, s2.sortedUsers[100].id);
+      final one = state(
+        users: many.map(RecordModel.new).toList(),
+        search: 'ci70',
+      );
+      expect(one.groupCount, 1);
+      expect(one.visibleUsers.single.id, 'user70');
+    });
+
+    test('state columns map disponible and incluido only; other values are unknown', () {
+      expect(stateLabel(true, yes: 'LIBRE', no: 'OCUPADO'), 'LIBRE');
+      expect(stateLabel(false, yes: 'LIBRE', no: 'OCUPADO'), 'OCUPADO');
+      expect(
+        stateLabel(true, yes: 'HABILITADO', no: 'INHABILITADO'),
+        'HABILITADO',
+      );
+      expect(
+        stateLabel(false, yes: 'HABILITADO', no: 'INHABILITADO'),
+        'INHABILITADO',
+      );
+      for (final missing in [null, 'true', 1]) {
+        expect(stateLabel(missing, yes: 'LIBRE', no: 'OCUPADO'), '—');
+      }
+    });
+
+    test(
+      'repeated CI is detected on the whole list, never on an empty document',
+      () {
+        final s = state(
+          users: [
+            RecordModel({'id': 'a', 'carnet_identidad': '1'}),
+            RecordModel({'id': 'b', 'carnet_identidad': '1'}),
+            RecordModel({'id': 'c', 'carnet_identidad': '2'}),
+            RecordModel({'id': 'd', 'carnet_identidad': ''}),
+            RecordModel({'id': 'e', 'carnet_identidad': ''}),
+          ],
+        );
+        expect(s.duplicateDocuments, {'1'});
+      },
+    );
+  });
+
+  testWidgets('summary, table groups, search and states work on the full list', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final users = [
+      for (var i = 0; i < 120; i++)
+        {
+          ..._user(i),
+          'rol': i < 60 ? 'laptop' : 'supervisor',
+          'disponible': i % 3 == 0 ? false : true,
+          'incluido': i % 4 == 0 ? false : true,
+          'habilitado': false,
+        },
+      // Un CI repetido fuera del primer grupo solo se detecta con la lista completa.
+      {
+        ..._user(0),
+        'id': 'duplicate',
+        'nombre_usuario': 'USER_DUP',
+        'rol': 'admin',
+      },
+    ];
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      requests,
+      users: users,
+      assignments: [
+        for (final (i, u) in users.indexed)
+          {
+            'id': 'membership$i',
+            'usuario': u['id'],
+            'proyecto': 'project',
+            'disponible': u['disponible'],
+            'incluido': u['incluido'],
+          },
+      ],
+    );
+    DataTable table() =>
+        tester.widget<DataTable>(find.byKey(const Key('users-table')));
+
+    expect(find.byType(MosaicMark), findsOneWidget);
+    Finder summaryText(String text) => find.descendant(
+      of: find.byKey(const Key('users-summary')),
+      matching: find.text(text),
+    );
+    expect(summaryText('LAPTOP'), findsOneWidget);
+    expect(summaryText('SUPERVISOR'), findsOneWidget);
+    expect(summaryText('ADMINISTRADOR'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('summary-role-laptop')),
+        matching: find.text('60'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('users-summary')),
+        matching: find.text('121'),
+      ),
+      findsOneWidget,
+    );
+    expect(table().rows.length, usersGroupSize);
+    expect(find.text('Grupo 1 de 3'), findsOneWidget);
+    expect(find.text('121'), findsOneWidget);
+
+    // Orden: Administrador, Supervisor, Laptop; luego por usuario.
+    expect(
+      table().rows.map((r) => (r.key! as ValueKey<String>).value).take(3),
+      ['user-row-duplicate', 'user-row-user99', 'user-row-user100'],
+    );
+
+    // Estados: color de celda + texto, sin mostrar `habilitado`.
+    expect(find.text('LIBRE'), findsWidgets);
+    expect(find.text('OCUPADO'), findsWidgets);
+    expect(find.text('HABILITADO'), findsWidgets);
+    expect(find.text('INHABILITADO'), findsWidgets);
+    expect(find.textContaining('habilitado:'), findsNothing);
+    expect(find.text('OCUPADO'), findsNWidgets(17));
+    // Estados negativos usan rojo; CI repetido conserva el acento de atención.
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('users-table')),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox &&
+              (w.decoration as BoxDecoration?)?.color ==
+                  appTheme.colorScheme.error,
+        ),
+      ),
+      findsNWidgets(
+        find.text('OCUPADO').evaluate().length +
+            find.text('INHABILITADO').evaluate().length,
+      ),
+    );
+
+    await tester.ensureVisible(find.text('Siguiente'));
+    await tester.tap(find.text('Siguiente'));
+    await tester.pumpAndSettle();
+    expect(find.text('Grupo 2 de 3'), findsOneWidget);
+    expect(find.text('51'), findsOneWidget);
+    expect(find.text('121'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Siguiente'))
+          .onPressed,
+      isNotNull,
+    );
+
+    final search = find.byKey(const Key('users-search'));
+    await tester.enterText(search, 'ci70123456');
+    await tester.pumpAndSettle();
+    expect(table().rows.length, 1);
+    expect(find.text('Grupo 1 de 1'), findsOneWidget);
+    await tester.enterText(search, 'supervisor');
+    await tester.pumpAndSettle();
+    expect(table().rows.length, usersGroupSize);
+    await tester.enterText(search, 'usuario que no existe');
+    await tester.pumpAndSettle();
+    expect(find.text('Sin resultados.'), findsOneWidget);
+    expect(find.text('Sin grupos'), findsOneWidget);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    expect(find.text('Grupo 1 de 3'), findsOneWidget);
+    expect(find.textContaining(_implementationText), findsNothing);
+    expect(requests.every((r) => r.method == 'GET'), true);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('repeated CI is highlighted in the CI cell only', (tester) async {
+    await _mount(tester, const Size(1440, 900), []);
+    expect(find.text('12345678'), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('users-table')),
+        matching: find.byWidgetPredicate(
+          (w) => w is Icon && w.semanticLabel == 'CI repetido',
+        ),
+      ),
+      findsNWidgets(2),
+    );
+    await tester.pumpWidget(const SizedBox());
   });
 
   for (final size in [
@@ -353,49 +1095,26 @@ void main() {
     const Size(800, 1280),
   ]) {
     testWidgets(
-      'workspace ${size.width}x${size.height} table, selection, inspector and intentional scroll',
+      'workspace ${size.width}x${size.height}: mosaic header, one summary box, selection and separate account panel',
       (tester) async {
         final semantics = tester.ensureSemantics();
         final requests = <http.Request>[];
         await _mount(tester, size, requests);
-        expect(find.byType(CubeMark), findsWidgets);
+        expect(find.byType(MosaicMark), findsOneWidget);
+        expect(find.byKey(const Key('users-summary')), findsOneWidget);
+        expect(find.byKey(const Key('user-account-panel')), findsNothing);
+        expect(find.text('Cuenta y permisos'), findsNothing);
         expect(find.byKey(const Key('users-table')), findsOneWidget);
-        expect(find.text('45'), findsOneWidget);
-        expect(find.text('LAPTOP: 10'), findsOneWidget);
-        expect(find.text('SUPERVISOR: 10'), findsOneWidget);
-        expect(find.text('Selecciona una cuenta'), findsOneWidget);
         final directory = tester.getRect(find.byType(UsersDirectory));
-        final inspector = tester.getRect(
-          find.byKey(const Key('user-inspector')),
-        );
-        if (size.width >= 1000) {
-          expect(inspector.left, greaterThan(directory.right));
-          expect(inspector.top, closeTo(directory.top, 1));
-        } else {
-          expect(inspector.top, greaterThan(directory.bottom));
-        }
-        await _select(tester);
-        expect(find.text('Cuenta global'), findsOneWidget);
-        expect(find.text('CI: 12345678'), findsOneWidget);
-        expect(
-          tester
-              .widget<DataTable>(find.byKey(const Key('users-table')))
-              .rows
-              .first
-              .selected,
-          true,
-        );
+        final summary = tester.getRect(find.byKey(const Key('users-summary')));
+        final search = tester.getRect(find.byKey(const Key('users-search')));
+        final table = tester.getRect(find.byKey(const Key('users-table')));
+        expect(summary.bottom, lessThanOrEqualTo(directory.top));
+        expect(search.top, greaterThanOrEqualTo(summary.bottom));
+        expect(table.top, greaterThanOrEqualTo(search.bottom));
         final bars = tester
             .widgetList<Scrollbar>(find.byType(Scrollbar))
             .where((s) => s.controller?.hasClients == true);
-        expect(
-          bars.any(
-            (s) =>
-                s.controller!.position.axis == Axis.horizontal &&
-                s.controller!.position.maxScrollExtent > 0,
-          ),
-          true,
-        );
         expect(
           bars.any(
             (s) =>
@@ -404,11 +1123,25 @@ void main() {
           ),
           true,
         );
+        expect(
+          bars.any(
+            (s) =>
+                s.controller!.position.axis == Axis.horizontal &&
+                s.controller!.position.maxScrollExtent > 0,
+          ),
+          true,
+        );
+        await _select(tester);
+        expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
+        await _open(tester);
+        expect(find.text('Datos personales'), findsOneWidget);
+        expect(find.text('CI: 12345678'), findsOneWidget);
+        expect(find.text('Usuario: USER01'), findsOneWidget);
+        expect(find.text('Rol principal: LAPTOP'), findsOneWidget);
         await _membership(tester);
-        expect(find.text('3 heredados'), findsNothing);
-        expect(find.text('2 heredados'), findsOneWidget);
-        expect(find.text('1 denegados explícitos'), findsOneWidget);
-        expect(find.text('disponible: No disponible'), findsOneWidget);
+        expect(find.text('Heredado del rol'), findsNWidgets(2));
+        expect(find.text('No heredado'), findsOneWidget);
+        expect(find.textContaining(_implementationText), findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         expect(FocusManager.instance.primaryFocus, isNotNull);
         expect(requests.every((r) => r.method == 'GET'), true);
@@ -421,92 +1154,257 @@ void main() {
     );
 
     testWidgets(
-      'all legacy preview views on ${size.width}x${size.height} stay local and cannot submit',
+      'pending actions on ${size.width}x${size.height} are disabled with a brief notice and send nothing',
       (tester) async {
         final requests = <http.Request>[];
         await _mount(tester, size, requests);
-        await _select(tester);
-        await _membership(tester);
-        final baseline = requests.length;
-        const distinctive = {
-          UserPreview.create: 'Identidad de la nueva cuenta',
-          UserPreview.editor: 'Identidad de la cuenta · vista previa',
-          UserPreview.importExcel: '01 · Archivo de origen',
-          UserPreview.exportExcel: 'Alcance del listado',
-          UserPreview.states: 'Datos actuales · solo lectura',
-          UserPreview.credentials: 'Cambiar credencial',
-          UserPreview.notifications: 'Aviso por cambio de área',
-          UserPreview.integrity: 'Documentos repetidos en esta página',
-        };
-        for (final preview in UserPreview.values) {
-          final action = find.text('${preview.title} · Vista previa');
-          await tester.ensureVisible(action);
-          await tester.tap(action);
-          await tester.pumpAndSettle();
-          expect(find.text(distinctive[preview]!), findsOneWidget);
+        for (final label in ['Importar Excel', 'Exportar Excel']) {
+          final button = find.widgetWithText(OutlinedButton, label);
+          expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
           expect(
-            find.textContaining('VISTA PREVIA · Pendiente de implementar'),
-            findsOneWidget,
+            tester
+                .widget<Tooltip>(
+                  find
+                      .ancestor(of: button, matching: find.byType(Tooltip))
+                      .first,
+                )
+                .message,
+            'Aún no disponible',
           );
-          expect(find.textContaining('NEVER_SHOW_SECRET'), findsNothing);
-          if (preview == UserPreview.states) {
-            expect(find.text('No disponible'), findsNWidgets(3));
-          }
-          if (preview == UserPreview.editor) {
-            final ci = find.widgetWithText(TextFormField, 'CI');
-            await tester.ensureVisible(ci);
-            await tester.enterText(ci, 'local-document-not-sent');
-            final principal = find.widgetWithText(
-              DropdownButtonFormField<String>,
-              'Rol principal propuesto · borrador local',
-            );
-            await tester.ensureVisible(principal);
-            await tester.tap(principal);
-            await tester.pumpAndSettle();
-            await tester.tap(find.text('ADMINISTRADOR').last);
-            await tester.pumpAndSettle();
-            expect(find.text('Rol principal: LAPTOP'), findsOneWidget);
-            expect(find.text('CI: 12345678'), findsOneWidget);
-          }
-          final submits = tester.widgetList<FilledButton>(
-            find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(FilledButton),
-            ),
-          );
-          expect(submits, isNotEmpty);
-          expect(submits.every((button) => button.onPressed == null), true);
-          if (preview == UserPreview.credentials ||
-              preview == UserPreview.create) {
-            final secret = find.widgetWithText(
-              TextFormField,
-              'Nueva contraseña · no enviada',
-            );
-            await tester.ensureVisible(secret);
-            expect(
-              tester
-                  .widget<TextField>(
-                    find.descendant(
-                      of: secret,
-                      matching: find.byType(TextField),
-                    ),
-                  )
-                  .obscureText,
-              true,
-            );
-            await tester.enterText(secret, 'local-only-not-sent');
-          }
-          expect(requests.length, baseline);
-          expect(tester.takeException(), isNull);
-          await tester.tap(find.text('Cerrar vista previa'));
-          await tester.pumpAndSettle();
         }
-        await tester.pumpWidget(const SizedBox());
-        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, 'Crear usuario'),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        await _select(tester);
+        await _open(tester);
+        for (final label in ['Estados y disponibilidad', 'Credenciales']) {
+          final button = find.widgetWithText(OutlinedButton, label);
+          expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+          expect(
+            tester
+                .widget<Tooltip>(
+                  find
+                      .ancestor(of: button, matching: find.byType(Tooltip))
+                      .first,
+                )
+                .message,
+            'Aún no disponible',
+          );
+        }
+        expect(find.textContaining(_implementationText), findsNothing);
+        expect(find.textContaining('NEVER_SHOW_SECRET'), findsNothing);
+        expect(requests.where((r) => r.method != 'GET'), isEmpty);
         expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
       },
     );
   }
+
+  testWidgets(
+    'create account with short CI requires manual password, excludes admin and leaves membership untouched',
+    (tester) async {
+      final requests = <http.Request>[];
+      await _mount(
+        tester,
+        const Size(1024, 768),
+        requests,
+        users: [],
+        assignments: [],
+        allowUserCreate: true,
+      );
+      await tester.tap(find.text('Crear usuario'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('create-user-dialog')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is DropdownMenuItem<String> && widget.value == 'admin',
+        ),
+        findsNothing,
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-primer_nombre')),
+        'Ana',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-primer_apellido')),
+        'Ruiz',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-segundo_apellido')),
+        'Soto',
+      );
+      await tester.enterText(find.byKey(const Key('create-ci')), '1234567');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('create-password')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('create-password')),
+        'manualpass',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-confirm')),
+        'manualpass',
+      );
+      await tester.ensureVisible(find.byKey(const Key('create-role')));
+      await tester.tap(find.byKey(const Key('create-role')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find
+            .byWidgetPredicate(
+              (widget) =>
+                  widget is DropdownMenuItem<String> &&
+                  widget.value == 'laptop',
+            )
+            .last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      final post = requests.singleWhere((r) => r.method == 'POST');
+      expect(post.url.path, endsWith('/usuario/records'));
+      expect(jsonDecode(post.body)['password'], 'manualpass');
+      expect(find.textContaining('Cuenta creada.'), findsOneWidget);
+      expect(find.text('Sin resultados.'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'ambiguous create checks remote, resets form for a distinct CI only',
+    (tester) async {
+      final requests = <http.Request>[];
+      await _mount(
+        tester,
+        const Size(1024, 768),
+        requests,
+        users: [],
+        assignments: [],
+        allowUserCreate: true,
+        ambiguousFirstUserCreate: true,
+      );
+      await tester.tap(find.text('Crear usuario'));
+      await tester.pumpAndSettle();
+      final ci = find.byKey(const Key('create-ci'));
+      final password = find.byKey(const Key('create-password'));
+      await tester.enterText(ci, '1234567');
+      await tester.pumpAndSettle();
+      expect(password, findsOneWidget);
+      await tester.enterText(ci, '12345678');
+      await tester.pumpAndSettle();
+      expect(password, findsNothing);
+      await tester.enterText(ci, '1' * 71);
+      await tester.pumpAndSettle();
+      expect(password, findsNothing);
+      await tester.enterText(ci, '1' * 72);
+      await tester.pumpAndSettle();
+      expect(password, findsOneWidget);
+      await tester.enterText(ci, '1234567');
+      await tester.enterText(
+        find.byKey(const Key('create-primer_nombre')),
+        'Ana',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-primer_apellido')),
+        'Ruiz',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-segundo_apellido')),
+        'Soto',
+      );
+      await tester.enterText(password, 'manualpass');
+      await tester.enterText(
+        find.byKey(const Key('create-confirm')),
+        'manualpass',
+      );
+      await tester.ensureVisible(find.byKey(const Key('create-role')));
+      await tester.tap(find.byKey(const Key('create-role')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find
+            .byWidgetPredicate(
+              (w) => w is DropdownMenuItem<String> && w.value == 'laptop',
+            )
+            .last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'POST').length, 1);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Confirmar'),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.text('Comprobar resultado'), findsOneWidget);
+      await tester.tap(find.text('Comprobar resultado'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('ausencia en esta lectura'), findsWidgets);
+      await tester.tap(find.text('Nueva alta distinta'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No repitas ese CI'), findsOneWidget);
+      await tester.tap(find.text('Confirmar').last);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextFormField>(ci).controller!.text, isEmpty);
+      expect(tester.widget<TextFormField>(password).controller!.text, isEmpty);
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(
+              find.byKey(const Key('create-role')),
+            )
+            .initialValue,
+        isNull,
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-primer_nombre')),
+        'Ana',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-primer_apellido')),
+        'Ruiz',
+      );
+      await tester.enterText(
+        find.byKey(const Key('create-segundo_apellido')),
+        'Soto',
+      );
+      await tester.enterText(ci, '1234567');
+      await tester.enterText(password, 'manualpass');
+      await tester.enterText(
+        find.byKey(const Key('create-confirm')),
+        'manualpass',
+      );
+      await tester.ensureVisible(find.byKey(const Key('create-role')));
+      await tester.tap(find.byKey(const Key('create-role')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find
+            .byWidgetPredicate(
+              (w) => w is DropdownMenuItem<String> && w.value == 'laptop',
+            )
+            .last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'POST').length, 1);
+      expect(find.textContaining('No repitas esa alta'), findsWidgets);
+      await tester.enterText(ci, '87654321');
+      await tester.pumpAndSettle();
+      expect(password, findsNothing);
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'POST').length, 2);
+      expect(find.textContaining('Cuenta creada.'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   for (final size in [
     const Size(1280, 800),
@@ -518,10 +1416,11 @@ void main() {
       (tester) async {
         await _mount(tester, size, [], scale: 1.3);
         await _select(tester);
+        await _open(tester);
         await _membership(tester);
         final save = find.text('Guardar permisos de esta membresía');
         await tester.ensureVisible(save);
-        expect(find.byType(CubeMark), findsWidgets);
+        expect(find.byType(MosaicMark), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

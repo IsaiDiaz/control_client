@@ -55,51 +55,16 @@ class _AccessPageState extends ConsumerState<AccessPage> {
       widget.session.admittedAdmin,
     );
     final admin = access.administrator && widget.session.admittedAdmin;
-    return Column(
+    return Stack(
       children: [
-        // Always reserved: refreshing must not shift or cover the workspace.
-        Material(
-          child: SizedBox(
-            height: 56,
-            child: Row(
-              children: [
-                if (access.refreshing && snapshot != null)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                    child: MosaicLoader(),
-                  ),
-                Expanded(
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      access.error ?? (blocked ? 'Verificando acceso…' : ''),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-                if (blocked) ...[
-                  TextButton(
-                    onPressed: controller.resync,
-                    child: const Text('Reintentar'),
-                  ),
-                  TextButton(
-                    onPressed: widget.onLogout,
-                    child: const Text('Cerrar sesión'),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        Expanded(
+        Positioned.fill(
           child: snapshot == null
               ? const Center(child: MosaicLoader())
               : ExcludeFocus(
                   excluding: blocked,
                   child: AbsorbPointer(
                     absorbing: blocked,
-                    child: admin
+                    child: admin && access.principalAdministrator != false
                         ? AdminPage(
                             session: widget.session,
                             onLogout: widget.onLogout,
@@ -117,6 +82,64 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                   ),
                 ),
         ),
+        if (access.refreshing || blocked || access.error != null)
+          Positioned(
+            top: 8,
+            right: 8,
+            child: Material(
+              elevation: 3,
+              borderRadius: BorderRadius.circular(8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (access.refreshing && snapshot != null)
+                            const Padding(
+                              padding: EdgeInsets.only(right: 8),
+                              child: MosaicLoader(),
+                            ),
+                          Flexible(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                access.error ??
+                                    (blocked ? 'Verificando acceso…' : ''),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (blocked)
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: controller.resync,
+                              child: const Text('Reintentar'),
+                            ),
+                            TextButton(
+                              onPressed: widget.onLogout,
+                              child: const Text('Cerrar sesión'),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

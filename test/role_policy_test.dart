@@ -76,4 +76,22 @@ void main() {
       isFalse,
     );
   });
+
+  test('TECNICO and INVITADO sign in only from Android tablet', () {
+    for (final role in ['TECNICO', 'INVITADO']) {
+      expect(roleAllowed(AppPlatform.androidMobile, role, false), isTrue);
+      expect(
+        roleAllowed(AppPlatform.windowsDesktop, role, true),
+        isFalse,
+      );
+      expect(
+        roleAllowed(AppPlatform.macosDesktopDev, role, true),
+        isFalse,
+      );
+      expect(roleAllowed(AppPlatform.unsupported, role, true), isFalse);
+      // El nombre debe coincidir con nombre_rol: mayúsculas y sin acentos.
+      expect(roleAllowed(AppPlatform.androidMobile, 'Técnico', false), isFalse);
+      expect(roleAllowed(AppPlatform.androidMobile, 'invitado', false), isFalse);
+    }
+  });
 }

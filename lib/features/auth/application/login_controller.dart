@@ -187,6 +187,8 @@ bool roleAllowed(AppPlatform platform, String role, bool loopbackHost) =>
         'SUPERVISOR',
         'IMPRESOR',
         'ENSOBRADOR',
+        'TECNICO',
+        'INVITADO',
       }.contains(role),
       AppPlatform.windowsDesktop || AppPlatform.macosDesktopDev =>
         role == 'ADMINISTRADOR' && loopbackHost || role == 'LAPTOP',

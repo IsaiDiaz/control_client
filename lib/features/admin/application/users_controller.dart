@@ -1,4 +1,4 @@
-import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pocketbase/pocketbase.dart';
@@ -8,10 +8,47 @@ import '../../../core/app_providers.dart';
 
 enum PermissionOverride { inherit, allow, deny }
 
+enum CreationCheck { detected, uncertain, unavailable }
+
 final usersProvider = NotifierProvider.autoDispose
     .family<UsersController, UsersState, SessionKey>(UsersController.new);
 
 const _unchanged = Object();
+
+/// Usuarios mostrados por grupo; la lista completa ya está cargada.
+const usersGroupSize = 50;
+
+/// Orden de roles del gestor original en la tabla (identificador del legado).
+const legacyRoleOrder = [
+  'ADMINISTRADOR',
+  'SUPERVISOR',
+  'IMPRESOR',
+  'ENSOBRADOR',
+  'TECNICO',
+  'LAPTOP',
+];
+
+/// Orden de roles del módulo de resumen del gestor original.
+const summaryRoleOrder = [
+  'ADMINISTRADOR',
+  'LAPTOP',
+  'SUPERVISOR',
+  'IMPRESOR',
+  'ENSOBRADOR',
+  'TECNICO',
+];
+
+/// Nombre completo con apellidos primero, como en el gestor original.
+String fullName(RecordModel user) => [
+  user.getStringValue('primer_apellido'),
+  user.getStringValue('segundo_apellido'),
+  user.getStringValue('primer_nombre'),
+  user.getStringValue('segundo_nombre'),
+].where((s) => s.isNotEmpty).join(' ');
+
+/// Estados del original: solo un booleano recibido define el estado.
+String stateLabel(Object? value, {required String yes, required String no}) =>
+    value is bool ? (value ? yes : no) : '—';
 
 class UsersState {
   UsersState({
@@ -20,6 +57,9 @@ class UsersState {
     roles = const [],
     permissions = const [],
     memberships = const [],
+    assignments = const [],
+    bulkSelection = const <String>{},
+    this.projectFilter,
     this.selected,
     this.membership,
     Map<String, String> draft = const {},
@@ -28,13 +68,10 @@ class UsersState {
     denials = const <String>{},
     this.role = '',
     this.search = '',
-    this.projectFilter,
+    this.group = 0,
     this.error,
     this.message,
-    this.page = 1,
-    this.totalPages = 0,
     this.revision = 0,
-    this.totalItems,
     this.loading = false,
     this.saving = false,
     this.editable = false,
@@ -44,18 +81,22 @@ class UsersState {
        roles = List.unmodifiable(roles),
        permissions = List.unmodifiable(permissions),
        memberships = List.unmodifiable(memberships),
+       assignments = List.unmodifiable(assignments),
+       bulkSelection = Set.unmodifiable(bulkSelection),
        draft = Map.unmodifiable(draft),
        fieldErrors = Map.unmodifiable(fieldErrors),
        grants = Set.unmodifiable(grants),
        denials = Set.unmodifiable(denials);
   final List<RecordModel> users, projects, roles, permissions, memberships;
+  final List<RecordModel> assignments;
+  final Set<String> bulkSelection;
+  final String? projectFilter;
   final RecordModel? selected, membership;
   final Map<String, String> draft, fieldErrors;
   final Set<String> grants, denials;
   final String role, search;
-  final String? projectFilter, error, message;
-  final int page, totalPages, revision;
-  final int? totalItems;
+  final String? error, message;
+  final int group, revision;
   final bool loading, saving, editable, catalogsReady;
   bool get busy => loading || saving;
 
@@ -65,6 +106,9 @@ class UsersState {
     roles,
     permissions,
     memberships,
+    assignments,
+    Set<String>? bulkSelection,
+    Object? projectFilter = _unchanged,
     Object? selected = _unchanged,
     membership = _unchanged,
     Map<String, String>? draft,
@@ -73,13 +117,10 @@ class UsersState {
     denials,
     String? role,
     search,
-    Object? projectFilter = _unchanged,
-    error = _unchanged,
+    int? group,
+    Object? error = _unchanged,
     message = _unchanged,
-    int? page,
-    totalPages,
-    revision,
-    Object? totalItems = _unchanged,
+    int? revision,
     bool? loading,
     saving,
     editable,
@@ -90,6 +131,11 @@ class UsersState {
     roles: roles ?? this.roles,
     permissions: permissions ?? this.permissions,
     memberships: memberships ?? this.memberships,
+    assignments: assignments ?? this.assignments,
+    bulkSelection: bulkSelection ?? this.bulkSelection,
+    projectFilter: identical(projectFilter, _unchanged)
+        ? this.projectFilter
+        : projectFilter as String?,
     selected: identical(selected, _unchanged)
         ? this.selected
         : selected as RecordModel?,
@@ -102,38 +148,148 @@ class UsersState {
     denials: denials ?? this.denials,
     role: role ?? this.role,
     search: search ?? this.search,
-    projectFilter: identical(projectFilter, _unchanged)
-        ? this.projectFilter
-        : projectFilter as String?,
+    group: group ?? this.group,
     error: identical(error, _unchanged) ? this.error : error as String?,
     message: identical(message, _unchanged) ? this.message : message as String?,
-    page: page ?? this.page,
-    totalPages: totalPages ?? this.totalPages,
     revision: revision ?? this.revision,
-    totalItems: identical(totalItems, _unchanged)
-        ? this.totalItems
-        : totalItems as int?,
     loading: loading ?? this.loading,
     saving: saving ?? this.saving,
     editable: editable ?? this.editable,
     catalogsReady: catalogsReady ?? this.catalogsReady,
   );
 
-  Map<String, int> get principalRoleCountsOnPage {
-    final counts = <String, int>{};
-    for (final user in users) {
-      counts.update(
-        user.getStringValue('rol'),
-        (count) => count + 1,
-        ifAbsent: () => 1,
-      );
-    }
-    return counts;
+  String roleName(String id) =>
+      roles
+          .where((r) => r.id == id)
+          .map((r) => r.getStringValue('nombre_rol'))
+          .firstOrNull ??
+      '';
+
+  String? get currentProject {
+    final matches = projects.where((p) => p.data['proyecto_actual'] == true);
+    return matches.length == 1 ? matches.single.id : null;
   }
 
-  Set<String> get duplicateDocumentsOnPage {
+  String? get statusProject => projectFilter;
+
+  Set<String> get memberIds => {
+    if (projectFilter != null)
+      for (final m in assignments)
+        if (m.getStringValue('proyecto') == projectFilter)
+          m.getStringValue('usuario'),
+  };
+
+  List<RecordModel> get projectUsers {
+    final ids = memberIds;
+    return users.where((u) => ids.contains(u.id)).toList();
+  }
+
+  List<RecordModel> get eligibleUsers {
+    if (projectFilter == null) return [];
+    final ids = memberIds;
+    return users.where((u) => !ids.contains(u.id)).toList();
+  }
+
+  bool? assignedToCurrent(String userId) {
+    if (currentProject == null) return null;
+    return assignments.any(
+      (m) =>
+          m.getStringValue('usuario') == userId &&
+          m.getStringValue('proyecto') == currentProject,
+    );
+  }
+
+  RecordModel? assignmentFor(String userId) {
+    final projectId = statusProject;
+    if (projectId == null) return null;
+    final matches = assignments.where(
+      (m) =>
+          m.getStringValue('usuario') == userId &&
+          m.getStringValue('proyecto') == projectId,
+    );
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  List<RecordModel> projectsFor(String userId) {
+    final ids = assignments
+        .where((m) => m.getStringValue('usuario') == userId)
+        .map((m) => m.getStringValue('proyecto'))
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    return [
+      for (final id in ids)
+        projects.where((p) => p.id == id).firstOrNull ??
+            RecordModel({'id': id, 'nombre_proyecto': id}),
+    ];
+  }
+
+  int _rank(RecordModel user) {
+    final known = legacyRoleOrder.indexOf(
+      roleName(user.getStringValue('rol')).toUpperCase(),
+    );
+    if (known >= 0) return known;
+    // Roles no previstos en el original: después de los conocidos, por catálogo.
+    final position = roles.indexWhere(
+      (r) => r.id == user.getStringValue('rol'),
+    );
+    return legacyRoleOrder.length + (position < 0 ? roles.length : position);
+  }
+
+  /// Conteo de miembros del proyecto seleccionado por rol.
+  Map<String, int> get roleCounts => {
+    for (final role in roles)
+      role.id: projectUsers
+          .where((u) => u.getStringValue('rol') == role.id)
+          .length,
+  };
+
+  /// Catálogo de roles: orden conocido del resumen y el resto al final.
+  List<RecordModel> get orderedRoles {
+    int rank(RecordModel role) {
+      final known = summaryRoleOrder.indexOf(
+        role.getStringValue('nombre_rol').toUpperCase(),
+      );
+      return known < 0 ? summaryRoleOrder.length + roles.indexOf(role) : known;
+    }
+
+    return [...roles]..sort((a, b) => rank(a).compareTo(rank(b)));
+  }
+
+  /// Orden del original: por rol y luego por usuario.
+  List<RecordModel> get sortedUsers => List.of(projectUsers)
+    ..sort((a, b) {
+      final byRole = _rank(a).compareTo(_rank(b));
+      return byRole != 0
+          ? byRole
+          : a
+                .getStringValue('nombre_usuario')
+                .compareTo(b.getStringValue('nombre_usuario'));
+    });
+
+  /// Búsqueda literal por CI, nombre, usuario o rol sobre los miembros,
+  /// como el gestor original.
+  List<RecordModel> get filteredUsers {
+    final query = search.trim().toLowerCase();
+    return sortedUsers.where((user) {
+      if (query.isEmpty) return true;
+      return [
+        fullName(user),
+        user.getStringValue('carnet_identidad'),
+        user.getStringValue('nombre_usuario'),
+        roleName(user.getStringValue('rol')),
+      ].any((value) => value.toLowerCase().contains(query));
+    }).toList();
+  }
+
+  int get groupCount => (filteredUsers.length / usersGroupSize).ceil();
+
+  List<RecordModel> get visibleUsers =>
+      filteredUsers.skip(group * usersGroupSize).take(usersGroupSize).toList();
+
+  /// CI repetidos en la lista completa; un CI vacío no cuenta como repetido.
+  Set<String> get duplicateDocuments {
     final seen = <String>{}, duplicates = <String>{};
-    for (final user in users) {
+    for (final user in projectUsers) {
       final document = user.getStringValue('carnet_identidad');
       if (document.isNotEmpty && !seen.add(document)) duplicates.add(document);
     }
@@ -165,8 +321,20 @@ class UsersController extends Notifier<UsersState> {
   bool _disposed = false;
   bool get _alive => !_disposed && ref.read(currentSessionProvider) == session;
   int _listGeneration = 0, _detailGeneration = 0;
-  Timer? _debounce;
   UsersState _snapshot = UsersState();
+  // shortcut: a missing read after POST is not proof of absence; keep local
+  // uncertainty until a later read confirms it (server uniqueness is not guaranteed).
+  final Map<String, Set<String>> _unverifiedAssignments = {};
+  String? _unverifiedUsername;
+  (int, int)? _pendingDocument;
+  final _blockedDocuments = <(int, int)>{};
+  final _salt = (
+    Random.secure().nextInt(1 << 32),
+    Random.secure().nextInt(1 << 32),
+  );
+  (int, int) _documentKey(String ci) =>
+      (Object.hash(_salt.$1, ci), Object.hash(_salt.$2, ci));
+  bool get creationUnverified => _unverifiedUsername != null;
 
   // Riverpod throws on `state` after dispose; keep the last snapshot so late
   // widgets and tests read stale data instead of crashing.
@@ -187,12 +355,12 @@ class UsersController extends Notifier<UsersState> {
       _disposed = true;
       ++_listGeneration;
       ++_detailGeneration;
-      _debounce?.cancel();
     });
     return _snapshot = UsersState();
   }
 
   List<RecordModel> get users => _view.users;
+  Set<String> get bulkSelection => _view.bulkSelection;
   set users(List<RecordModel> value) => _set(state.copyWith(users: value));
   List<RecordModel> get projects => _view.projects;
   set projects(List<RecordModel> value) =>
@@ -205,6 +373,173 @@ class UsersController extends Notifier<UsersState> {
   List<RecordModel> get memberships => _view.memberships;
   set memberships(List<RecordModel> value) =>
       _set(state.copyWith(memberships: value));
+  void filterProject(String? id) {
+    if (!_alive) return;
+    _set(
+      state.copyWith(projectFilter: id, group: 0, bulkSelection: <String>{}),
+    );
+  }
+
+  void toggleBulk(String id) {
+    if (!_alive || busy || !_view.eligibleUsers.any((u) => u.id == id)) return;
+    final selected = {..._view.bulkSelection};
+    if (!selected.add(id)) selected.remove(id);
+    _set(state.copyWith(bulkSelection: selected));
+  }
+
+  void selectAllEligible() {
+    if (!_alive || busy) return;
+    _set(
+      state.copyWith(
+        bulkSelection: _view.eligibleUsers.map((u) => u.id).toSet(),
+      ),
+    );
+  }
+
+  void clearBulk() {
+    if (!_alive || busy) return;
+    _set(state.copyWith(bulkSelection: <String>{}));
+  }
+
+  Future<void> assignSelected() async {
+    if (!_alive ||
+        busy ||
+        _view.projectFilter == null ||
+        _view.bulkSelection.isEmpty ||
+        service.canWrite?.call() == false) {
+      return;
+    }
+    final projectId = _view.projectFilter!;
+    final pending = _unverifiedAssignments.putIfAbsent(
+      projectId,
+      () => <String>{},
+    );
+    final targets = users
+        .where((u) => _view.bulkSelection.contains(u.id))
+        .toList();
+    saving = true;
+    error = null;
+    try {
+      final existing = await service.projectAssignments(projectId);
+      if (!_alive) return;
+      final assigned = existing.map((m) => m.getStringValue('usuario')).toSet();
+      final createdIds = <String, String>{};
+      final failed = <String, String>{};
+      final failedIds = <String>{};
+      var skipped = 0;
+      var revoked = false;
+      for (final user in targets) {
+        if (!_alive || service.canWrite?.call() == false) {
+          revoked = true;
+          break;
+        }
+        if (assigned.contains(user.id)) {
+          skipped++;
+          continue;
+        }
+        if (pending.contains(user.id)) continue;
+        try {
+          final (_, created) = await service.assignMembership(
+            userId: user.id,
+            projectId: projectId,
+            role: '',
+          );
+          if (created) {
+            createdIds[user.id] = user.getStringValue('nombre_usuario');
+            pending.add(user.id);
+          } else {
+            skipped++;
+          }
+          assigned.add(user.id);
+        } catch (failure) {
+          failed[user.id] = user.getStringValue('nombre_usuario');
+          failedIds.add(user.id);
+          // A timeout or server error after POST may hide a committed create.
+          if (failure is! ClientException ||
+              failure.statusCode < 400 ||
+              failure.statusCode >= 500 ||
+              failure.statusCode == 408 ||
+              failure.statusCode == 429) {
+            pending.add(user.id);
+          }
+          if (service.canWrite?.call() == false) {
+            revoked = true;
+            break;
+          }
+        }
+      }
+      if (revoked) {
+        failedIds.addAll(
+          targets.map((u) => u.id).where((id) => !assigned.contains(id)),
+        );
+      }
+      if (!_alive) return;
+      // Releer siempre: nunca presentar una escritura como confirmada sin
+      // reflejar la fuente remota, incluso si hubo fallos parciales.
+      try {
+        final fresh = await service.allAssignments();
+        if (!_alive) return;
+        final verified = fresh
+            .where((m) => m.getStringValue('proyecto') == projectId)
+            .map((m) => m.getStringValue('usuario'))
+            .toSet();
+        pending.removeAll(verified);
+        final unverified = targets
+            .where((u) => pending.contains(u.id))
+            .toList();
+        final confirmed =
+            createdIds.entries
+                .where((e) => verified.contains(e.key))
+                .map((e) => e.value)
+                .toList()
+              ..addAll(
+                failed.entries
+                    .where((e) => verified.contains(e.key))
+                    .map((e) => e.value),
+              );
+        failedIds.removeAll(verified);
+        final rejected = failed.entries
+            .where((e) => !verified.contains(e.key) && !pending.contains(e.key))
+            .map((e) => e.value)
+            .toList();
+        failedIds.addAll(unverified.map((u) => u.id));
+        _set(
+          state.copyWith(
+            assignments: fresh,
+            memberships: selected == null
+                ? memberships
+                : fresh
+                      .where((m) => m.getStringValue('usuario') == selected!.id)
+                      .toList(),
+            bulkSelection: failedIds,
+          ),
+        );
+        message =
+            'Asignados: ${confirmed.isEmpty ? "ninguno" : confirmed.join(", ")}. '
+            'Ya asignados: $skipped. '
+            'Fallidos: ${rejected.isEmpty ? "ninguno" : rejected.join(", ")}.'
+            '${revoked ? " Acceso revocado; resto sin procesar." : ""}';
+        if (unverified.isNotEmpty) {
+          error =
+              'No se pudo verificar asignación: ${unverified.map((u) => u.getStringValue('nombre_usuario')).join(", ")}. Relee las membresías antes de reintentar; no se reenviarán estas altas sin confirmación.';
+        }
+      } catch (_) {
+        failedIds.addAll(targets.map((u) => u.id).where(pending.contains));
+        _set(state.copyWith(bulkSelection: failedIds));
+        error =
+            'Resultado sin verificar: ${createdIds.length} asignaciones aceptadas, '
+            '${failed.length} fallidas o no verificadas, $skipped ya asignadas. '
+            'No se pudieron actualizar las membresías; verifica antes de reintentar.';
+      }
+    } catch (_) {
+      if (_alive) {
+        error = 'No se pudieron comprobar las membresías; no se asignó nadie.';
+      }
+    } finally {
+      if (_alive) saving = false;
+    }
+  }
+
   RecordModel? get selected => _view.selected;
   set selected(RecordModel? value) => _set(state.copyWith(selected: value));
   RecordModel? get membership => _view.membership;
@@ -222,21 +557,14 @@ class UsersController extends Notifier<UsersState> {
   set role(String value) => _set(state.copyWith(role: value));
   String get search => _view.search;
   set search(String value) => _set(state.copyWith(search: value));
-  String? get projectFilter => _view.projectFilter;
-  set projectFilter(String? value) =>
-      _set(state.copyWith(projectFilter: value));
+  int get group => _view.group;
+  set group(int value) => _set(state.copyWith(group: value));
   String? get error => _view.error;
   set error(String? value) => _set(state.copyWith(error: value));
   String? get message => _view.message;
   set message(String? value) => _set(state.copyWith(message: value));
-  int get page => _view.page;
-  set page(int value) => _set(state.copyWith(page: value));
-  int get totalPages => _view.totalPages;
-  set totalPages(int value) => _set(state.copyWith(totalPages: value));
   int get revision => _view.revision;
   set revision(int value) => _set(state.copyWith(revision: value));
-  int? get totalItems => _view.totalItems;
-  set totalItems(int? value) => _set(state.copyWith(totalItems: value));
   bool get loading => _view.loading;
   set loading(bool value) => _set(state.copyWith(loading: value));
   bool get saving => _view.saving;
@@ -246,14 +574,128 @@ class UsersController extends Notifier<UsersState> {
   bool get catalogsReady => _view.catalogsReady;
   set catalogsReady(bool value) => _set(state.copyWith(catalogsReady: value));
   bool get busy => _view.busy;
-  Map<String, int> get principalRoleCountsOnPage =>
-      _view.principalRoleCountsOnPage;
-  Set<String> get duplicateDocumentsOnPage => _view.duplicateDocumentsOnPage;
+  int get groupCount => _view.groupCount;
+  Set<String> get duplicateDocuments => _view.duplicateDocuments;
   Set<String> get inherited => _view.inherited;
   bool get roleValid => _view.roleValid;
   Set<String> get effective => _view.effective;
   void editIdentity(String field, String value) =>
       draft = {...draft, field: value};
+
+  Future<bool> createGlobal({
+    required Map<String, String> names,
+    required String ci,
+    required String role,
+    required String password,
+    required String passwordConfirm,
+  }) async {
+    if (!_alive ||
+        busy ||
+        service.canWrite?.call() == false ||
+        creationUnverified) {
+      return false;
+    }
+    if (_blockedDocuments.contains(_documentKey(ci))) {
+      error = 'Este CI pertenece a un intento sin respuesta definitiva. No repitas esa alta en esta sesión.';
+      return false;
+    }
+    saving = true;
+    error = null;
+    message = null;
+    try {
+      await service.createGlobal(
+        names: names,
+        ci: ci,
+        role: role,
+        password: password,
+        passwordConfirm: passwordConfirm,
+      );
+      if (!_alive) return true;
+      saving = false;
+      await load();
+      if (_alive) {
+        final failed = error != null;
+        error = null;
+        message = failed
+            ? 'Cuenta creada; no se pudo actualizar la lista. Recarga antes de asignarla.'
+            : 'Cuenta creada. Para verla aquí, asígnala al proyecto con Agregar usuarios.';
+      }
+      return true;
+    } on UnverifiedUserCreation catch (e) {
+      _unverifiedUsername = e.username;
+      _pendingDocument = _documentKey(ci);
+      _blockedDocuments.add(_pendingDocument!);
+      if (_alive) {
+        error = 'Resultado sin verificar. Usa Comprobar resultado; no repitas esta alta.';
+      }
+    } on FormatException catch (e) {
+      if (_alive) {
+        error = e.message;
+      }
+    } catch (_) {
+      if (_alive) {
+        error =
+            'No se pudo crear la cuenta. Revisa los datos y las reglas API.';
+      }
+    } finally {
+      if (_alive) saving = false;
+    }
+    return false;
+  }
+
+  Future<CreationCheck> checkCreation() async {
+    if (!_alive || !creationUnverified || busy) {
+      return CreationCheck.unavailable;
+    }
+    loading = true;
+    try {
+      final fresh = await service.listAll();
+      if (!_alive) return CreationCheck.unavailable;
+      final found = fresh.any(
+        (u) =>
+            u.getStringValue('nombre_usuario') == _unverifiedUsername &&
+            _documentKey(u.getStringValue('carnet_identidad')) ==
+                _pendingDocument,
+      );
+      if (found) {
+        users = fresh;
+        _unverifiedUsername = null;
+        _pendingDocument = null;
+        error = null;
+        message = 'Cuenta detectada en el servidor. Para verla aquí, asígnala al proyecto con Agregar usuarios.';
+        return CreationCheck.detected;
+      }
+      error = 'No se detectó la cuenta. Su ausencia en esta lectura no demuestra que el alta falló; no la repitas.';
+      return CreationCheck.uncertain;
+    } catch (_) {
+      if (_alive) {
+        error = 'No se pudo comprobar el resultado. No se sabe si la cuenta fue creada; no la repitas.';
+      }
+      return CreationCheck.unavailable;
+    } finally {
+      if (_alive) loading = false;
+    }
+  }
+
+  void startDifferentCreation() {
+    if (!_alive || !creationUnverified || busy) return;
+    _unverifiedUsername = null;
+    _pendingDocument = null;
+    error = null;
+    message = null;
+    // The document fingerprint remains blocked for this controller session.
+  }
+
+  /// Búsqueda local sobre la lista completa: vuelve al primer grupo.
+  void query(String value) {
+    if (!_alive) return;
+    _set(state.copyWith(search: value, group: 0));
+  }
+
+  void showGroup(int value) {
+    if (!_alive) return;
+    group = value.clamp(0, _view.groupCount - 1);
+  }
 
   Future<void> initialize() async {
     if (!_alive || busy) return;
@@ -267,6 +709,9 @@ class UsersController extends Notifier<UsersState> {
       ]);
       if (!_alive) return;
       projects = result[0];
+      if (!_view.projects.any((p) => p.id == _view.projectFilter)) {
+        filterProject(_view.currentProject);
+      }
       roles = result[1];
       permissions = result[2];
       catalogsReady =
@@ -290,37 +735,27 @@ class UsersController extends Notifier<UsersState> {
     if (_alive) await load();
   }
 
-  void query(String value) {
-    if (!_alive) return;
-    search = value;
-    ++_listGeneration;
-    _debounce?.cancel();
-    _debounce = Timer(
-      const Duration(milliseconds: 350),
-      () => load(targetPage: 1),
-    );
-  }
-
-  Future<void> filter(String? value) async {
-    projectFilter = value;
-    await load(targetPage: 1);
-  }
-
-  Future<void> load({int? targetPage}) async {
+  /// Carga cuentas y membresías; el resumen y el directorio se acotan al proyecto.
+  Future<void> load() async {
     if (!_alive) return;
     final generation = ++_listGeneration;
     loading = true;
     try {
-      final result = await service.list(
-        targetPage ?? page,
-        search,
-        projectFilter,
-      );
+      final result = await Future.wait([
+        service.listAll(),
+        service.allAssignments(),
+      ]);
       if (!_alive || generation != _listGeneration) return;
-      users = result.items;
-      page = result.page;
-      totalPages = result.totalPages;
-      totalItems = result.totalItems;
+      _set(state.copyWith(users: result[0], assignments: result[1]));
+      // A read confirms existence, but absence cannot prove a POST failed.
+      for (final entry in _unverifiedAssignments.entries) {
+        entry.value.removeAll(
+          _view.assignments
+              .where((m) => m.getStringValue('proyecto') == entry.key)
+              .map((m) => m.getStringValue('usuario')),
+        );
+      }
+      if (group >= _view.groupCount) group = 0;
     } catch (_) {
       if (_alive && generation == _listGeneration) {
         error = 'No se pudo cargar la lista de usuarios.';
@@ -335,12 +770,23 @@ class UsersController extends Notifier<UsersState> {
   Future<void> select(RecordModel user) async {
     if (!_alive || saving) return;
     final generation = ++_detailGeneration;
-    selected = null;
-    membership = null;
-    editable = false;
-    error = null;
-    message = null;
-    loading = true;
+    _set(
+      state.copyWith(
+        selected: null,
+        membership: null,
+        memberships: <RecordModel>[],
+        draft: <String, String>{},
+        fieldErrors: <String, String>{},
+        grants: <String>{},
+        denials: <String>{},
+        role: '',
+        editable: false,
+        error: null,
+        message: null,
+        loading: true,
+        revision: revision + 1,
+      ),
+    );
     try {
       final detail = await service.user(user.id);
       if (!_alive || generation != _detailGeneration) return;
@@ -451,6 +897,39 @@ class UsersController extends Notifier<UsersState> {
       return;
     }
     final userId = selected!.id, selectedRole = role;
+    final pending = _unverifiedAssignments.putIfAbsent(
+      projectId,
+      () => <String>{},
+    );
+    if (pending.contains(userId)) {
+      try {
+        final fresh = await service.allAssignments();
+        if (!_alive) return;
+        _set(state.copyWith(assignments: fresh));
+        final matches = fresh.where(
+          (m) =>
+              m.getStringValue('usuario') == userId &&
+              m.getStringValue('proyecto') == projectId,
+        );
+        if (matches.length == 1) {
+          memberships = fresh
+              .where((m) => m.getStringValue('usuario') == userId)
+              .toList();
+          selectMembership(projectId);
+          pending.remove(userId);
+          message = 'La membresía ya existía; se ha seleccionado.';
+          error = null;
+        } else {
+          error = 'La membresía se guardó, pero no se pudo verificar la asignación. Recarga antes de reintentar.';
+        }
+      } catch (_) {
+        if (_alive) {
+          error = 'La membresía se guardó, pero no se pudo actualizar el directorio. Recarga antes de reintentar.';
+        }
+      }
+      return;
+    }
+    var savedRemotely = false;
     await _save(() async {
       final (saved, created) = await service.assignMembership(
         userId: userId,
@@ -458,17 +937,40 @@ class UsersController extends Notifier<UsersState> {
         role: selectedRole,
       );
       if (!_alive) return;
+      savedRemotely = true;
+      if (created) pending.add(userId);
       memberships = [
         for (final m in memberships)
           if (m.id != saved.id) m,
         saved,
       ];
       selectMembership(projectId);
+      try {
+        final fresh = await service.allAssignments();
+        if (!_alive) return;
+        _set(state.copyWith(assignments: fresh));
+        if (created) {
+          if (!fresh.any(
+            (m) =>
+                m.getStringValue('usuario') == userId &&
+                m.getStringValue('proyecto') == projectId,
+          )) {
+            error = 'La membresía se guardó, pero no se pudo verificar la asignación. Recarga antes de reintentar.';
+            return;
+          }
+          pending.remove(userId);
+        }
+      } catch (_) {
+        if (_alive) {
+          error = 'La membresía se guardó, pero no se pudo actualizar el directorio. Recarga antes de reintentar.';
+        }
+        return;
+      }
       message = created
           ? 'Usuario asignado al proyecto.'
           : 'La membresía ya existía; se ha seleccionado.';
     });
-    if (_alive && error != null) {
+    if (_alive && error != null && !savedRemotely) {
       error = 'No se pudo asignar. La selección se conserva. Comprueba las reglas API y los campos requeridos del servidor.';
     }
   }
@@ -479,7 +981,7 @@ class UsersController extends Notifier<UsersState> {
     message = null;
     try {
       await action();
-      if (_alive) message ??= 'Cambios guardados.';
+      if (_alive && error == null) message ??= 'Cambios guardados.';
     } on ClientException catch (e) {
       if (!_alive) return;
       final data = e.response['data'];

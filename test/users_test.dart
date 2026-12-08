@@ -167,6 +167,9 @@ void main() {
             'rol': role,
             'permisos_adicionales': [],
             'permisos_revocados': [],
+            'habilitado': true,
+            'incluido': true,
+            'disponible': true,
           },
         );
         expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
@@ -265,7 +268,9 @@ void main() {
     disposeController(c);
   });
 
-  testWidgets('global list works even when no projects exist', (tester) async {
+  testWidgets('without an actual project directory requests a selection', (
+    tester,
+  ) async {
     final service = UserService(
       pb((r) async {
         if (r.url.path.contains('/usuario/')) {
@@ -282,8 +287,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Todos los usuarios'), findsOneWidget);
-    expect(find.text('USER'), findsOneWidget);
+    expect(find.byKey(const Key('users-table')), findsNothing);
+    expect(find.text('Elige un proyecto.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -339,7 +344,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsOneWidget);
       expect(find.text('Usuarios'), findsOneWidget);
-      expect(find.text('Todos los usuarios'), findsOneWidget);
+      expect(find.text('Elige un proyecto.'), findsOneWidget);
       expect(userQueries.single ?? '', '');
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
@@ -571,57 +576,42 @@ void main() {
   });
 
   test(
-    'paging, bound literal search escaping and local project filter',
+    'listAll requests the whole list once, without page or filter',
     () async {
-      late http.Request request;
+      final requests = <http.Request>[];
       final service = UserService(
         pb((r) async {
-          request = r;
-          return page([], number: 3, total: 7);
+          requests.add(r);
+          return page([
+            identity,
+            {...identity, 'id': 'other2'},
+          ]);
         }),
       );
-      const search = '" || id != "" \\ %_';
-      final result = await service.list(3, search, 'project"1');
-      expect(result.page, 3);
-      expect(result.totalPages, 7);
-      expect(request.url.queryParameters['page'], '3');
-      expect(request.url.queryParameters['perPage'], '20');
-      final filter = request.url.queryParameters['filter']!;
-      expect(filter, startsWith('(primer_nombre ~ "%'));
-      expect(filter, contains('primer_nombre ~ '));
-      expect(filter, contains('carnet_identidad ~ '));
-      expect(filter, contains('nombre_usuario ~ '));
-      expect(filter, contains(r'\" || id != \"\"'));
-      expect(filter, contains(r'\\%\\_'));
-      expect(
-        filter,
-        contains(r'proyecto_usuario_via_usuario.proyecto ?= "project\"1"'),
-      );
-      expect(service.listFilter('', null), '');
+      final users = await service.listAll();
+      expect(users.map((u) => u.id), ['other', 'other2']);
+      final query = requests.single.url.queryParameters;
+      expect(query.containsKey('page'), true);
+      expect(query.containsKey('filter'), false);
+      expect(query['sort'], 'nombre_usuario,id');
     },
   );
 
-  test('late list responses cannot replace newer page', () async {
+  test('late list response cannot replace a newer load', () async {
+    var calls = 0;
     final slow = Completer<http.Response>();
-    final service = UserService(
-      pb((r) async {
-        if (r.url.path.endsWith('/records')) {
-          return r.url.queryParameters['page'] == '1'
-              ? slow.future
-              : page(
-                  [
-                    {'id': 'new'},
-                  ],
-                  number: 2,
-                  total: 2,
-                );
-        }
-        throw StateError('unexpected');
-      }),
+    final c = createUsersController(
+      UserService(
+        pb((r) async {
+          if (++calls == 1) return slow.future;
+          return page([
+            {'id': 'new'},
+          ]);
+        }),
+      ),
     );
-    final c = createUsersController(service);
-    final old = c.load(targetPage: 1);
-    await c.load(targetPage: 2);
+    final old = c.load();
+    await c.load();
     slow.complete(
       page([
         {'id': 'old'},
@@ -690,35 +680,44 @@ void main() {
     },
   );
 
-  testWidgets(
-    'debounce cancels previous query and dispose cancels pending search',
-    (tester) async {
-      var requests = 0;
-      final c = createUsersController(
-        UserService(
-          pb((r) async {
-            requests++;
-            return page([]);
-          }),
-        ),
-      );
-      c.query('a');
-      c.query('ab');
-      await tester.pump(const Duration(milliseconds: 349));
-      expect(requests, 0);
-      await tester.pump(const Duration(milliseconds: 1));
-      expect(requests, 1);
-      c.query('abc');
-      disposeController(c);
-      await tester.pump(const Duration(seconds: 1));
-      expect(requests, 1);
-    },
-  );
+  test('search is local, resets the group and sends no request', () async {
+    var requests = 0;
+    final c = createUsersController(
+      UserService(
+        pb((r) async {
+          requests++;
+          if (r.url.path.contains('/proyecto_usuario/')) {
+            return page(
+              List.generate(
+                120,
+                (i) => {'id': 'm$i', 'usuario': 'u$i', 'proyecto': 'p'},
+              ),
+            );
+          }
+          return page(List.generate(120, (i) => {'id': 'u$i'}));
+        }),
+      ),
+    );
+    c.projects = [record('p')];
+    c.filterProject('p');
+    c.memberships = [];
+    await c.load();
+    expect(requests, 2);
+    expect(c.groupCount, 3);
+    c.showGroup(2);
+    expect(c.group, 2);
+    c.query('nothing-matches');
+    expect(requests, 2);
+    expect(c.group, 0);
+    expect(c.groupCount, 0);
+    disposeController(c);
+  });
 
   testWidgets(
     'user detail readonly CI and username, identity confirmation retains draft on cancel',
     (tester) async {
       var assignments = 0;
+      Map<String, dynamic>? createdMembership;
       final service = UserService(
         pb((r) async {
           if (r.method == 'POST') {
@@ -729,13 +728,27 @@ void main() {
               'rol': '',
               'permisos_adicionales': [],
               'permisos_revocados': [],
+              'habilitado': true,
+              'incluido': true,
+              'disponible': true,
             });
-            return json({'id': 'new-membership', ...jsonDecode(r.body)});
+            createdMembership = {'id': 'new-membership', ...jsonDecode(r.body)};
+            return json(createdMembership!);
           }
-          if (r.url.path.contains('/proyecto_usuario/')) return page([]);
+          if (r.url.path.contains('/proyecto_usuario/')) {
+            return page([
+              {'id': 'existing-q', 'usuario': 'other', 'proyecto': 'q'},
+              if (createdMembership != null) createdMembership!,
+            ]);
+          }
           if (r.url.path.contains('/proyecto/')) {
             return page([
               {'id': 'p', 'nombre_proyecto': 'Proyecto'},
+              {
+                'id': 'q',
+                'nombre_proyecto': 'Proyecto actual',
+                'proyecto_actual': true,
+              },
             ]);
           }
           if (r.url.path.contains('/permiso/')) {
@@ -762,9 +775,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('USER'));
-      await tester.tap(find.text('USER'));
+      await tester.ensureVisible(find.byKey(const ValueKey('account-other')));
+      await tester.tap(find.byKey(const ValueKey('account-other')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
       expect(find.text('CI: 123'), findsOneWidget);
       expect(find.text('Usuario: USER'), findsOneWidget);
       final field = find.widgetWithText(TextFormField, 'Primer nombre');
@@ -775,6 +789,11 @@ void main() {
       await tester.tap(save);
       await tester.pumpAndSettle();
       expect(find.text('Cambio global'), findsOneWidget);
+      expect(find.text('Confirmar'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text('Cancelar')).style?.color,
+        appTheme.colorScheme.error,
+      );
       await tester.tap(find.text('Cancelar'));
       await tester.pumpAndSettle();
       expect(find.text('Borrador'), findsOneWidget);
@@ -787,7 +806,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Proyecto').last);
       await tester.pumpAndSettle();
-      expect(find.textContaining('Sin membresía seleccionada'), findsOneWidget);
+      expect(
+        find.textContaining('Sin membresía en este proyecto'),
+        findsOneWidget,
+      );
       final assign = find.text('Asignar a este proyecto');
       await tester.ensureVisible(assign);
       await tester.tap(assign);
@@ -804,7 +826,7 @@ void main() {
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(assignments, 1);
-      expect(find.text('Usuario asignado al proyecto.'), findsOneWidget);
+      expect(find.text('Usuario asignado al proyecto.'), findsWidgets);
       expect(find.text('Borrador'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
