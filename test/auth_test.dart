@@ -57,8 +57,10 @@ void main() {
               {'id': 'membership-1', 'rol': 'role-2'},
             ],
           });
+        case '/api/collections/rol/records/role-1':
+          return _json({'id': 'role-1', 'nombre_rol': 'LAPTOP'});
         case '/api/collections/rol/records/role-2':
-          return _json({'id': 'role-2', 'nombre_rol': 'LAPTOP'});
+          return _json({'id': 'role-2', 'nombre_rol': 'SUPERVISOR'});
         default:
           return _json({}, 404);
       }

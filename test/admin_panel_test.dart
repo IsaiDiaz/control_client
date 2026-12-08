@@ -496,12 +496,16 @@ void main() {
     (tester) async {
       var fail = false;
       var writes = 0;
+      Map<String, dynamic>? created;
       final service = ProjectService(
         client((request) async {
-          if (request.method == 'GET') return list([]);
+          if (request.method == 'GET') {
+            return list([if (created != null) created!]);
+          }
           writes++;
           if (fail) return json({}, 403);
-          return json({...jsonDecode(request.body), 'id': 'created'});
+          created = {...jsonDecode(request.body), 'id': 'created'};
+          return json(created!);
         }),
       );
       await tester.pumpWidget(
@@ -606,7 +610,8 @@ void main() {
         expect(find.byType(AdminPage), findsNothing);
         expect(find.byType(SessionPage), findsOneWidget);
         expect(find.byType(Drawer), findsNothing);
-        expect(find.text('Proyecto: Activo'), findsOneWidget);
+        expect(find.text('Proyecto: Activo'), findsNothing);
+        expect(find.textContaining('Solo perfil personal'), findsOneWidget);
         await tester.tap(find.text('Cerrar sesión'));
       }
       await tester.pumpAndSettle();

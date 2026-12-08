@@ -11,13 +11,18 @@ class AccessSnapshot {
     required this.role,
     this.project,
     this.membership,
+    this.assignedProjects = const [],
   });
   final RecordModel user, principalRole, role;
   final RecordModel? project, membership;
+  final List<RecordModel> assignedProjects;
   bool get administrator =>
       principalRole.getStringValue('nombre_rol') == 'ADMINISTRADOR';
+  bool get accountOnly => !administrator && membership == null;
   Set<String> get permissions => effectivePermissions(
-    relationIds(role, 'permisos'),
+    project != null && membership != null
+        ? relationIds(role, 'permisos')
+        : <String>{},
     relationIds(membership, 'permisos_adicionales'),
     relationIds(membership, 'permisos_revocados'),
   );
@@ -92,19 +97,49 @@ class AccessService {
       if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR') {
         final projects = await client
             .collection('proyecto')
-            .getFullList(filter: 'proyecto_actual = true');
-        requireSingleActiveProject(projects);
-        project = projects.single;
-        final entries = await client
-            .collection('proyecto_usuario')
             .getFullList(
-              filter: client.filter(
-                'usuario = {:user} && proyecto = {:project}',
-                {'user': id, 'project': project.id},
-              ),
+              filter: 'proyecto_actual = true',
+              fields: 'id,nombre_proyecto',
             );
+        project = optionalSingleActiveProject(projects) == null
+            ? null
+            : projects.single;
+        final entries = project == null
+            ? <RecordModel>[]
+            : await client
+                  .collection('proyecto_usuario')
+                  .getFullList(
+                    filter: client.filter(
+                      'usuario = {:user} && proyecto = {:project}',
+                      {'user': id, 'project': project.id},
+                    ),
+                  );
         if (entries.length > 1) throw StateError('Ambiguous membership');
         membership = entries.firstOrNull;
+        if (membership == null) project = null;
+      }
+      final assignedProjects = <RecordModel>[];
+      if (project == null &&
+          principal.getStringValue('nombre_rol') != 'ADMINISTRADOR') {
+        final own = await client
+            .collection('proyecto_usuario')
+            .getFullList(
+              filter: client.filter('usuario = {:user}', {'user': id}),
+            );
+        for (final entry in own) {
+          final projectId = entry.getStringValue('proyecto');
+          if (projectId.isEmpty) continue;
+          try {
+            assignedProjects.add(
+              await client
+                  .collection('proyecto')
+                  .getOne(projectId, fields: 'id,nombre_proyecto'),
+            );
+          } on ClientException catch (error) {
+            if (error.statusCode != 403 && error.statusCode != 404) rethrow;
+            // The project view rule may deny a readable membership's project.
+          }
+        }
       }
       final roleId = resolveRoleId(user, [?membership]);
       if (roleId == null || roleId.isEmpty) throw StateError('Missing role');
@@ -114,12 +149,17 @@ class AccessService {
       if (role.getStringValue('nombre_rol').isEmpty) {
         throw StateError('Missing role name');
       }
+      if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR' &&
+          role.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
+        throw StateError('Administrator membership role not allowed');
+      }
       final result = AccessSnapshot(
         user: user,
         principalRole: principal,
         role: role,
         project: project,
         membership: membership,
+        assignedProjects: assignedProjects,
       );
       if (kDebugMode) debugPrint('[access] Read success');
       return result;
@@ -138,12 +178,11 @@ class AccessService {
     'rol/${snapshot.role.id}': null,
     if (!snapshot.administrator) ...{
       'proyecto/*': client.filter('proyecto_actual = true || id = {:id}', {
-        'id': snapshot.project!.id,
+        'id': snapshot.project?.id ?? '',
       }),
-      'proyecto_usuario/*': client.filter(
-        'usuario = {:user} && proyecto = {:project}',
-        {'user': snapshot.user.id, 'project': snapshot.project!.id},
-      ),
+      'proyecto_usuario/*': client.filter('usuario = {:user}', {
+        'user': snapshot.user.id,
+      }),
     },
   };
 }

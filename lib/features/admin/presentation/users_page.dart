@@ -7,6 +7,8 @@ import '../../../core/app_providers.dart';
 
 import '../application/users_controller.dart';
 import '../data/user_service.dart';
+import '../../auth/application/login_controller.dart';
+import '../../auth/presentation/own_password_dialog.dart';
 import 'users_directory.dart';
 import 'user_memberships_summary.dart';
 import 'users_summary.dart';
@@ -15,10 +17,12 @@ import 'create_user_dialog.dart';
 
 /// Acciones previstas en el gestor original que aún no tienen lógica.
 const _pending = 'Aún no disponible';
+const _tagStyle = ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder()));
 
 class UsersPage extends ConsumerStatefulWidget {
-  const UsersPage({super.key, required this.session});
+  const UsersPage({super.key, required this.session, this.onLogout});
   final SessionKey session;
+  final VoidCallback? onLogout;
   @override
   ConsumerState<UsersPage> createState() => _UsersPageState();
 }
@@ -153,13 +157,18 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               final c = ref.watch(usersProvider(widget.session));
               return AlertDialog(
                 key: const Key('user-account-panel'),
-                constraints: const BoxConstraints(maxWidth: 780),
+                constraints: const BoxConstraints(maxWidth: 900),
                 title: const Text('Cuenta y permisos'),
                 content: SizedBox(
-                  width: 680,
+                  width: 800,
                   child: c.selected == null
                       ? const Center(child: Text('No se pudo leer la cuenta.'))
-                      : SingleChildScrollView(child: _account()),
+                      : SingleChildScrollView(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: _account(),
+                          ),
+                        ),
                 ),
                 actions: [
                   TextButton(
@@ -258,6 +267,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           initialValue: state.projectFilter ?? '',
           decoration: const InputDecoration(labelText: 'Proyecto'),
           items: [
+            const DropdownMenuItem(
+              value: allUsersFilter,
+              child: Text('Todos los usuarios'),
+            ),
             if (state.projectFilter == null)
               const DropdownMenuItem(
                 value: '',
@@ -294,7 +307,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         ),
       ),
       FilledButton.icon(
-        onPressed: state.busy || state.projectFilter == null || !_canAct
+        onPressed: state.busy || state.allUsers || !_canAct
             ? null
             : () => showDialog<void>(
                 context: context,
@@ -310,6 +323,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         label: const Text('Agregar usuarios'),
       ),
       OutlinedButton.icon(
+        style: _tagStyle,
         onPressed: state.busy || !state.catalogsReady || !_canAct
             ? null
             : () => showDialog<void>(
@@ -332,12 +346,14 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         Tooltip(
           message: _pending,
           child: OutlinedButton.icon(
+            style: _tagStyle,
             onPressed: null,
             icon: Icon(action.$2),
             label: Text(action.$1),
           ),
         ),
       OutlinedButton.icon(
+        style: _tagStyle,
         onPressed: state.busy ? null : controller.initialize,
         icon: const Icon(Icons.refresh),
         label: const Text('Recargar'),
@@ -364,48 +380,85 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         if (c.message != null)
           Semantics(liveRegion: true, child: Text(c.message!)),
         _section('Datos personales'),
-        Text(fullName(user), style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        Text(
-          'Usuario: ${user.getStringValue('nombre_usuario').isEmpty ? 'No disponible' : user.getStringValue('nombre_usuario')}',
-        ),
-        Text(
-          'CI: ${user.getStringValue('carnet_identidad').isEmpty ? 'No disponible' : user.getStringValue('carnet_identidad')}',
-        ),
-        Text(
-          'Rol principal: ${c.roles.where((r) => r.id == user.getStringValue('rol')).map((r) => r.getStringValue('nombre_rol')).where((name) => name.isNotEmpty).firstOrNull ?? 'No disponible'}',
-        ),
+        if (!c.editable || c.own)
+          Text(
+            'Rol principal: ${c.roles.where((r) => r.id == user.getStringValue('rol')).map((r) => r.getStringValue('nombre_rol')).where((name) => name.isNotEmpty).firstOrNull ?? 'No disponible'}',
+          ),
+        if (c.editable && !c.own)
+          DropdownButtonFormField<String>(
+            key: ValueKey('principal-${c.revision}'),
+            initialValue: c.draft['rol_principal'],
+            decoration: const InputDecoration(labelText: 'Rol principal'),
+            items: [
+              for (final r in c.roles.where(
+                (r) => r.getStringValue('nombre_rol') != 'ADMINISTRADOR',
+              ))
+                DropdownMenuItem(
+                  value: r.id,
+                  child: Text(r.getStringValue('nombre_rol')),
+                ),
+            ],
+            onChanged: c.busy
+                ? null
+                : (v) {
+                    if (v != null) c.editIdentity('rol_principal', v);
+                  },
+          ),
         if (!c.editable)
-          const Text('Solo lectura: cuenta propia o administradora.'),
-        const SizedBox(height: 12),
+          const Text('Solo lectura: cuenta administradora protegida.'),
+        const SizedBox(height: 20),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final action in const [
-              ('Estados y disponibilidad', Icons.tune),
-              ('Credenciales', Icons.key_outlined),
-            ])
-              Tooltip(
-                message: _pending,
-                child: OutlinedButton.icon(
-                  onPressed: null,
-                  icon: Icon(action.$2),
-                  label: Text(action.$1),
-                ),
+            Tooltip(
+              message: _pending,
+              child: OutlinedButton.icon(
+                onPressed: null,
+                icon: Icon(Icons.tune),
+                label: Text('Estados y disponibilidad'),
               ),
+            ),
+            OutlinedButton.icon(
+              onPressed: c.editable && !c.busy && _canAct
+                  ? () => showDialog<void>(
+                      context: context,
+                      builder: (_) => UncontrolledProviderScope(
+                        container: ProviderScope.containerOf(context),
+                        child: c.own
+                            ? OwnPasswordDialog(
+                                service: ref.read(
+                                  userServiceProvider(widget.session),
+                                ),
+                                onChanged: () => widget.onLogout?.call(),
+                              )
+                            : _PasswordDialog(
+                                session: widget.session,
+                                user: user,
+                                canAct: () => _canAct,
+                              ),
+                      ),
+                    )
+                  : null,
+              icon: const Icon(Icons.key_outlined),
+              label: const Text('Credenciales'),
+            ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 20),
         LayoutBuilder(
           builder: (context, constraints) => Wrap(
-            spacing: 12,
-            runSpacing: 16,
+            spacing: 20,
+            runSpacing: 20,
             children: [
-              for (final f in identityFields)
+              for (final f in [
+                ...identityFields,
+                if (c.editable || c.own) 'carnet_identidad',
+                'nombre_usuario',
+              ])
                 SizedBox(
-                  width: constraints.maxWidth >= 430
-                      ? (constraints.maxWidth - 12) / 2
+                  width: constraints.maxWidth >= 620
+                      ? (constraints.maxWidth - 20) / 2
                       : constraints.maxWidth,
                   child: TextFormField(
                     key: ValueKey('${c.revision}-$f'),
@@ -417,6 +470,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                         'segundo_nombre': 'Segundo nombre',
                         'primer_apellido': 'Primer apellido',
                         'segundo_apellido': 'Segundo apellido',
+                        'carnet_identidad': 'CI',
+                        'nombre_usuario': 'Nombre de usuario',
                       }[f],
                       errorText: c.fieldErrors[f],
                     ),
@@ -433,18 +488,29 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               : () async {
                   if (await confirm(
                         'Cambio global',
-                        'Los nombres y apellidos cambiarán en todos los proyectos. ¿Guardar?',
+                        'La identidad y, si corresponde, el rol principal cambiarán en todos los proyectos. Cambiar el CI no cambia la contraseña. ¿Guardar?',
                       ) &&
                       _canAct) {
+                    final previous = user.getStringValue('nombre_usuario');
                     await c.saveIdentity();
+                    if (mounted &&
+                        c.error == null &&
+                        c.own &&
+                        c.selected?.getStringValue('nombre_usuario') !=
+                            previous) {
+                      await LoginController.rememberUsername(
+                        c.selected!.getStringValue('nombre_usuario'),
+                      );
+                      widget.onLogout?.call();
+                    }
                   }
                 },
-          child: const Text('Guardar nombres y apellidos'),
+          child: const Text('Guardar identidad'),
         ),
-        const Divider(height: 32),
+        const Divider(height: 48),
         _section('Membresías'),
         UserMembershipsSummary(state: ref.read(usersProvider(widget.session))),
-        const SizedBox(height: 16),
+        const SizedBox(height: 24),
         DropdownButtonFormField<String>(
           key: ValueKey('project-${user.id}-${c.revision}'),
           initialValue: project,
@@ -478,7 +544,12 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         if (project != null && c.membership == null)
           const Text('Sin membresía en este proyecto.'),
         if (project != null) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
+          if (c.membership != null)
+            Text(
+              'Rol en este proyecto: ${ref.read(usersProvider(widget.session)).membershipRoleLabel(c.membership!)}',
+            ),
+          const SizedBox(height: 12),
           if (!c.catalogsReady || !c.roleValid)
             const Text('Catálogo o rol no disponible: guardado bloqueado.'),
           DropdownButtonFormField<String>(
@@ -515,13 +586,13 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                   child: Text(r.getStringValue('nombre_rol')),
                 ),
             ],
-            onChanged: c.busy || !c.catalogsReady
+            onChanged: c.busy || c.own || !c.catalogsReady
                 ? null
                 : (v) => c.changeRole(v!),
           ),
           if (c.membership == null)
             FilledButton(
-              onPressed: c.busy || !c.catalogsReady || !c.roleValid
+              onPressed: c.busy || c.own || !c.catalogsReady || !c.roleValid
                   ? null
                   : () async {
                       final projectId = project!;
@@ -541,6 +612,38 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             ),
         ],
         if (c.membership != null) ...[
+          const SizedBox(height: 24),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ).copyWith(
+              side: WidgetStateProperty.resolveWith(
+                (states) => BorderSide(
+                  color: states.contains(WidgetState.disabled)
+                      ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12)
+                      : Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+            onPressed: c.busy || c.own || !_canAct
+                ? null
+                : () async {
+                    if (!await confirm(
+                          'Desasignar de este proyecto',
+                          'Se elimina SOLO esta membresía y su rol alternativo, permisos adicionales/revocados y estados de este proyecto. La cuenta global y otros proyectos permanecen. ¿Desasignar?',
+                        ) ||
+                        !_canAct) {
+                      return;
+                    }
+                    if (await c.unassignMembership() && mounted) {
+                      Navigator.of(context).pop();
+                      await c.load();
+                    }
+                  },
+            icon: const Icon(Icons.person_remove_outlined),
+            label: const Text('Desasignar de este proyecto'),
+          ),
+          const SizedBox(height: 24),
           _section('Permisos'),
           for (final f in ['permisos_adicionales', 'permisos_revocados'])
             if (c.fieldErrors[f] != null)
@@ -620,7 +723,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                                 child: Text('Denegar'),
                               ),
                             ],
-                            onChanged: c.busy || !c.catalogsReady
+                            onChanged: c.busy || c.own || !c.catalogsReady
                                 ? null
                                 : (v) => c.setOverride(permission.id, v!),
                           ),
@@ -652,7 +755,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           ),
           const SizedBox(height: 16),
           TextButton(
-            onPressed: c.busy
+            onPressed: c.busy || c.own
                 ? null
                 : () async {
                     if (await confirm(
@@ -666,7 +769,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             child: const Text('Restaurar herencia'),
           ),
           FilledButton(
-            onPressed: c.busy || !c.catalogsReady || !c.roleValid
+            onPressed: c.busy || c.own || !c.catalogsReady || !c.roleValid
                 ? null
                 : c.saveMembership,
             child: const Text('Guardar permisos de esta membresía'),
@@ -674,5 +777,114 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         ],
       ],
     );
+  }
+}
+
+class _PasswordDialog extends ConsumerStatefulWidget {
+  const _PasswordDialog({
+    required this.session,
+    required this.user,
+    required this.canAct,
+  });
+  final SessionKey session;
+  final RecordModel user;
+  final bool Function() canAct;
+
+  @override
+  ConsumerState<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
+  final password = TextEditingController();
+  final confirm = TextEditingController();
+  bool saving = false;
+  String? error;
+
+  @override
+  void dispose() {
+    for (final field in [password, confirm]) {
+      field.clear();
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget input(String label, TextEditingController field) => TextField(
+      controller: field,
+      obscureText: true,
+      enableSuggestions: false,
+      autocorrect: false,
+      maxLength: 71,
+      enabled: !saving,
+      decoration: InputDecoration(labelText: label),
+    );
+    return AlertDialog(
+      title: const Text('Credenciales'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              input('Nueva contraseña', password),
+              input('Confirmar contraseña', confirm),
+              TextButton(
+                onPressed: saving ? null : () => _submit(reset: true),
+                child: const Text('Restablecer al CI'),
+              ),
+              if (error != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: saving ? null : () => Navigator.pop(context),
+          child: Text(
+            'Cancelar',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+        FilledButton(
+          onPressed: saving ? null : () => _submit(reset: false),
+          child: const Text('Guardar'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _submit({required bool reset}) async {
+    if (!widget.canAct()) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    final controller = ref.read(usersProvider(widget.session).notifier);
+    if (reset) {
+      await controller.resetPassword(widget.user);
+    } else {
+      await controller.changePassword(widget.user, password.text, confirm.text);
+    }
+    if (!mounted) return;
+    final state = ref.read(usersProvider(widget.session));
+    if (state.error != null || state.message == null) {
+      setState(() {
+        saving = false;
+        error = state.error ?? 'No se pudo confirmar el cambio.';
+      });
+      return;
+    }
+    Navigator.pop(context);
   }
 }

@@ -13,15 +13,15 @@ Widget membershipStateBadge(
     ? Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: attention
-              ? Theme.of(context).colorScheme.error
-              : const Color(0xFF246B45),
+          color: attention ? const Color(0xFFF8DBDE) : const Color(0xFFD8F0DF),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
           label,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: attention
+                ? const Color(0xFF8C1F29)
+                : const Color(0xFF16522F),
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -80,8 +80,8 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                       child: Text(
                         state.loading
                             ? 'Cargando usuarios…'
-                            : state.projectFilter == null
-                            ? 'Elige un proyecto.'
+                            : state.error != null
+                            ? 'No se pudo cargar la lista.'
                             : 'Sin resultados.',
                       ),
                     )
@@ -93,7 +93,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
               spacing: 12,
               children: [
                 Text(
-                  state.filteredUsers.isEmpty
+                  state.groupCount == 0
                       ? 'Sin grupos'
                       : 'Grupo ${state.group + 1} de ${state.groupCount}',
                 ),

@@ -25,6 +25,7 @@ PocketBase _client(
   int projectStatus = 200,
   int membershipStatus = 200,
   List<Map<String, String>> memberships = const [],
+  String memberRole = 'LAPTOP',
   bool loopback = true,
 }) {
   final client = PocketBase(
@@ -61,7 +62,7 @@ PocketBase _client(
             'items': memberships,
           }, membershipStatus);
         case '/api/collections/rol/records/member':
-          return _json({'id': 'member', 'nombre_rol': 'LAPTOP'});
+          return _json({'id': 'member', 'nombre_rol': memberRole});
         case '/api/health':
           expect(request.url.host, 'localhost');
           return _json({'code': loopback ? 200 : 503});
@@ -75,6 +76,26 @@ PocketBase _client(
 }
 
 void main() {
+  test('non-admin login rejects alternate administrator membership', () async {
+    final client = _client(
+      [],
+      principal: 'LAPTOP',
+      projects: 1,
+      memberships: [
+        {'id': 'm1', 'rol': 'member'},
+      ],
+      memberRole: 'ADMINISTRADOR',
+    );
+    final controller = createLoginController(
+      AuthService(client),
+      AppPlatform.windowsDesktop,
+    );
+    await controller.login('user', 'secret');
+    expect(controller.signedIn, false);
+    expect(client.authStore.record, isNull);
+    disposeController(controller);
+  });
+
   for (final projects in [0, 2]) {
     test(
       'principal admin bypasses $projects active projects and membership',
@@ -88,37 +109,41 @@ void main() {
     );
   }
 
-  test('non-admin still requires exactly one active project', () async {
-    for (final projects in [0, 2]) {
-      final requests = <String>[];
-      await expectLater(
-        AuthService(
+  test(
+    'zero active projects admits account-only; multiple fail closed',
+    () async {
+      for (final projects in [0, 2]) {
+        final requests = <String>[];
+        final operation = AuthService(
           _client(requests, principal: 'SUPERVISOR', projects: projects),
-        ).resolveProjectRole(),
-        throwsA(
-          projects == 0 ? AuthFailure.noActiveProject : AuthFailure.other,
-        ),
-      );
-      expect(
-        requests,
-        isNot(contains('/api/collections/proyecto_usuario/records')),
-      );
-    }
-  });
+        ).resolveProjectRole();
+        if (projects == 0) {
+          expect(await operation, (null, 'SUPERVISOR'));
+        } else {
+          await expectLater(operation, throwsA(AuthFailure.other));
+        }
+        expect(
+          requests,
+          isNot(contains('/api/collections/proyecto_usuario/records')),
+        );
+      }
+    },
+  );
 
-  test('controller explains when no active project is available', () async {
-    final controller = createLoginController(
-      AuthService(_client([], principal: 'LAPTOP')),
-      AppPlatform.windowsDesktop,
-    );
-    await controller.login('user', 'secret');
-    expect(controller.signedIn, isFalse);
-    expect(
-      controller.error,
-      'No estás asignado a ningún proyecto. Por el momento no puedes iniciar sesión.',
-    );
-    disposeController(controller);
-  });
+  test(
+    'controller admits account-only when no active project is available',
+    () async {
+      final controller = createLoginController(
+        AuthService(_client([], principal: 'LAPTOP')),
+        AppPlatform.windowsDesktop,
+      );
+      await controller.login('user', 'secret');
+      expect(controller.signedIn, isTrue);
+      expect(controller.activeProjectName, isNull);
+      expect(controller.error, isNull);
+      disposeController(controller);
+    },
+  );
 
   test(
     'controller does not mislabel ambiguity, API errors or invalid roles',
@@ -147,7 +172,7 @@ void main() {
   );
 
   test(
-    'controller still admits principal fallback without membership',
+    'controller admits principal but no project without membership',
     () async {
       final controller = createLoginController(
         AuthService(_client([], principal: 'LAPTOP', projects: 1)),
@@ -156,32 +181,34 @@ void main() {
       await controller.login('user', 'secret');
       expect(controller.signedIn, isTrue);
       expect(controller.activeRole, 'LAPTOP');
-      expect(controller.activeProjectName, 'Test');
+      expect(controller.activeProjectName, isNull);
       expect(controller.error, isNull);
       disposeController(controller);
     },
   );
 
-  test(
-    'membership overrides principal, including an unavailable principal',
-    () async {
-      for (final status in [200, 403, 404]) {
-        final result = await AuthService(
-          _client(
-            [],
-            principal: 'SUPERVISOR',
-            principalStatus: status,
-            projects: 1,
-            memberships: const [
-              {'id': 'membership', 'rol': 'member'},
-            ],
-          ),
-        ).resolveProjectRole();
+  test('membership role never overrides principal login', () async {
+    for (final status in [200, 403, 404]) {
+      final operation = AuthService(
+        _client(
+          [],
+          principal: 'SUPERVISOR',
+          principalStatus: status,
+          projects: 1,
+          memberships: const [
+            {'id': 'membership', 'rol': 'member'},
+          ],
+        ),
+      ).resolveProjectRole();
+      if (status == 200) {
+        final result = await operation;
         expect(result.$1?.name, 'Test');
-        expect(result.$2, 'LAPTOP');
+        expect(result.$2, 'SUPERVISOR');
+      } else {
+        await expectLater(operation, throwsA(isA<ClientException>()));
       }
-    },
-  );
+    }
+  });
 
   test('missing or empty membership role falls back to principal', () async {
     for (final memberships in <List<Map<String, String>>>[
@@ -201,7 +228,7 @@ void main() {
           memberships: memberships,
         ),
       ).resolveProjectRole();
-      expect(result.$1?.name, 'Test');
+      expect(result.$1?.name, memberships.isEmpty ? null : 'Test');
       expect(result.$2, 'SUPERVISOR');
     }
   });

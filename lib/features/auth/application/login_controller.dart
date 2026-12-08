@@ -27,6 +27,17 @@ class LoginController extends Notifier<LoginState> {
   late AuthService service;
   late AppPlatform platform;
   static const _savedUsernameKey = 'saved_username';
+  static Future<void> rememberUsername(String username) async {
+    try {
+      await (await SharedPreferences.getInstance()).setString(
+        _savedUsernameKey,
+        username.toUpperCase(),
+      );
+    } catch (_) {
+      // Optional local preference; the session is still ended on rename.
+    }
+  }
+
   // AuthStore is mutated by the SDK before login completes. Serialize across
   // notifier/container lifetimes sharing the same service.
   static final _queues = Expando<Future<void>>();
@@ -145,7 +156,8 @@ class LoginController extends Notifier<LoginState> {
           'No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.',
         AuthFailure.rolePlatform => roleDeniedMessage,
         AuthFailure.locked => 'Cuenta bloqueada.',
-        AuthFailure.noActiveProject => 'No estás asignado a ningún proyecto. Por el momento no puedes iniciar sesión.',
+        AuthFailure.noActiveProject =>
+          'No se pudo comprobar el proyecto actual. Reintenta.',
         AuthFailure.other => 'No se pudo iniciar sesión. Inténtalo de nuevo.',
       };
     } on AccountLockedFailure catch (failure) {

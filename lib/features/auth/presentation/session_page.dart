@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pocketbase/pocketbase.dart';
 
 class SessionPage extends StatelessWidget {
   const SessionPage({
@@ -7,12 +8,20 @@ class SessionPage extends StatelessWidget {
     this.projectName,
     this.role,
     this.permissions,
+    this.user,
+    this.accountOnly = false,
+    this.onProfile,
+    this.assignedProjects = const [],
   });
 
   final VoidCallback onLogout;
   final String? projectName;
   final String? role;
   final Set<String>? permissions;
+  final RecordModel? user;
+  final bool accountOnly;
+  final VoidCallback? onProfile;
+  final List<RecordModel> assignedProjects;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -44,9 +53,29 @@ class SessionPage extends StatelessWidget {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   if (projectName != null) Text('Proyecto: $projectName'),
-                  if (role != null) Text('Rol: $role'),
-                  if (permissions != null)
+                  if (!accountOnly && role != null) Text('Rol: $role'),
+                  if (!accountOnly && permissions != null)
                     Text('Permisos efectivos: ${permissions!.length}'),
+                  if (user != null) ...[
+                    Text(
+                      'Nombre: ${[user!.getStringValue('primer_nombre'), user!.getStringValue('segundo_nombre'), user!.getStringValue('primer_apellido'), user!.getStringValue('segundo_apellido')].where((s) => s.isNotEmpty).join(' ')}',
+                    ),
+                    Text('CI: ${user!.getStringValue('carnet_identidad')}'),
+                    Text('Usuario: ${user!.getStringValue('nombre_usuario')}'),
+                    if (accountOnly)
+                      const Text(
+                        'Sin acceso al proyecto actual. Solo perfil personal.',
+                      ),
+                    if (accountOnly && assignedProjects.isNotEmpty)
+                      Text(
+                        'Proyectos asignados: ${assignedProjects.map((p) => p.getStringValue('nombre_proyecto')).join(', ')}',
+                      ),
+                    if (onProfile != null)
+                      TextButton(
+                        onPressed: onProfile,
+                        child: const Text('Editar mi perfil'),
+                      ),
+                  ],
                   const SizedBox(height: 16),
                   TextButton(
                     onPressed: onLogout,

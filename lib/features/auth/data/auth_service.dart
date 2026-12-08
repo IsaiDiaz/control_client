@@ -28,6 +28,9 @@ ActiveProject requireSingleActiveProject(List<RecordModel> projects) {
   );
 }
 
+ActiveProject? optionalSingleActiveProject(List<RecordModel> projects) =>
+    projects.isEmpty ? null : requireSingleActiveProject(projects);
+
 String? resolveRoleId(RecordModel user, List<RecordModel> memberships) {
   if (memberships.length > 1) throw AuthFailure.other;
   final membershipRole = memberships.isEmpty
@@ -78,7 +81,6 @@ class AuthService {
       try {
         principalRole = await client.collection('rol').getOne(principalRoleId);
       } on ClientException catch (error) {
-        // An unavailable principal role must not prevent a membership override.
         principalRoleError = error;
       }
       if (principalRole?.data['nombre_rol'] == 'ADMINISTRADOR') {
@@ -86,37 +88,48 @@ class AuthService {
         return (null, 'ADMINISTRADOR');
       }
     }
+    if (principalRoleError != null) throw principalRoleError;
+    if (principalRole == null) throw AuthFailure.other;
+    final principalName = principalRole.data['nombre_rol'];
+    if (principalName is! String ||
+        principalName.isEmpty ||
+        principalName == 'ADMINISTRADOR') {
+      throw AuthFailure.other;
+    }
     if (kDebugMode) debugPrint('[auth] Resolving active project');
     final projects = await client
         .collection('proyecto')
-        .getFullList(filter: 'proyecto_actual = true');
+        .getFullList(
+          filter: 'proyecto_actual = true',
+          fields: 'id,nombre_proyecto',
+        );
     if (kDebugMode) {
       debugPrint('[auth] Active project count=${projects.length}');
     }
-    if (projects.isEmpty && principalRoleError != null) {
-      throw principalRoleError;
-    }
-    final activeProject = requireSingleActiveProject(projects);
-    final memberships = await client
-        .collection('proyecto_usuario')
-        .getFullList(
-          filter: client.filter('usuario = {:user} && proyecto = {:project}', {
-            'user': user.id,
-            'project': activeProject.id,
-          }),
-        );
+    final activeProject = optionalSingleActiveProject(projects);
+    final memberships = activeProject == null
+        ? <RecordModel>[]
+        : await client
+              .collection('proyecto_usuario')
+              .getFullList(
+                filter: client.filter(
+                  'usuario = {:user} && proyecto = {:project}',
+                  {'user': user.id, 'project': activeProject.id},
+                ),
+              );
     if (kDebugMode) debugPrint('[auth] Membership count=${memberships.length}');
-    final roleId = resolveRoleId(user, memberships);
-    if (roleId == null || roleId.isEmpty) throw AuthFailure.other;
-    final role = roleId == principalRoleId && principalRole != null
-        ? principalRole
-        : await client.collection('rol').getOne(roleId);
-    final roleName = role.data['nombre_rol'];
-    if (roleName is! String || roleName.isEmpty) throw AuthFailure.other;
-    // A membership must never grant global administrator authority or login.
-    if (roleName == 'ADMINISTRADOR') throw AuthFailure.other;
+    if (memberships.length > 1) throw AuthFailure.other;
+    final alternateId = memberships.firstOrNull?.getStringValue('rol') ?? '';
+    if (alternateId.isNotEmpty) {
+      final alternate = await client.collection('rol').getOne(alternateId);
+      if (alternate.getStringValue('nombre_rol').isEmpty ||
+          alternate.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
+        throw AuthFailure.other;
+      }
+    }
+    // Login is admitted by the principal role, not by a project override.
     if (kDebugMode) debugPrint('[auth] Role resolution success');
-    return (activeProject, roleName);
+    return (memberships.isEmpty ? null : activeProject, principalName);
   }
 
   Future<void> login(String identity, String password) async {

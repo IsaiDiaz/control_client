@@ -39,10 +39,23 @@ Map<String, dynamic> get identity => {
   'primer_apellido': 'B',
   'segundo_apellido': 'C',
 };
-PocketBase pb(Future<http.Response> Function(http.Request) handler) {
+PocketBase pb(
+  Future<http.Response> Function(http.Request) handler, {
+  bool actorAdmin = false,
+}) {
   final client = PocketBase(
     'http://example.test',
-    httpClientFactory: () => MockClient(handler),
+    httpClientFactory: () => MockClient((request) {
+      if (actorAdmin && request.url.path.endsWith('/usuario/records/self')) {
+        return Future.value(json({'id': 'self', 'rol': 'admin-role'}));
+      }
+      if (actorAdmin && request.url.path.endsWith('/rol/records/admin-role')) {
+        return Future.value(
+          json({'id': 'admin-role', 'nombre_rol': 'ADMINISTRADOR'}),
+        );
+      }
+      return handler(request);
+    }),
   );
   client.authStore.save('token', record('self'));
   return client;
@@ -76,6 +89,38 @@ UsersController editor() {
 }
 
 void main() {
+  test('ficha muestra rol de cada membresía, herencia y catálogo ausente', () {
+    final state = UsersState(
+      selected: record('u', {'rol': 'principal'}),
+      roles: [
+        record('principal', {'nombre_rol': 'LAPTOP'}),
+        record('alternate', {'nombre_rol': 'SUPERVISOR'}),
+      ],
+    );
+    expect(
+      state.membershipRoleLabel(
+        record('m1', {'proyecto': 'p1', 'rol': 'alternate'}),
+      ),
+      'SUPERVISOR',
+    );
+    expect(
+      state.membershipRoleLabel(record('m2', {'proyecto': 'p2', 'rol': ''})),
+      'LAPTOP (heredado)',
+    );
+    expect(
+      state.membershipRoleLabel(
+        record('m3', {'proyecto': 'p3', 'rol': 'missing'}),
+      ),
+      'No disponible',
+    );
+    expect(
+      state
+          .copyWith(roles: <RecordModel>[])
+          .membershipRoleLabel(record('m2', {'rol': ''})),
+      'No disponible (heredado)',
+    );
+  });
+
   test(
     'assignment selects an existing membership discovered by preflight',
     () async {
@@ -287,8 +332,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('users-table')), findsNothing);
-    expect(find.text('Elige un proyecto.'), findsOneWidget);
+    expect(find.byKey(const Key('users-table')), findsOneWidget);
+    expect(find.byKey(const Key('directory-project')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -344,8 +389,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsOneWidget);
       expect(find.text('Usuarios'), findsOneWidget);
-      expect(find.text('Elige un proyecto.'), findsOneWidget);
-      expect(userQueries.single ?? '', '');
+      expect(find.byKey(const Key('directory-project')), findsOneWidget);
+      expect(userQueries, isNotEmpty);
+      expect(userQueries.every((filter) => (filter ?? '').isEmpty), true);
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
       await tester.tap(
@@ -479,7 +525,7 @@ void main() {
             return json({'id': 'role', 'nombre_rol': 'LAPTOP'});
           }
           return json(identity);
-        }),
+        }, actorAdmin: true),
       );
       await service.saveIdentity(record('other', identity), {
         for (final f in identityFields)
@@ -490,34 +536,33 @@ void main() {
     },
   );
 
-  test(
-    'identity prohibits own account, principal admin and role read failure',
-    () async {
-      for (final mode in ['own', 'admin', 'error']) {
-        var patches = 0;
-        final service = UserService(
-          pb((r) async {
-            if (r.method == 'PATCH') patches++;
-            if (r.url.path.contains('/rol/')) {
-              return json({
-                'id': 'role',
-                'nombre_rol': 'ADMINISTRADOR',
-              }, mode == 'error' ? 403 : 200);
-            }
-            return json({...identity, 'id': mode == 'own' ? 'self' : 'other'});
-          }),
-        );
-        await expectLater(
-          service.saveIdentity(
-            record(mode == 'own' ? 'self' : 'other', identity),
-            {for (final f in identityFields) f: identity[f]},
-          ),
-          throwsA(anything),
-        );
-        expect(patches, 0);
+  test('identity allows own account but protects other administrators and role read failure', () async {
+    for (final mode in ['own', 'admin', 'error']) {
+      var patches = 0;
+      final service = UserService(
+        pb((r) async {
+          if (r.method == 'PATCH') patches++;
+          if (r.url.path.contains('/rol/')) {
+            return json({
+              'id': 'role',
+              'nombre_rol': 'ADMINISTRADOR',
+            }, mode == 'error' ? 403 : 200);
+          }
+          return json({...identity, 'id': mode == 'own' ? 'self' : 'other'});
+        }),
+      );
+      final operation = service.saveIdentity(
+        record(mode == 'own' ? 'self' : 'other', identity),
+        {for (final f in identityFields) f: identity[f]},
+      );
+      if (mode == 'own') {
+        expect((await operation).id, 'self');
+      } else {
+        await expectLater(operation, throwsA(anything));
       }
-    },
-  );
+      expect(patches, 0);
+    }
+  });
 
   test(
     'one membership PATCH sends both arrays, optional role only if changed',
@@ -639,7 +684,7 @@ void main() {
               return json({'id': 'role', 'nombre_rol': 'LAPTOP'});
             }
             return json(identity);
-          }),
+          }, actorAdmin: true),
         ),
       );
       c.selected = record('other', identity);
@@ -680,12 +725,16 @@ void main() {
     },
   );
 
-  test('search is local, resets the group and sends no request', () async {
-    var requests = 0;
+  test('search resets group and sends filtered page to server', () async {
+    final queries = <String>[];
     final c = createUsersController(
       UserService(
         pb((r) async {
-          requests++;
+          if (r.url.path.endsWith('/usuario/records') &&
+              r.url.queryParameters['perPage'] == '50') {
+            queries.add(r.url.queryParameters['filter'] ?? '');
+            if (queries.last.contains('nothing-matches')) return page([]);
+          }
           if (r.url.path.contains('/proyecto_usuario/')) {
             return page(
               List.generate(
@@ -702,12 +751,15 @@ void main() {
     c.filterProject('p');
     c.memberships = [];
     await c.load();
-    expect(requests, 2);
+    expect(queries, isNotEmpty);
     expect(c.groupCount, 3);
-    c.showGroup(2);
+    await c.showGroup(2);
     expect(c.group, 2);
     c.query('nothing-matches');
-    expect(requests, 2);
+    await Future<void>.delayed(
+      searchDebounce + const Duration(milliseconds: 50),
+    );
+    expect(queries.last, contains('nothing-matches'));
     expect(c.group, 0);
     expect(c.groupCount, 0);
     disposeController(c);
@@ -779,12 +831,25 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('account-other')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
-      expect(find.text('CI: 123'), findsOneWidget);
-      expect(find.text('Usuario: USER'), findsOneWidget);
+      expect(find.text('CI: 123'), findsNothing);
+      expect(
+        tester
+            .widget<TextFormField>(find.widgetWithText(TextFormField, 'CI'))
+            .initialValue,
+        '123',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.widgetWithText(TextFormField, 'Nombre de usuario'),
+            )
+            .initialValue,
+        'USER',
+      );
       final field = find.widgetWithText(TextFormField, 'Primer nombre');
       await tester.ensureVisible(field);
       await tester.enterText(field, 'Borrador');
-      final save = find.text('Guardar nombres y apellidos');
+      final save = find.text('Guardar identidad');
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pumpAndSettle();

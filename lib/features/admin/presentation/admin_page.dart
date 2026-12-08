@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
+import '../../auth/application/access_controller.dart';
+import '../../auth/presentation/identity_dialog.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
+import '../../../shared/widgets/mosaic_mark.dart';
 
 import '../application/admin_controller.dart';
 import '../data/project_service.dart';
@@ -46,7 +49,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancelar'),
+                child: Text(
+                  'Cancelar',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(
@@ -76,6 +82,32 @@ class _AdminPageState extends ConsumerState<AdminPage> {
         foregroundColor: colors.onPrimary,
         actions: [
           IconButton(
+            tooltip: 'Mi perfil',
+            onPressed: () {
+              final access = ref.read(accessProvider(widget.session));
+              final user = access.snapshot?.user;
+              if (!access.known || user == null) return;
+              showDialog<void>(
+                context: context,
+                builder: (_) => IdentityDialog(
+                  service: ref.read(userServiceProvider(widget.session)),
+                  user: user,
+                  onLogout: widget.onLogout,
+                  onSaved: (changed) {
+                    if (changed) {
+                      widget.onLogout();
+                    } else {
+                      ref
+                          .read(accessProvider(widget.session).notifier)
+                          .invalidate();
+                    }
+                  },
+                ),
+              );
+            },
+            icon: const Icon(Icons.account_circle_outlined),
+          ),
+          IconButton(
             tooltip: 'Cerrar sesión',
             onPressed: widget.onLogout,
             icon: const Icon(Icons.logout),
@@ -87,16 +119,19 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
+              Container(
+                color: Theme.of(context).colorScheme.primary,
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'Control · ADMINISTRADOR',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  'CONTROL / ADMINISTRADOR',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onPrimary,
+                  ),
                 ),
               ),
               ListTile(
                 selected: !_users,
-                leading: const Icon(Icons.admin_panel_settings_outlined),
+                leading: const Icon(Icons.folder_outlined),
                 title: const Text('Proyectos'),
                 onTap: () {
                   Navigator.pop(context);
@@ -127,19 +162,49 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               padding: const EdgeInsets.all(24),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1100),
+                  constraints: const BoxConstraints(maxWidth: 1720),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'Proyectos',
-                        style: Theme.of(context).textTheme.headlineMedium,
+                      Container(
+                        key: const Key('projects-header'),
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            const MosaicMark(size: 56),
+                            const SizedBox(width: 20),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'CONTROL / PROYECTOS',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(
+                                          color: colors.onPrimary,
+                                          letterSpacing: 2,
+                                        ),
+                                  ),
+                                  Text(
+                                    'Proyectos',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineMedium
+                                        ?.copyWith(color: colors.onPrimary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Administra la configuración. La selección es local y no cambia el proyecto activo.',
-                      ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 16),
                       if (controller.busy) const Center(child: MosaicLoader()),
                       if (controller.error != null)
                         Padding(
@@ -191,7 +256,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             ),
           ),
           if (_visitedUsers)
-            UsersPage(session: widget.session)
+            UsersPage(session: widget.session, onLogout: widget.onLogout)
           else
             const SizedBox.shrink(),
         ],

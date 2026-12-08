@@ -123,7 +123,6 @@ void main() {
       admin = false;
       auth.access.callbacks['usuario/self']!();
       await tester.pumpAndSettle();
-      expect(find.textContaining('Acceso desconocido:'), findsOneWidget);
       expect(find.byType(AdminPage), findsNothing);
       expect(find.text('Conservar borrador'), findsNothing);
       expect(auth.access.removed, contains('rol/admin-role'));
@@ -154,7 +153,7 @@ void main() {
     );
     await c.start();
     expect(c.snapshot!.administrator, false);
-    expect(c.allows(AppPlatform.windowsDesktop, false), false);
+    expect(c.allows(AppPlatform.windowsDesktop, false), true);
     expect(c.allows(AppPlatform.androidMobile, false), false);
     service.reader = () async => snapshot(admin: true);
     await c.resync();
@@ -265,6 +264,58 @@ void main() {
     expect(service.disconnected, isNull);
   });
 
+  test('membership create/update/delete and reconnect replace operational scope with self-only', () async {
+    final service = FakeAccessService(PocketBase('http://example.test'));
+    AccessSnapshot current = AccessSnapshot(
+      user: record('self', {'rol': 'principal'}),
+      principalRole: record('principal', {
+        'nombre_rol': 'LAPTOP',
+        'permisos': ['a'],
+      }),
+      role: record('principal', {
+        'nombre_rol': 'LAPTOP',
+        'permisos': ['a'],
+      }),
+    );
+    service.reader = () async => current;
+    final c = createAccessController(service);
+    await c.start();
+    expect(c.snapshot!.accountOnly, true);
+    expect(c.snapshot!.permissions, isEmpty);
+    expect(service.filters['proyecto_usuario/*'], contains('usuario = "self"'));
+    for (final action in ['create', 'update', 'delete']) {
+      current = action == 'delete'
+          ? AccessSnapshot(
+              user: current.user,
+              principalRole: current.principalRole,
+              role: current.principalRole,
+            )
+          : snapshot(denials: action == 'update' ? {'a'} : {});
+      service.callbacks['proyecto_usuario/*']!();
+      expect(c.known, false);
+      await settle();
+      expect(c.known, true);
+      expect(c.snapshot!.accountOnly, action == 'delete');
+      expect(
+        c.snapshot!.permissions,
+        action == 'delete'
+            ? <String>{}
+            : action == 'update'
+            ? {'b', 'c'}
+            : {'a', 'b', 'c'},
+      );
+    }
+    service.online = false;
+    service.disconnected!();
+    expect(c.known, false);
+    service.online = true;
+    service.callbacks['PB_CONNECT']!();
+    await settle();
+    expect(c.snapshot!.accountOnly, true);
+    expect(c.known, true);
+    disposeController(c);
+  });
+
   test('role/project change removes stale subscriptions and post-subscribe reread closes race', () async {
     final service = FakeAccessService(PocketBase('http://example.test'));
     var reads = 0;
@@ -276,7 +327,7 @@ void main() {
     expect(c.known, true);
     expect(c.snapshot!.role.id, 'new-role');
     expect(service.removed, contains('rol/r'));
-    expect(service.filters['proyecto_usuario/*'], contains('"new-project"'));
+    expect(service.filters['proyecto/*'], contains('"new-project"'));
     disposeController(c);
   });
 
@@ -369,44 +420,41 @@ void main() {
     }
   });
 
-  test(
-    'membership ADMINISTRADOR never becomes principal authority at login',
-    () async {
-      final pb = PocketBase(
-        'http://example.test',
-        httpClientFactory: () => MockClient((r) async {
-          Object data;
-          if (r.url.path.endsWith('/principal')) {
-            data = {'id': 'principal', 'nombre_rol': 'LAPTOP'};
-          } else if (r.url.path.endsWith('/override')) {
-            data = {'id': 'override', 'nombre_rol': 'ADMINISTRADOR'};
-          } else {
-            data = {
-              'page': 1,
-              'perPage': 500,
-              'totalPages': 1,
-              'totalItems': 1,
-              'items': r.url.path.contains('/proyecto_usuario/')
-                  ? [
-                      {'id': 'm', 'rol': 'override'},
-                    ]
-                  : [
-                      {'id': 'p'},
-                    ],
-            };
-          }
-          return http.Response(jsonEncode(data), 200);
-        }),
-      );
-      pb.authStore.save('token', record('self', {'rol': 'principal'}));
-      final service = AuthService(pb);
-      await expectLater(
-        service.resolveProjectRole(),
-        throwsA(AuthFailure.other),
-      );
-      expect(service.principalAdministrator, false);
-    },
-  );
+  test('membership ADMINISTRADOR rejects login and read even with non-admin principal', () async {
+    final pb = PocketBase(
+      'http://example.test',
+      httpClientFactory: () => MockClient((r) async {
+        Object data;
+        if (r.url.path.endsWith('/usuario/records/self')) {
+          data = {'id': 'self', 'rol': 'principal'};
+        } else if (r.url.path.endsWith('/principal')) {
+          data = {'id': 'principal', 'nombre_rol': 'LAPTOP'};
+        } else if (r.url.path.endsWith('/override')) {
+          data = {'id': 'override', 'nombre_rol': 'ADMINISTRADOR'};
+        } else {
+          data = {
+            'page': 1,
+            'perPage': 500,
+            'totalPages': 1,
+            'totalItems': 1,
+            'items': r.url.path.contains('/proyecto_usuario/')
+                ? [
+                    {'id': 'm', 'rol': 'override'},
+                  ]
+                : [
+                    {'id': 'p'},
+                  ],
+          };
+        }
+        return http.Response(jsonEncode(data), 200);
+      }),
+    );
+    pb.authStore.save('token', record('self', {'rol': 'principal'}));
+    final service = AuthService(pb);
+    await expectLater(service.resolveProjectRole(), throwsA(AuthFailure.other));
+    expect(service.principalAdministrator, false);
+    await expectLater(AccessService(pb).read(), throwsStateError);
+  });
 
   testWidgets(
     'principal revocation closes admin and dialogs, disconnect blocks without losing project draft',

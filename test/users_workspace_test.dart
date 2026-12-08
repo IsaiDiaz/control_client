@@ -46,12 +46,17 @@ http.Response _json(Object body) => http.Response.bytes(
   200,
   headers: {'content-type': 'application/json'},
 );
-http.Response _list(List<Map<String, dynamic>> items) => _json({
+http.Response _list(
+  List<Map<String, dynamic>> items, {
+  int page = 1,
+  int perPage = 500,
+  int? total,
+}) => _json({
   'items': items,
-  'page': 1,
-  'perPage': 500,
-  'totalPages': 1,
-  'totalItems': items.length,
+  'page': page,
+  'perPage': perPage,
+  'totalPages': ((total ?? items.length) / perPage).ceil(),
+  'totalItems': total ?? items.length,
 });
 
 UserService _service(
@@ -106,7 +111,58 @@ UserService _service(
         throw StateError('Pending action attempted a write');
       }
       final path = r.url.path;
-      if (path.endsWith('/usuario/records')) return _list(list);
+      if (path.endsWith('/usuario/records')) {
+        final params = r.url.queryParameters;
+        if (!params.containsKey('perPage') || params['perPage'] != '50') {
+          return _list(list);
+        }
+        final filter = params['filter'] ?? '';
+        final ids = RegExp(r'\bid = "([^"]+)"')
+            .allMatches(filter)
+            .map((m) => m.group(1)!)
+            .toSet();
+        final term = filter.contains(' ~ "')
+            ? (jsonDecode(
+                '"${filter.split(' ~ "').last.split('"').first}"',
+              ) as String).toLowerCase()
+            : '';
+        final matches =
+            list.where((user) {
+              if (ids.isNotEmpty && !ids.contains(user['id'])) return false;
+              if (term.isEmpty) return true;
+              final role = _roles
+                  .where((r) => r['id'] == user['rol'])
+                  .firstOrNull;
+              return [
+                    'carnet_identidad',
+                    'primer_nombre',
+                    'segundo_nombre',
+                    'primer_apellido',
+                    'segundo_apellido',
+                    'nombre_usuario',
+                  ].any(
+                    (field) => (user[field] ?? '')
+                        .toString()
+                        .toLowerCase()
+                        .contains(term),
+                  ) ||
+                  (role?['nombre_rol'] ?? '').toString().toLowerCase().contains(
+                    term,
+                  );
+            }).toList()..sort(
+              (a, b) => (a['nombre_usuario'] as String).compareTo(
+                b['nombre_usuario'] as String,
+              ),
+            );
+        final number = int.parse(params['page'] ?? '1');
+        final start = (number - 1) * 50;
+        return _list(
+          matches.skip(start).take(50).toList(),
+          page: number,
+          perPage: 50,
+          total: matches.length,
+        );
+      }
       if (path.contains('/usuario/records/')) {
         return _json(list.firstWhere((u) => u['id'] == path.split('/').last));
       }
@@ -144,9 +200,12 @@ UserService _service(
             assignments
                 .where(
                   (m) =>
-                      !filter.contains('usuario') ||
-                      filter.contains('"${m['usuario']}"') ||
-                      filter.contains("'${m['usuario']}'"),
+                      (!filter.contains('usuario =') ||
+                          filter.contains('"${m['usuario']}"') ||
+                          filter.contains("'${m['usuario']}'")) &&
+                      (!filter.contains('proyecto =') ||
+                          filter.contains('"${m['proyecto']}"') ||
+                          filter.contains("'${m['proyecto']}'")),
                 )
                 .toList(),
           );
@@ -154,7 +213,9 @@ UserService _service(
         final filter = r.url.queryParameters['filter'] ?? '';
         return _list([
           for (final user in list)
-            if (filter.isEmpty || user['id'] == 'user0')
+            if (!filter.contains('usuario =') ||
+                filter.contains('"${user['id']}"') ||
+                filter.contains("'${user['id']}'"))
               {
                 'id': 'membership-${user['id']}',
                 'usuario': user['id'],
@@ -296,7 +357,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('account-user1')));
       await tester.pumpAndSettle();
       expect(find.text('Sin guardar'), findsNothing);
-      expect(find.text('Usuario: USER02'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.widgetWithText(TextFormField, 'Nombre de usuario'),
+            )
+            .initialValue,
+        'USER02',
+      );
       expect(requests.every((r) => r.method == 'GET'), true);
     },
   );
@@ -321,6 +389,7 @@ void main() {
             'id': 'b',
             'usuario': 'user0',
             'proyecto': 'other-project',
+            'rol': 'supervisor',
             'disponible': false,
             'incluido': false,
           },
@@ -331,9 +400,37 @@ void main() {
       expect(find.text('Actual'), findsOneWidget);
       expect(find.text('Proyecto Norte'), findsWidgets);
       expect(find.text('Proyecto Sur'), findsOneWidget);
+      expect(find.text('Rol: LAPTOP (heredado)'), findsOneWidget);
+      expect(find.text('Rol: SUPERVISOR'), findsOneWidget);
+      await _membership(tester);
+      expect(
+        find.text('Rol en este proyecto: LAPTOP (heredado)'),
+        findsOneWidget,
+      );
+      final projectPicker = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        'Proyecto para membresía y permisos',
+      );
+      await tester.tap(projectPicker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto Sur').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rol en este proyecto: SUPERVISOR'), findsOneWidget);
       for (final label in ['LIBRE', 'HABILITADO', 'OCUPADO', 'INHABILITADO']) {
-        final text = find.text(label).last;
-        expect(tester.widget<Text>(text).style?.color, Colors.white);
+        final text = find
+            .descendant(
+              of: find.byKey(const Key('user-account-panel')),
+              matching: find.text(label),
+            )
+            .last;
+        expect(
+          tester.widget<Text>(text).style?.color,
+          label == 'LIBRE' || label == 'HABILITADO'
+              ? const Color(0xFF16522F)
+              : const Color(0xFF8C1F29),
+        );
         final badge = tester.widget<Container>(
           find.ancestor(of: text, matching: find.byType(Container)).first,
         );
@@ -341,8 +438,8 @@ void main() {
         expect(
           color,
           label == 'LIBRE' || label == 'HABILITADO'
-              ? const Color(0xFF246B45)
-              : appTheme.colorScheme.error,
+              ? const Color(0xFFD8F0DF)
+              : const Color(0xFFF8DBDE),
         );
       }
     },
@@ -443,6 +540,19 @@ void main() {
       await tester.tap(find.byKey(const Key('directory-project')));
       await tester.pumpAndSettle();
       expect(find.textContaining('(actual)'), findsWidgets);
+      await tester.tap(find.text('Todos los usuarios').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DataTable>(find.byKey(const Key('users-table')))
+            .rows
+            .map((r) => r.key),
+        containsAll([
+          const ValueKey('user-row-user0'),
+          const ValueKey('user-row-user1'),
+          const ValueKey('user-row-user2'),
+        ]),
+      );
     },
   );
 
@@ -459,8 +569,7 @@ void main() {
           {'id': 'a', 'usuario': 'user0', 'proyecto': 'project'},
         ],
       );
-      expect(find.text('Elige un proyecto.'), findsOneWidget);
-      expect(find.byKey(const Key('users-table')), findsNothing);
+      expect(find.byKey(const Key('users-table')), findsOneWidget);
       await tester.tap(find.byKey(const Key('directory-project')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Proyecto Norte').last);
@@ -672,20 +781,27 @@ void main() {
         PermissionOverride.allow,
       );
       expect(find.text('Borrador conservado'), findsOneWidget);
-      expect(find.text('CI: 12345678'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(find.widgetWithText(TextFormField, 'CI'))
+            .initialValue,
+        '12345678',
+      );
       expect(requests.length, readCount);
       expect(requests.every((r) => r.method == 'GET'), true);
       expect(tester.takeException(), isNull);
-      // La búsqueda es local: no dispara lecturas ni pierde la selección.
+      // La búsqueda remota no pierde la selección.
       await tester.tap(find.text('Cerrar'));
       await tester.pumpAndSettle();
       final search = find.byKey(const Key('users-search'));
       await tester.enterText(search, r'literal %_');
+      await tester.pump(searchDebounce);
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(search).controller!.text, r'literal %_');
       expect(_row(0), findsNothing);
       expect(find.text('Sin resultados.'), findsOneWidget);
       await tester.enterText(search, '');
+      await tester.pump(searchDebounce);
       await tester.pumpAndSettle();
       expect(
         tester
@@ -697,7 +813,7 @@ void main() {
             .selected,
         true,
       );
-      expect(requests.length, readCount);
+      expect(requests.length, greaterThan(readCount));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -802,6 +918,7 @@ void main() {
       int group = 0,
     }) => UsersState(
       users: users,
+      census: users,
       roles: roles,
       search: search,
       group: group,
@@ -822,7 +939,7 @@ void main() {
           'admin': 0,
           'other': 0,
         });
-        expect(s.visibleUsers.length, usersGroupSize);
+        expect(s.visibleUsers.length, 120);
         expect(usersGroupSize, 50);
       },
     );
@@ -864,48 +981,30 @@ void main() {
       ]);
     });
 
-    test('search matches CI, full name and role over the whole list', () {
-      final users = many.map(RecordModel.new).toList();
+    test('search displays only the page returned by the server', () {
+      final page = [RecordModel(many[70])];
       expect(
-        state(users: users, search: 'ci70123456').filteredUsers.single.id,
+        state(users: page, search: 'ci70123456').filteredUsers.single.id,
         'user70',
       );
-      expect(
-        state(users: users, search: 'COMPUESTO115').filteredUsers.single.id,
-        'user115',
-      );
-      final byRole = state(users: users, search: 'supervisor').filteredUsers;
-      expect(byRole.length, 60);
-      expect(
-        byRole.first.id,
-        state(users: users).sortedUsers
-            .firstWhere((u) => u.getStringValue('rol') == 'supervisor')
-            .id,
-      );
-      // Como el original, la búsqueda también alcanza al nombre de usuario.
-      final byUser = state(users: users, search: 'user100').filteredUsers;
-      expect(byUser.single.id, 'user99');
-      final byPrefix = state(users: users, search: 'USER1').filteredUsers;
-      expect(
-        byPrefix.map((u) => u.id),
-        containsAll(['user9', 'user10', 'user119']),
-      );
-      expect(byPrefix.map((u) => u.id), isNot(contains('user20')));
-      expect(byPrefix.length, 31);
-      expect(state(users: users, search: 'no existe').filteredUsers, isEmpty);
+      expect(state(users: [], search: 'no existe').filteredUsers, isEmpty);
     });
 
-    test('groups of 50 paginate the filtered list', () {
-      final s0 = state(users: many.map(RecordModel.new).toList());
+    test('groups use server total and display only current page', () {
+      final s0 = state(users: many.take(50).map(RecordModel.new).toList())
+          .copyWith(total: 120);
       expect(s0.groupCount, 3);
-      expect(s0.visibleUsers.first.id, 'user99');
-      final s2 = state(users: many.map(RecordModel.new).toList(), group: 2);
+      expect(s0.visibleUsers.length, 50);
+      final s2 = state(
+        users: many.skip(100).map(RecordModel.new).toList(),
+        group: 2,
+      ).copyWith(total: 120);
       expect(s2.visibleUsers.length, 20);
-      expect(s2.visibleUsers.first.id, s2.sortedUsers[100].id);
+      expect(s2.visibleUsers.map((u) => u.id), contains('user100'));
       final one = state(
-        users: many.map(RecordModel.new).toList(),
+        users: [RecordModel(many[70])],
         search: 'ci70',
-      );
+      ).copyWith(total: 1);
       expect(one.groupCount, 1);
       expect(one.visibleUsers.single.id, 'user70');
     });
@@ -1009,10 +1108,10 @@ void main() {
     expect(find.text('Grupo 1 de 3'), findsOneWidget);
     expect(find.text('121'), findsOneWidget);
 
-    // Orden: Administrador, Supervisor, Laptop; luego por usuario.
+    // El servidor pagina por usuario; dentro de cada página se ordena por rol.
     expect(
       table().rows.map((r) => (r.key! as ValueKey<String>).value).take(3),
-      ['user-row-duplicate', 'user-row-user99', 'user-row-user100'],
+      ['user-row-user99', 'user-row-user100', 'user-row-user101'],
     );
 
     // Estados: color de celda + texto, sin mostrar `habilitado`.
@@ -1022,7 +1121,7 @@ void main() {
     expect(find.text('INHABILITADO'), findsWidgets);
     expect(find.textContaining('habilitado:'), findsNothing);
     expect(find.text('OCUPADO'), findsNWidgets(17));
-    // Estados negativos usan rojo; CI repetido conserva el acento de atención.
+    // Estados negativos usan fondo de atención; CI repetido conserva el acento.
     expect(
       find.descendant(
         of: find.byKey(const Key('users-table')),
@@ -1030,7 +1129,7 @@ void main() {
           (w) =>
               w is DecoratedBox &&
               (w.decoration as BoxDecoration?)?.color ==
-                  appTheme.colorScheme.error,
+                  const Color(0xFFF8DBDE),
         ),
       ),
       findsNWidgets(
@@ -1054,17 +1153,21 @@ void main() {
 
     final search = find.byKey(const Key('users-search'));
     await tester.enterText(search, 'ci70123456');
+    await tester.pump(searchDebounce);
     await tester.pumpAndSettle();
     expect(table().rows.length, 1);
     expect(find.text('Grupo 1 de 1'), findsOneWidget);
     await tester.enterText(search, 'supervisor');
+    await tester.pump(searchDebounce);
     await tester.pumpAndSettle();
     expect(table().rows.length, usersGroupSize);
     await tester.enterText(search, 'usuario que no existe');
+    await tester.pump(searchDebounce);
     await tester.pumpAndSettle();
     expect(find.text('Sin resultados.'), findsOneWidget);
     expect(find.text('Sin grupos'), findsOneWidget);
     await tester.enterText(search, '');
+    await tester.pump(searchDebounce);
     await tester.pumpAndSettle();
     expect(find.text('Grupo 1 de 3'), findsOneWidget);
     expect(find.textContaining(_implementationText), findsNothing);
@@ -1135,9 +1238,25 @@ void main() {
         expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
         await _open(tester);
         expect(find.text('Datos personales'), findsOneWidget);
-        expect(find.text('CI: 12345678'), findsOneWidget);
-        expect(find.text('Usuario: USER01'), findsOneWidget);
-        expect(find.text('Rol principal: LAPTOP'), findsOneWidget);
+        expect(
+          tester
+              .widget<TextFormField>(find.widgetWithText(TextFormField, 'CI'))
+              .initialValue,
+          '12345678',
+        );
+        expect(
+          tester
+              .widget<TextFormField>(
+                find.widgetWithText(TextFormField, 'Nombre de usuario'),
+              )
+              .initialValue,
+          'USER01',
+        );
+        expect(find.text('Rol principal: LAPTOP'), findsNothing);
+        expect(
+          find.widgetWithText(DropdownButtonFormField<String>, 'Rol principal'),
+          findsOneWidget,
+        );
         await _membership(tester);
         expect(find.text('Heredado del rol'), findsNWidgets(2));
         expect(find.text('No heredado'), findsOneWidget);
@@ -1182,7 +1301,7 @@ void main() {
         );
         await _select(tester);
         await _open(tester);
-        for (final label in ['Estados y disponibilidad', 'Credenciales']) {
+        for (final label in ['Estados y disponibilidad']) {
           final button = find.widgetWithText(OutlinedButton, label);
           expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
           expect(
@@ -1196,6 +1315,14 @@ void main() {
             'Aún no disponible',
           );
         }
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, 'Credenciales'),
+              )
+              .onPressed,
+          isNotNull,
+        );
         expect(find.textContaining(_implementationText), findsNothing);
         expect(find.textContaining('NEVER_SHOW_SECRET'), findsNothing);
         expect(requests.where((r) => r.method != 'GET'), isEmpty);

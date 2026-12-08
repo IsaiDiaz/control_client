@@ -99,7 +99,10 @@ void main() {
       RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
       RecordModel({'id': 'b', 'nombre_usuario': 'B'}),
     ];
+    final candidates = controller.users;
     controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    controller.census = candidates;
     controller.toggleBulk('a');
     controller.toggleBulk('b');
     await controller.assignSelected();
@@ -109,7 +112,7 @@ void main() {
     expect(controller.message, contains('Fallidos: B'));
     expect(controller.message, isNot(contains('Fallidos: A')));
     expect(controller.bulkSelection, {'b'});
-    expect(controller.error, isNull);
+    expect(controller.error, contains('No se pudieron asignar: B'));
     await controller.assignSelected();
     expect(postsA, 1);
     disposeController(controller);
@@ -139,7 +142,10 @@ void main() {
       RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
       RecordModel({'id': 'b', 'nombre_usuario': 'B'}),
     ];
+    final candidates = controller.users;
     controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    controller.census = candidates;
     controller.toggleBulk('a');
     controller.toggleBulk('b');
     records.add({'id': 'external', 'usuario': 'a', 'proyecto': 'p'});
@@ -167,7 +173,10 @@ void main() {
       controller.users = [
         RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
       ];
+      final candidates = controller.users;
       controller.filterProject('p');
+      await Future<void>.delayed(Duration.zero);
+      controller.census = candidates;
       controller.toggleBulk('a');
       await controller.assignSelected();
       expect(posts, 1);
@@ -183,6 +192,10 @@ void main() {
     final state = UsersState(
       users: [
         RecordModel({'id': 'u', 'disponible': false, 'incluido': false}),
+        RecordModel({'id': 'none'}),
+      ],
+      census: [
+        RecordModel({'id': 'u'}),
         RecordModel({'id': 'none'}),
       ],
       projects: [
@@ -212,8 +225,8 @@ void main() {
     );
     expect(state.projectsFor('none'), isEmpty);
     expect(state.projectsFor('u').map((p) => p.id), ['p', 'q']);
-    expect(state.projectUsers, isEmpty);
-    expect(state.assignmentFor('u'), isNull);
+    expect(state.projectUsers.map((u) => u.id), ['u', 'none']);
+    expect(state.assignmentFor('u')?.id, 'a');
     expect(state.assignmentFor('none'), isNull);
     final current = state.copyWith(projectFilter: 'p');
     expect(current.projectUsers.map((u) => u.id), ['u']);
@@ -232,9 +245,7 @@ void main() {
   });
 
   test('bulk assignment skips existing, reports partial failures and retries only failures', () async {
-    final records = <Map<String, dynamic>>[
-      {'id': 'old', 'usuario': 'a', 'proyecto': 'p'},
-    ];
+    final records = <Map<String, dynamic>>[];
     final posted = <String>[];
     var failB = true;
     final client = PocketBase(
@@ -276,16 +287,20 @@ void main() {
       for (final id in ['a', 'b', 'c'])
         RecordModel({'id': id, 'nombre_usuario': id}),
     ];
+    final candidates = controller.users;
     controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    controller.census = candidates;
     for (final id in ['a', 'b', 'c']) {
       controller.toggleBulk(id);
     }
+    records.add({'id': 'old', 'usuario': 'a', 'proyecto': 'p'});
     await controller.assignSelected();
     expect(posted, ['b', 'c']);
     expect(controller.message, contains('Ya asignados: 1'));
     expect(controller.message, contains('Fallidos: b'));
     expect(controller.message, contains('Asignados: c'));
-    expect(controller.users.length, 3);
+    expect(controller.census.length, 3);
     failB = false;
     await controller.assignSelected();
     expect(posted, ['b', 'c', 'b']);
@@ -296,11 +311,12 @@ void main() {
   test('revocation after preflight stops writes before POST', () async {
     var allowed = true;
     var writes = 0;
+    var revoke = false;
     final client = PocketBase(
       'http://example.test',
       httpClientFactory: () => MockClient((request) async {
         if (request.method == 'GET') {
-          allowed = false;
+          if (revoke) allowed = false;
           return list([]);
         }
         writes++;
@@ -313,8 +329,12 @@ void main() {
     controller.users = [
       RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
     ];
+    final candidates = controller.users;
     controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    controller.census = candidates;
     controller.toggleBulk('a');
+    revoke = true;
     await controller.assignSelected();
     expect(writes, 0);
     expect(controller.message, contains('Acceso revocado'));
@@ -349,7 +369,10 @@ void main() {
         RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
         RecordModel({'id': 'b', 'nombre_usuario': 'b'}),
       ];
+      final candidates = controller.users;
       controller.filterProject('p');
+      await Future<void>.delayed(Duration.zero);
+      controller.census = candidates;
       controller.toggleBulk('a');
       controller.toggleBulk('b');
       await controller.assignSelected();
@@ -361,15 +384,19 @@ void main() {
   );
 
   test('failed refresh does not claim confirmed success', () async {
-    var reads = 0;
+    var posted = false;
     final client = PocketBase(
       'http://example.test',
       httpClientFactory: () => MockClient((request) async {
         if (request.method == 'GET') {
-          reads++;
-          if (reads == 3) return http.Response('{"message":"offline"}', 500);
+          if (posted &&
+              !request.url.queryParameters.containsKey('filter') &&
+              request.url.path.contains('/proyecto_usuario/')) {
+            return http.Response('{"message":"offline"}', 500);
+          }
           return list([]);
         }
+        posted = true;
         return http.Response(
           jsonEncode({
             'id': 'created',
@@ -383,7 +410,10 @@ void main() {
     controller.users = [
       RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
     ];
+    final candidates = controller.users;
     controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    controller.census = candidates;
     controller.toggleBulk('a');
     await controller.assignSelected();
     expect(controller.message, isNull);
@@ -412,7 +442,10 @@ void main() {
     controller.users = [
       RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
     ];
+    final candidates = controller.users;
     controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    controller.census = candidates;
     controller.toggleBulk('a');
     await controller.assignSelected();
     expect(posts, 1);
@@ -434,7 +467,9 @@ void main() {
         if (request.method == 'GET') {
           final filter = request.url.queryParameters['filter'] ?? '';
           return list(
-            filter.contains('usuario') || filter.contains('proyecto')
+            filter.contains('usuario') ||
+                    filter.contains('proyecto') ||
+                    posted.isEmpty
                 ? []
                 : [
                     {'id': 'visible', 'usuario': 'a', 'proyecto': 'p'},
@@ -459,7 +494,10 @@ void main() {
       RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
       RecordModel({'id': 'b', 'nombre_usuario': 'B'}),
     ];
+    final candidates = controller.users;
     controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    controller.census = candidates;
     controller.toggleBulk('a');
     controller.toggleBulk('b');
     await controller.assignSelected();

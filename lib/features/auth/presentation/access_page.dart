@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/app_providers.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../../admin/presentation/admin_page.dart';
+import '../../admin/data/user_service.dart';
 import '../application/access_controller.dart';
+import 'identity_dialog.dart';
 import 'session_page.dart';
 
 class AccessPage extends ConsumerStatefulWidget {
@@ -58,7 +60,7 @@ class _AccessPageState extends ConsumerState<AccessPage> {
     return Stack(
       children: [
         Positioned.fill(
-          child: snapshot == null
+          child: snapshot == null || blocked && !admin
               ? const Center(child: MosaicLoader())
               : ExcludeFocus(
                   excluding: blocked,
@@ -70,14 +72,52 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                             onLogout: widget.onLogout,
                           )
                         : SessionPage(
+                            user: snapshot.user,
+                            accountOnly: snapshot.accountOnly,
+                            assignedProjects: snapshot.assignedProjects,
                             projectName: snapshot.project?.getStringValue(
                               'nombre_proyecto',
                             ),
-                            role: snapshot.role.getStringValue('nombre_rol'),
-                            permissions: access.known
+                            role: snapshot.principalRole.getStringValue(
+                              'nombre_rol',
+                            ),
+                            permissions: access.known && !snapshot.accountOnly
                                 ? snapshot.permissions
                                 : null,
                             onLogout: widget.onLogout,
+                            onProfile: access.known
+                                ? () => showDialog<void>(
+                                    context: context,
+                                    builder: (_) => IdentityDialog(
+                                      service: UserService(
+                                        ref.read(authServiceProvider).client,
+                                        canWrite: () =>
+                                            mounted &&
+                                            ref.read(currentSessionProvider) ==
+                                                widget.session &&
+                                            ref
+                                                .read(
+                                                  accessProvider(
+                                                    widget.session,
+                                                  ),
+                                                )
+                                                .allows(
+                                                  ref.read(platformProvider),
+                                                  widget.session.admittedAdmin,
+                                                ),
+                                      ),
+                                      user: snapshot.user,
+                                      onLogout: widget.onLogout,
+                                      onSaved: (changed) {
+                                        if (changed) {
+                                          widget.onLogout();
+                                        } else {
+                                          controller.invalidate();
+                                        }
+                                      },
+                                    ),
+                                  )
+                                : null,
                           ),
                   ),
                 ),

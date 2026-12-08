@@ -34,6 +34,7 @@ class UserMembershipsSummary extends StatelessWidget {
                 ),
                 if (m.getStringValue('proyecto') == state.currentProject)
                   const Chip(label: Text('Actual')),
+                Text('Rol: ${state.membershipRoleLabel(m)}'),
                 membershipStateBadge(
                   context,
                   stateLabel(m.data['disponible'], yes: 'LIBRE', no: 'OCUPADO'),

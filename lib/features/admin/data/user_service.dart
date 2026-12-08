@@ -45,6 +45,21 @@ class UserService {
     }
   }
 
+  Future<void> _requireAdministrator() async {
+    _requireAccess();
+    final actorId = client.authStore.record?.id;
+    if (actorId == null) throw StateError('No authenticated actor');
+    final actor = await user(actorId);
+    final roleId = actor.getStringValue('rol');
+    if (roleId.isEmpty ||
+        (await client.collection('rol').getOne(roleId))
+                .getStringValue('nombre_rol') !=
+            'ADMINISTRADOR') {
+      throw StateError('Administrator required');
+    }
+    _requireAccess();
+  }
+
   Future<T> _run<T>(String operation, Future<T> Function() action) async {
     if (kDebugMode) debugPrint('[users] $operation start');
     try {
@@ -62,6 +77,66 @@ class UserService {
   Future<List<RecordModel>> listAll() => _run(
     'List',
     () => client.collection('usuario').getFullList(sort: 'nombre_usuario,id'),
+  );
+
+  /// Búsqueda por CI, los cuatro nombres, usuario y nombre de rol. El texto
+  /// del usuario solo entra como parámetro de `client.filter`, nunca concatenado.
+  static String searchFilter(String search) {
+    if (search.trim().isEmpty) return '';
+    return [
+      'carnet_identidad',
+      ...identityFields,
+      'nombre_usuario',
+      'rol.nombre_rol',
+    ].map((field) => '$field ~ {:query}').join(' || ');
+  }
+
+  /// Usuarios que coinciden con [search], una página de [perPage] ordenada por
+  /// usuario; `totalItems` es el total sin paginar. Con [memberIds] se limita a
+  /// los miembros de un proyecto (vacío: sin miembros); `null`: todos los usuarios.
+  /// shortcut: la pertenencia al proyecto se expresa con `id = ...` por cada
+  /// miembro leído de `proyecto_usuario` (campos `usuario` y `proyecto`), para no
+  /// depender del nombre de la relación inversa; si la base confirma ese nombre,
+  /// conviene un único filtro de relación inversa.
+  Future<ResultList<RecordModel>> pageUsers({
+    required Set<String>? memberIds,
+    required String search,
+    required int page,
+    int perPage = 50,
+  }) => _run('Page', () {
+    if (memberIds != null && memberIds.isEmpty) {
+      return Future.value(ResultList(page: page, perPage: perPage));
+    }
+    final ids = memberIds?.toList()?..sort();
+    final query = searchFilter(search);
+    return client
+        .collection('usuario')
+        .getList(
+          page: page,
+          perPage: perPage,
+          sort: 'nombre_usuario,id',
+          filter: [
+            if (ids != null)
+              '(${[
+                for (var i = 0; i < ids.length; i++) client.filter('id = {:id$i}', {'id$i': ids[i]}),
+              ].join(' || ')})',
+            if (query.isNotEmpty)
+              client.filter(query, {'query': search.trim()}),
+          ].join(' && '),
+        );
+  });
+
+  /// Todos los usuarios con los campos mínimos: alimenta el resumen, el
+  /// detector de CI repetidos y los candidatos del selector de asignación.
+  Future<List<RecordModel>> census() => _run(
+    'Census',
+    () => client
+        .collection('usuario')
+        .getFullList(
+          fields:
+              'id,rol,carnet_identidad,nombre_usuario,${identityFields.join(',')}',
+          sort: 'nombre_usuario,id',
+        ),
   );
 
   Future<RecordModel> createGlobal({
@@ -178,8 +253,10 @@ class UserService {
   Future<RecordModel> user(String id) =>
       _run('Detail', () => client.collection('usuario').getOne(id));
 
+  /// Puede editar sus nombres la cuenta propia y cualquier cuenta no
+  /// administradora; otra cuenta administradora queda de solo lectura.
   Future<bool> canEdit(RecordModel user) async {
-    if (user.id == client.authStore.record?.id) return false;
+    if (user.id == client.authStore.record?.id) return true;
     final roleId = user.getStringValue('rol');
     if (roleId.isEmpty) return true;
     final role = await _run(
@@ -189,24 +266,160 @@ class UserService {
     return role.getStringValue('nombre_rol') != 'ADMINISTRADOR';
   }
 
+  /// Cambia la contraseña de otra cuenta (nunca la propia ni una administradora).
+  Future<RecordModel> changePassword(
+    RecordModel user,
+    String password,
+    String confirm,
+  ) {
+    if (!validPassword(password) || password != confirm) {
+      throw FormatException('Revisa la nueva contraseña.');
+    }
+    return _setPassword(user.id, {
+      'password': password,
+      'passwordConfirm': confirm,
+    });
+  }
+
+  /// Deja la contraseña de otra cuenta en su CI, la inicial del sistema.
+  Future<RecordModel> resetPassword(RecordModel user) {
+    final document = user.getStringValue('carnet_identidad');
+    if (!validPassword(document)) {
+      throw FormatException('El CI no tiene entre 8 y 71 caracteres.');
+    }
+    return _setPassword(user.id, {
+      'password': document,
+      'passwordConfirm': document,
+    });
+  }
+
+  static bool validPassword(String value) =>
+      value.length >= 8 && value.length <= 71;
+
+  Future<RecordModel> _setPassword(String userId, Map<String, String> body) =>
+      _run('Password update', () async {
+        _requireAccess();
+        final latest = await user(userId);
+        if (latest.id == client.authStore.record?.id ||
+            !await canEdit(latest)) {
+          throw StateError('Protected account');
+        }
+        _requireAccess();
+        return client.collection('usuario').update(userId, body: body);
+      });
+
+  /// Contraseña propia: el servidor comprueba la actual mediante `oldPassword`
+  /// en la misma actualización, sin iniciar sesión (no cuenta como intento
+  /// fallido de inicio de sesión).
+  Future<void> changeOwnPassword({
+    required String current,
+    required String password,
+    required String confirm,
+  }) => _run('Own password', () async {
+    _requireAccess();
+    if (current.isEmpty) {
+      throw FormatException('Introduce tu contraseña actual.');
+    }
+    if (!validPassword(password) || password != confirm) {
+      throw FormatException('Revisa la nueva contraseña.');
+    }
+    final id = client.authStore.record?.id;
+    if (id == null) throw StateError('No authenticated user');
+    try {
+      await client
+          .collection('usuario')
+          .update(
+            id,
+            body: {
+              'oldPassword': current,
+              'password': password,
+              'passwordConfirm': confirm,
+            },
+          );
+    } on ClientException catch (e) {
+      final data = e.response['data'];
+      final old = data is Map ? data['oldPassword'] : null;
+      if (e.statusCode == 400 &&
+          old is Map &&
+          old['code'] == 'validation_invalid_old_password') {
+        throw const FormatException('Contraseña actual incorrecta.');
+      }
+      rethrow;
+    }
+  });
+
   Future<RecordModel> saveIdentity(
     RecordModel original,
-    Map<String, String> draft,
-  ) => _run('Identity update', () async {
+    Map<String, String> draft, {
+    String? principalRole,
+  }) => _run('Identity update', () async {
+    final own = original.id == client.authStore.record?.id;
     _requireAccess();
+    if (!own) await _requireAdministrator();
     final latest = await user(original.id);
-    if (!await canEdit(latest)) throw StateError('Protected account');
+    if (!own && !await canEdit(latest)) throw StateError('Protected account');
     final body = <String, dynamic>{};
     for (final field in identityFields) {
-      final value = draft[field]?.trim() ?? '';
+      final value = (draft[field] ?? original.getStringValue(field)).trim();
       if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
         throw FormatException('Revisa los nombres y apellidos.');
       }
       if (value != original.getStringValue(field)) body[field] = value;
     }
+    for (final field in ['carnet_identidad', 'nombre_usuario']) {
+      final value = (draft[field] ?? original.getStringValue(field)).trim();
+      if (value.isEmpty || value.length > 100) {
+        throw FormatException('Revisa el CI y el nombre de usuario.');
+      }
+      if (value != original.getStringValue(field)) body[field] = value;
+    }
+    if (principalRole != null &&
+        principalRole != latest.getStringValue('rol')) {
+      if (own) throw StateError('No puedes cambiar tu rol principal.');
+      final selected = await client.collection('rol').getOne(principalRole);
+      if (selected.getStringValue('nombre_rol').isEmpty ||
+          selected.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
+        throw StateError('Rol principal no permitido.');
+      }
+      body['rol'] = principalRole;
+    }
     if (body.isEmpty) return latest;
     _requireAccess();
-    return client.collection('usuario').update(original.id, body: body);
+    final saved = await client
+        .collection('usuario')
+        .update(original.id, body: body);
+    if (own && client.authStore.token.isNotEmpty) {
+      client.authStore.save(client.authStore.token, saved);
+    }
+    return saved;
+  });
+
+  Future<void> unassignMembership({
+    required String membershipId,
+    required String userId,
+    required String projectId,
+  }) => _run('Membership removal', () async {
+    await _requireAdministrator();
+    if (membershipId.isEmpty || userId.isEmpty || projectId.isEmpty) {
+      throw StateError('Missing membership identity');
+    }
+    final matches = (await memberships(userId))
+        .where((m) => m.getStringValue('proyecto') == projectId)
+        .toList();
+    if (matches.length != 1 || matches.single.id != membershipId) {
+      throw StateError('Missing or ambiguous membership');
+    }
+    // A denied item read is an error, never evidence that the row disappeared.
+    final latest = await client
+        .collection('proyecto_usuario')
+        .getOne(membershipId);
+    if (latest.id != membershipId ||
+        latest.getStringValue('usuario') != userId ||
+        latest.getStringValue('proyecto') != projectId) {
+      throw StateError('Membership changed');
+    }
+    _requireAccess();
+    await client.collection('proyecto_usuario').delete(membershipId);
   });
 
   Future<RecordModel> saveMembership({

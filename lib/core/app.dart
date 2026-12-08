@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:toastification/toastification.dart';
 
+import 'notices.dart';
 import 'app_platform.dart';
 import 'app_providers.dart';
 import '../features/auth/data/auth_service.dart';
@@ -21,7 +23,13 @@ class ControlApp extends StatelessWidget {
     ],
     child: AppPlatformScope(
       platform: platform,
-      child: MaterialApp(theme: appTheme, home: const LoginPage()),
+      child: ToastificationWrapper(
+        child: MaterialApp(
+          theme: appTheme,
+          home: const LoginPage(),
+          builder: (context, child) => NoticeHost(child: child!),
+        ),
+      ),
     ),
   );
 }

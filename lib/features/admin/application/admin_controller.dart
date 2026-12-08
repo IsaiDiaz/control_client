@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/notices.dart';
 import '../data/project_service.dart';
 
 final adminProvider = NotifierProvider.autoDispose
@@ -188,7 +189,14 @@ class AdminController extends Notifier<AdminState> {
       try {
         // reload() intentionally skips while busy; refresh directly after saving.
         final result = await service.list();
-        if (_alive) projects = result;
+        if (_alive) {
+          projects = result;
+          if (result.any((project) => project.id == saved.id)) {
+            ref.read(noticeProvider.notifier).success('Proyecto guardado.');
+          } else {
+            message = 'Guardado; no se pudo verificar en la lista.';
+          }
+        }
       } catch (_) {
         if (_alive) message = 'Guardado; no se pudo actualizar la lista';
       }

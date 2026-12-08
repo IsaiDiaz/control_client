@@ -31,7 +31,7 @@ class AccessState {
     if (!known || current == null) return false;
     if (current.administrator && !administrator) return false;
     if (current.administrator && !admittedAdmin) return false;
-    final role = current.role.getStringValue('nombre_rol');
+    final role = current.principalRole.getStringValue('nombre_rol');
     if (!current.administrator && role == 'ADMINISTRADOR') return false;
     return roleAllowed(platform, role, admittedAdmin);
   }
