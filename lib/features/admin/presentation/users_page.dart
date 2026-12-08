@@ -614,17 +614,19 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         if (c.membership != null) ...[
           const SizedBox(height: 24),
           OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ).copyWith(
-              side: WidgetStateProperty.resolveWith(
-                (states) => BorderSide(
-                  color: states.contains(WidgetState.disabled)
-                      ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12)
-                      : Theme.of(context).colorScheme.error,
+            style:
+                OutlinedButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ).copyWith(
+                  side: WidgetStateProperty.resolveWith(
+                    (states) => BorderSide(
+                      color: states.contains(WidgetState.disabled)
+                          ? Theme.of(context).colorScheme.onSurface
+                                .withValues(alpha: 0.12)
+                          : Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
-              ),
-            ),
             onPressed: c.busy || c.own || !_canAct
                 ? null
                 : () async {
