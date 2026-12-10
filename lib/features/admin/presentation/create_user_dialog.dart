@@ -91,6 +91,9 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
     );
     return AlertDialog(
       key: const Key('create-user-dialog'),
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      elevation: 0,
+      shape: Theme.of(context).cardTheme.shape,
       constraints: const BoxConstraints(maxWidth: 680),
       title: const Text('Crear usuario'),
       content: SizedBox(
@@ -103,10 +106,15 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 input('primer_nombre', 'Primer nombre'),
+                const SizedBox(height: 16),
                 input('segundo_nombre', 'Segundo nombre', required: false),
+                const SizedBox(height: 16),
                 input('primer_apellido', 'Primer apellido'),
+                const SizedBox(height: 16),
                 input('segundo_apellido', 'Segundo apellido'),
+                const SizedBox(height: 16),
                 input('ci', 'CI'),
+                const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
                   key: const Key('create-role'),
                   initialValue: role,
@@ -116,7 +124,10 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
                     for (final r in roles)
                       DropdownMenuItem(
                         value: r.id,
-                        child: Text(r.getStringValue('nombre_rol')),
+                        child: Text(
+                          r.getStringValue('nombre_rol'),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                   ],
                   onChanged: submitting || pending
@@ -125,11 +136,14 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
                   validator: (value) =>
                       value == null ? 'Selecciona un rol principal.' : null,
                 ),
+                const SizedBox(height: 16),
                 if (manual) ...[
                   const Text(
                     'El CI no tiene entre $minPasswordLength y $maxPasswordLength caracteres. Ingresa una contraseña inicial.',
                   ),
+                  const SizedBox(height: 16),
                   input('password', 'Contraseña inicial', secret: true),
+                  const SizedBox(height: 16),
                   input('confirm', 'Confirmar contraseña', secret: true),
                 ] else
                   const Text('Contraseña inicial: CI'),
@@ -153,7 +167,11 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
           onPressed: submitting ? null : () => Navigator.pop(context),
           child: Text(
             'Cancelar',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+            style: TextStyle(
+              color: submitting
+                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  : Theme.of(context).colorScheme.error,
+            ),
           ),
         ),
         if (pending)
@@ -182,6 +200,11 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
                     final confirmed = await showDialog<bool>(
                       context: context,
                       builder: (dialogContext) => AlertDialog(
+                        backgroundColor:
+                            Theme.of(dialogContext).colorScheme.surface,
+                        elevation: 0,
+                        shape: Theme.of(dialogContext).cardTheme.shape,
+                        scrollable: true,
                         title: const Text('Nueva alta distinta'),
                         content: const Text(
                           'El resultado anterior sigue sin verificar. No repitas ese CI: solo puedes crear otra cuenta distinta. ¿Descartar este formulario?',
@@ -200,6 +223,9 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
                             ),
                           ),
                           FilledButton(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                            ),
                             onPressed: () => Navigator.pop(dialogContext, true),
                             child: const Text('Confirmar'),
                           ),
@@ -220,6 +246,7 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
             child: const Text('Nueva alta distinta'),
           ),
         FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
           onPressed: submitting || !widget.canAct() || roles.isEmpty || pending
               ? null
               : () async {

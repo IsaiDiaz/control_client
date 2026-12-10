@@ -83,6 +83,8 @@ class UsersState {
     Set<String> grants = const <String>{},
     denials = const <String>{},
     this.role = '',
+    this.included,
+    this.disponible,
     this.search = '',
     this.group = 0,
     this.error,
@@ -116,6 +118,9 @@ class UsersState {
   final Map<String, String> draft, fieldErrors;
   final Set<String> grants, denials;
   final String role, search;
+
+  /// Borrador de estados de la membresía; nulo si el servidor no los envió.
+  final bool? included, disponible;
   final String? error, message;
   final int group, revision;
   final bool loading, saving, editable, catalogsReady;
@@ -145,6 +150,8 @@ class UsersState {
     Set<String>? grants,
     denials,
     String? role,
+    Object? included = _unchanged,
+    Object? disponible = _unchanged,
     search,
     int? group,
     Object? error = _unchanged,
@@ -179,6 +186,12 @@ class UsersState {
     grants: grants ?? this.grants,
     denials: denials ?? this.denials,
     role: role ?? this.role,
+    included: identical(included, _unchanged)
+        ? this.included
+        : included as bool?,
+    disponible: identical(disponible, _unchanged)
+        ? this.disponible
+        : disponible as bool?,
     search: search ?? this.search,
     group: group ?? this.group,
     error: identical(error, _unchanged) ? this.error : error as String?,
@@ -671,6 +684,30 @@ class UsersController extends Notifier<UsersState> {
   set denials(Set<String> value) => _set(state.copyWith(denials: value));
   String get role => _view.role;
   set role(String value) => _set(state.copyWith(role: value));
+  bool? get included => _view.included;
+  bool? get disponible => _view.disponible;
+  void setMembershipState({bool? included, bool? disponible}) {
+    if (!_alive ||
+        busy ||
+        own ||
+        membership == null ||
+        !catalogsReady ||
+        !roleValid ||
+        service.canWrite?.call() == false) {
+      return;
+    }
+    _set(
+      state.copyWith(
+        included: included != null && _view.included != null
+            ? included
+            : _unchanged,
+        disponible: disponible != null && _view.disponible != null
+            ? disponible
+            : _unchanged,
+      ),
+    );
+  }
+
   String get search => _view.search;
   set search(String value) => _set(state.copyWith(search: value));
   int get group => _view.group;
@@ -1006,6 +1043,16 @@ class UsersController extends Notifier<UsersState> {
     );
     if (matches.length == 1) membership = matches.single;
     role = membership?.getStringValue('rol') ?? '';
+    _set(
+      state.copyWith(
+        included: membership?.data['incluido'] is bool
+            ? membership!.data['incluido'] as bool
+            : null,
+        disponible: membership?.data['disponible'] is bool
+            ? membership!.data['disponible'] as bool
+            : null,
+      ),
+    );
     grants = relationIds(membership, 'permisos_adicionales');
     denials = relationIds(membership, 'permisos_revocados');
     error = null;
@@ -1159,7 +1206,13 @@ class UsersController extends Notifier<UsersState> {
   }
 
   Future<void> saveMembership() async {
-    if (!_alive || busy || membership == null || !catalogsReady || !roleValid) {
+    if (!_alive ||
+        busy ||
+        membership == null ||
+        !catalogsReady ||
+        !roleValid ||
+        own ||
+        service.canWrite?.call() == false) {
       return;
     }
     final draft = state;
@@ -1169,8 +1222,21 @@ class UsersController extends Notifier<UsersState> {
         role: draft.role,
         grants: draft.grants,
         denials: draft.denials,
+        included: draft.included,
+        disponible: draft.disponible,
       );
       if (!_alive) return;
+      for (final field in ['incluido', 'disponible']) {
+        final before = draft.membership!.data[field];
+        final proposed = field == 'incluido'
+            ? draft.included
+            : draft.disponible;
+        if (proposed != null &&
+            before != proposed &&
+            saved.data[field] != proposed) {
+          throw StateError('Membership update not confirmed');
+        }
+      }
       membership = saved;
       memberships = [
         for (final m in memberships)
@@ -1319,6 +1385,8 @@ class UsersController extends Notifier<UsersState> {
             'carnet_identidad',
             'nombre_usuario',
             'rol',
+            'incluido',
+            'disponible',
             'permisos_adicionales',
             'permisos_revocados',
           ])

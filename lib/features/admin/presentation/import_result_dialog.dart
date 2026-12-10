@@ -102,6 +102,9 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
             ref.read(importedAssignmentLocksProvider)[_projectId] ?? {},
           );
     return AlertDialog(
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      elevation: 0,
+      shape: Theme.of(context).cardTheme.shape,
       title: const Text('Resultado de importación'),
       content: ConstrainedBox(
         constraints: BoxConstraints(
@@ -134,6 +137,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                 const Text(
                   'Los usuarios creados son globales y no pertenecen a ningún proyecto hasta asociarlos.',
                 ),
+                const SizedBox(height: 8),
                 const Text(
                   'Otros administradores pueden asociar al mismo usuario simultáneamente; no se garantiza unicidad.',
                 ),
@@ -225,7 +229,11 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
           onPressed: _assigning ? null : () => Navigator.pop(context),
           child: Text(
             'Cerrar',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+            style: TextStyle(
+              color: _assigning
+                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  : Theme.of(context).colorScheme.error,
+            ),
           ),
         ),
       ],

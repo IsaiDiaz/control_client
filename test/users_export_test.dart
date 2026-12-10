@@ -107,10 +107,37 @@ void main() {
     await file.writeAsString('existing');
     await expectLater(
       exporter.export(chooseLocation: () async => FileSaveLocation(file.path)),
-      throwsA(isA<FileSystemException>()),
+      throwsA(isA<UsersExportSaveException>()),
     );
     expect(await file.readAsString(), 'existing');
     expect(dir.listSync().length, 1);
+  });
+
+  test('selector failure is distinguished from a network error', () async {
+    await expectLater(
+      exporter.export(chooseLocation: () async => throw StateError('selector')),
+      throwsA(isA<UsersExportSaveException>().having(
+        (e) => e.message,
+        'message',
+        'No se pudo abrir el selector de destino.',
+      )),
+    );
+  });
+
+  test('unwritable destination reports a save error', () async {
+    final dir = await Directory.systemTemp.createTemp('export-test-');
+    addTearDown(() => dir.delete(recursive: true));
+    await expectLater(
+      exporter.export(
+        chooseLocation: () async =>
+            FileSaveLocation('${dir.path}/missing/report.xlsx'),
+      ),
+      throwsA(isA<UsersExportSaveException>().having(
+        (e) => e.message,
+        'message',
+        contains('No se pudo crear el archivo'),
+      )),
+    );
   });
 
   test('403 from the export endpoint is reported with its status', () async {

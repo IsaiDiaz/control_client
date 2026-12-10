@@ -48,6 +48,17 @@ void main() {
       matching: find.byType(Container),
     );
     expect(squares, findsNWidgets(4));
+    final colors = tester
+        .widgetList<Container>(squares)
+        .map((c) => (c.decoration! as BoxDecoration).color)
+        .toSet();
+    expect(colors, {
+      const Color(0xFF24569A),
+      const Color(0xFFE6BD36),
+      const Color(0xFFC43B42),
+      const Color(0xFFF5F3ED),
+    });
+    expect(mosaicColors, isNot(contains(const Color(0xFF24569A))));
     for (final square in squares.evaluate()) {
       expect(tester.getSize(find.byWidget(square.widget)), const Size(12, 12));
     }

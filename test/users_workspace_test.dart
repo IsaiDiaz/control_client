@@ -5,6 +5,7 @@ import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/admin/presentation/users_directory.dart';
+import 'package:control_client/features/admin/presentation/user_memberships_summary.dart';
 import 'package:control_client/shared/widgets/mosaic_mark.dart';
 
 import 'support/provider_harness.dart';
@@ -70,6 +71,7 @@ UserService _service(
   bool allowUserCreate = false,
   bool ambiguousFirstUserCreate = false,
   bool hasCurrentProject = true,
+  String otherProjectName = 'Proyecto Sur',
 }) {
   final list = users ?? _users;
   final pb = PocketBase(
@@ -176,7 +178,7 @@ UserService _service(
           },
           {
             'id': 'other-project',
-            'nombre_proyecto': 'Proyecto Sur',
+            'nombre_proyecto': otherProjectName,
             'proyecto_actual': false,
           },
         ]);
@@ -247,6 +249,7 @@ Future<void> _mount(
   bool allowUserCreate = false,
   bool ambiguousFirstUserCreate = false,
   bool hasCurrentProject = true,
+  String otherProjectName = 'Proyecto Sur',
   AppPlatform platform = AppPlatform.unsupported,
 }) async {
   tester.view.physicalSize = size;
@@ -275,6 +278,7 @@ Future<void> _mount(
           allowUserCreate: allowUserCreate,
           ambiguousFirstUserCreate: ambiguousFirstUserCreate,
           hasCurrentProject: hasCurrentProject,
+          otherProjectName: otherProjectName,
         ),
       ),
     ),
@@ -313,6 +317,90 @@ final _implementationText = RegExp(
 Finder _row(int index) => find.byKey(ValueKey('user-row-user$index'));
 
 void main() {
+  testWidgets(
+    'membership switches reflect unknown values and save availability',
+    (tester) async {
+      await _mount(
+        tester,
+        const Size(1440, 900),
+        [],
+        users: [_user(0)],
+        assignments: [
+          {
+            'id': 'm',
+            'usuario': 'user0',
+            'proyecto': 'project',
+            'incluido': 'true',
+            'disponible': true,
+          },
+        ],
+      );
+      await _select(tester);
+      await _membership(tester);
+      final included = find.widgetWithText(
+        SwitchListTile,
+        'Habilitado en este proyecto',
+      );
+      final available = find.widgetWithText(SwitchListTile, 'Disponible');
+      expect(tester.widget<SwitchListTile>(included).onChanged, isNull);
+      expect(tester.widget<SwitchListTile>(available).onChanged, isNotNull);
+      expect(
+        find.descendant(of: included, matching: find.text('No disponible')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Guardar permisos y estados de esta membresía'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(available);
+      await tester.tap(available);
+      await tester.pumpAndSettle();
+      expect(find.text('OCUPADO · Sin guardar'), findsOneWidget);
+    },
+  );
+
+  testWidgets('invalid membership role disables both switches and save', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      [],
+      users: [_user(0)],
+      assignments: [
+        {
+          'id': 'm',
+          'usuario': 'user0',
+          'proyecto': 'project',
+          'rol': 'admin',
+          'incluido': true,
+          'disponible': true,
+        },
+      ],
+    );
+    await _select(tester);
+    await _membership(tester);
+    for (final label in ['Habilitado en este proyecto', 'Disponible']) {
+      expect(
+        tester
+            .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, label))
+            .onChanged,
+        isNull,
+      );
+    }
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(
+              FilledButton,
+              'Guardar permisos y estados de esta membresía',
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
+
   testWidgets(
     'row selects only; action opens; switching rows discards identity draft without confirmation',
     (tester) async {
@@ -424,7 +512,7 @@ void main() {
       for (final label in ['LIBRE', 'HABILITADO', 'OCUPADO', 'INHABILITADO']) {
         final text = find
             .descendant(
-              of: find.byKey(const Key('user-account-panel')),
+              of: find.byType(UserMembershipsSummary),
               matching: find.text(label),
             )
             .last;
@@ -582,6 +670,53 @@ void main() {
     },
   );
 
+  testWidgets('export project with a long name fits and can be selected', (tester) async {
+    final requests = <http.Request>[];
+    final longName = 'Proyecto ${'muy largo ' * 30}';
+    await _mount(
+      tester,
+      const Size(1024, 768),
+      requests,
+      scale: 1.6,
+      platform: AppPlatform.macosDesktopDev,
+      otherProjectName: longName,
+    );
+    await tester.tap(find.text('Exportar Excel'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog).last;
+    final field = find.byKey(const Key('export-project'));
+    expect(tester.widget<AlertDialog>(dialog).backgroundColor, appTheme.colorScheme.surface);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(longName).last);
+    await tester.pumpAndSettle();
+    expect(tester.state<FormFieldState<String>>(field).value, 'other-project');
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Cancelar').last);
+    await tester.pumpAndSettle();
+    expect(requests.where((r) => r.method != 'GET'), isEmpty);
+  });
+
+  testWidgets('picker remains usable on tablet with enlarged text', (tester) async {
+    await _mount(
+      tester,
+      const Size(1024, 768),
+      [],
+      scale: 1.6,
+      users: [_user(0), _user(1)],
+      assignments: [],
+    );
+    await tester.tap(find.byKey(const Key('directory-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Proyecto Sur').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Agregar usuarios'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('users-picker')), findsOneWidget);
+    expect(find.text('Cancelar').last, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'picker selects all eligible beyond search; cancel writes nothing',
     (tester) async {
@@ -737,7 +872,7 @@ void main() {
       expect(find.text('Permitido'), findsNothing);
       final save = find.widgetWithText(
         FilledButton,
-        'Guardar permisos de esta membresía',
+        'Guardar permisos y estados de esta membresía',
       );
       expect(tester.widget<FilledButton>(save).onPressed, isNull);
       final role = find.widgetWithText(
@@ -860,7 +995,7 @@ void main() {
         tester.widget<DropdownButton<PermissionOverride>>(permission).value,
         PermissionOverride.allow,
       );
-      final save = find.text('Guardar permisos de esta membresía');
+      final save = find.text('Guardar permisos y estados de esta membresía');
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pumpAndSettle();
@@ -1304,20 +1439,7 @@ void main() {
         );
         await _select(tester);
         await _open(tester);
-        for (final label in ['Estados y disponibilidad']) {
-          final button = find.widgetWithText(OutlinedButton, label);
-          expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
-          expect(
-            tester
-                .widget<Tooltip>(
-                  find
-                      .ancestor(of: button, matching: find.byType(Tooltip))
-                      .first,
-                )
-                .message,
-            'Aún no disponible',
-          );
-        }
+        expect(find.text('Estados y disponibilidad'), findsNothing);
         expect(
           tester
               .widget<OutlinedButton>(
@@ -1613,7 +1735,7 @@ void main() {
         await _select(tester);
         await _open(tester);
         await _membership(tester);
-        final save = find.text('Guardar permisos de esta membresía');
+        final save = find.text('Guardar permisos y estados de esta membresía');
         await tester.ensureVisible(save);
         expect(find.byType(MosaicMark), findsOneWidget);
         expect(tester.takeException(), isNull);

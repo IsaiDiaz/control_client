@@ -451,6 +451,8 @@ class UserService {
     required String role,
     required Set<String> grants,
     required Set<String> denials,
+    bool? included,
+    bool? disponible,
   }) => _run('Membership update', () async {
     _requireAccess();
     if (role.isNotEmpty) {
@@ -464,6 +466,15 @@ class UserService {
       'permisos_adicionales': grants.toList()..sort(),
       'permisos_revocados': denials.toList()..sort(),
       if (role != membership.getStringValue('rol')) 'rol': role,
+      // Solo estados recibidos y cambiados: nunca se escribe un valor inferido.
+      if (included != null &&
+          membership.data['incluido'] is bool &&
+          included != membership.data['incluido'])
+        'incluido': included,
+      if (disponible != null &&
+          membership.data['disponible'] is bool &&
+          disponible != membership.data['disponible'])
+        'disponible': disponible,
     };
     _requireAccess();
     return client

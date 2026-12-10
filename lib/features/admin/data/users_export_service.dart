@@ -8,6 +8,11 @@ import 'package:http/http.dart' as http;
 import 'user_service.dart';
 import 'users_excel_exception.dart';
 
+class UsersExportSaveException implements Exception {
+  const UsersExportSaveException(this.message);
+  final String message;
+}
+
 /// Descarga el XLSX que genera el servidor y lo guarda con el diálogo del sistema.
 class UsersExportService {
   UsersExportService(this.users);
@@ -106,19 +111,31 @@ class UsersExportService {
     Future<FileSaveLocation?> Function()? chooseLocation,
   }) async {
     await users.requireAdministrator();
-    final location =
-        await (chooseLocation ??
-            () => getSaveLocation(
-              suggestedName: suggestedName,
-              acceptedTypeGroups: [
-                const XTypeGroup(label: 'Excel', extensions: ['xlsx']),
-              ],
-            ))();
+    final FileSaveLocation? location;
+    try {
+      location = await (chooseLocation ??
+          () => getSaveLocation(
+            suggestedName: suggestedName,
+            acceptedTypeGroups: [
+              const XTypeGroup(label: 'Excel', extensions: ['xlsx']),
+            ],
+          ))();
+    } catch (_) {
+      throw const UsersExportSaveException(
+        'No se pudo abrir el selector de destino.',
+      );
+    }
     if (location == null) return false;
     await users.requireAdministrator();
     final file = File(location.path);
     // Creación exclusiva: nunca reemplaza un archivo existente.
-    await file.create(exclusive: true);
+    try {
+      await file.create(exclusive: true);
+    } on FileSystemException {
+      throw const UsersExportSaveException(
+        'No se pudo crear el archivo. Puede que ya exista o que no tengas permiso para guardar en ese destino.',
+      );
+    }
     try {
       await file.writeAsBytes(bytes, flush: true);
     } catch (_) {
@@ -126,7 +143,9 @@ class UsersExportService {
       if (await file.exists()) {
         await file.delete();
       }
-      rethrow;
+      throw const UsersExportSaveException(
+        'No se pudo escribir el archivo en el destino seleccionado.',
+      );
     }
     return true;
   }

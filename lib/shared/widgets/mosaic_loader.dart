@@ -10,6 +10,13 @@ const mosaicColors = [
   Color(0xFFF5F3ED),
 ];
 
+const _loaderColors = [
+  Color(0xFF24569A),
+  Color(0xFFE6BD36),
+  Color(0xFFC43B42),
+  Color(0xFFF5F3ED),
+];
+
 class MosaicLoader extends StatefulWidget {
   const MosaicLoader({super.key});
   @override
@@ -86,8 +93,8 @@ class _MosaicLoaderState extends State<MosaicLoader>
                     height: 12,
                     decoration: BoxDecoration(
                       color: Color.lerp(
-                        mosaicColors[index],
-                        mosaicColors[(index + 1) % 4],
+                        _loaderColors[index],
+                        _loaderColors[(index + 1) % 4],
                         wave,
                       ),
                       borderRadius: BorderRadius.circular(4),

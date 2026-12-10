@@ -44,6 +44,9 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
       decoration: InputDecoration(labelText: label),
     );
     return AlertDialog(
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      elevation: 0,
+      shape: Theme.of(context).cardTheme.shape,
       scrollable: true,
       title: const Text('Cambiar mi contraseña'),
       content: SizedBox(
@@ -52,7 +55,9 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               input('Contraseña actual', current),
+              const SizedBox(height: 16),
               input('Nueva contraseña', password),
+              const SizedBox(height: 16),
               input('Confirmar contraseña', confirm),
               if (error != null)
                 Semantics(
@@ -73,10 +78,15 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
           onPressed: saving ? null : () => Navigator.pop(context),
           child: Text(
             'Cancelar',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+            style: TextStyle(
+              color: saving
+                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  : Theme.of(context).colorScheme.error,
+            ),
           ),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
           onPressed: saving ? null : _submit,
           child: const Text('Guardar'),
         ),

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import '../../../shared/widgets/mosaic_mark.dart';
+import '../../../shared/widgets/mosaic_loader.dart';
 import '../../../core/app_providers.dart';
 
 import '../application/users_controller.dart';
@@ -23,8 +24,6 @@ import 'users_picker_dialog.dart';
 import 'create_user_dialog.dart';
 import 'import_result_dialog.dart';
 
-/// Acciones previstas en el gestor original que aún no tienen lógica.
-const _pending = 'Aún no disponible';
 const _tagStyle = ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder()));
 
 class UsersPage extends ConsumerStatefulWidget {
@@ -71,6 +70,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          elevation: 0,
+          shape: Theme.of(context).cardTheme.shape,
+          scrollable: true,
           title: Text(title),
           content: Text(text),
           actions: [
@@ -82,6 +85,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               ),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
               onPressed: () => Navigator.pop(context, _canAct),
               child: const Text('Confirmar'),
             ),
@@ -170,6 +174,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               final c = ref.watch(usersProvider(widget.session));
               return AlertDialog(
                 key: const Key('user-account-panel'),
+                backgroundColor: Theme.of(context).colorScheme.surface,
+                elevation: 0,
+                shape: Theme.of(context).cardTheme.shape,
                 constraints: const BoxConstraints(maxWidth: 900),
                 title: const Text('Cuenta y permisos'),
                 content: SizedBox(
@@ -287,11 +294,13 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   String _exportErrorMessage(
     UsersExcelException error,
   ) => switch (error.statusCode) {
+    0 when error.message == 'Respuesta inválida del servidor.' =>
+      'El servidor devolvió una respuesta inválida para la exportación.',
     400 => 'No hay usuarios para exportar o el alcance no es válido.',
     401 => 'La sesión venció. Vuelve a iniciar sesión.',
     403 => 'No tienes permisos de administrador.',
     409 => 'No se pudo exportar en este momento. Reinténtalo.',
-    >= 500 => 'El servidor no pudo preparar la exportación.',
+    >= 500 => 'El servidor no pudo generar o entregar la exportación.',
     _ =>
       'No se pudo exportar la lista. Revisa la conexión e inténtalo de nuevo.',
   };
@@ -301,12 +310,15 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const PopScope(
+      builder: (context) => PopScope(
         canPop: false,
         child: AlertDialog(
-          content: Row(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          elevation: 0,
+          shape: Theme.of(context).cardTheme.shape,
+          content: const Row(
             children: [
-              CircularProgressIndicator(),
+              MosaicLoader(),
               SizedBox(width: 20),
               Expanded(
                 child: Text('Importando usuarios… No cierres la aplicación.'),
@@ -328,6 +340,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          elevation: 0,
+          shape: Theme.of(context).cardTheme.shape,
+          scrollable: true,
           title: const Text('Importar Excel'),
           content: Text('${_importErrorMessage(error)}\n\n'
               'Puedes recuperar el intento desde Importar Excel mientras esta pantalla siga abierta. '
@@ -342,6 +358,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             ),
             if (retryable)
               FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
                 onPressed: () => Navigator.pop(context, true),
                 child: const Text('Reintentar'),
               ),
@@ -489,23 +506,33 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          elevation: 0,
+          shape: Theme.of(context).cardTheme.shape,
           title: const Text('Exportar Excel'),
-          content: DropdownButtonFormField<String>(
-            key: const Key('export-project'),
-            initialValue: allUsersFilter,
-            decoration: const InputDecoration(labelText: 'Proyecto'),
-            items: [
-              const DropdownMenuItem(
-                value: allUsersFilter,
-                child: Text('Todos'),
-              ),
-              for (final p in state.projects)
-                DropdownMenuItem(
-                  value: p.id,
-                  child: Text(p.getStringValue('nombre_proyecto')),
+          content: SizedBox(
+            width: 420,
+            child: DropdownButtonFormField<String>(
+              key: const Key('export-project'),
+              initialValue: allUsersFilter,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Proyecto'),
+              items: [
+                const DropdownMenuItem(
+                  value: allUsersFilter,
+                  child: Text('Todos'),
                 ),
-            ],
-            onChanged: (value) => setDialogState(() => scope = value),
+                for (final p in state.projects)
+                  DropdownMenuItem(
+                    value: p.id,
+                    child: Text(
+                      p.getStringValue('nombre_proyecto'),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (value) => setDialogState(() => scope = value),
+            ),
           ),
           actions: [
             TextButton(
@@ -516,6 +543,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               ),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
               onPressed: () => Navigator.pop(context, scope ?? allUsersFilter),
               child: const Text('Exportar'),
             ),
@@ -530,9 +558,31 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         ref.read(userServiceProvider(widget.session)),
       ).export(projectId: chosen == allUsersFilter ? null : chosen);
       if (mounted && saved) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Lista exportada con éxito.')),
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            elevation: 0,
+            shape: Theme.of(context).cardTheme.shape,
+            scrollable: true,
+            title: const Text('Exportar Excel'),
+            content: const Text('Lista exportada con éxito.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(
+                  'Cerrar',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ],
+          ),
         );
+      }
+    } on UsersExportSaveException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
       }
     } on UsersExcelException catch (error) {
       if (mounted) {
@@ -687,6 +737,74 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     ],
   );
 
+  /// Estados de la membresía: texto además del interruptor; nulo es «no recibido».
+  List<Widget> _membershipStates(UsersController c) {
+    Widget state(
+      String label,
+      bool? value,
+      Object? saved,
+      String yes,
+      String no,
+      void Function(bool) set,
+    ) {
+      final colors = Theme.of(context).colorScheme;
+      return SwitchListTile(
+        key: ValueKey('membership-$label-${c.revision}'),
+        contentPadding: EdgeInsets.zero,
+        title: Text(label),
+        subtitle: Text(
+          value == null
+              ? 'No disponible'
+              : '${value ? yes : no}${value != saved ? ' · Sin guardar' : ''}',
+          style: TextStyle(
+            color: value == false
+                ? colors.error
+                : value == true
+                ? const Color(0xFF16522F)
+                : colors.onSurface,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        value: value ?? false,
+        // Solo un administrador cambia estados, nunca sobre su propia cuenta.
+        onChanged: c.busy || c.own || !_canAct || !c.catalogsReady ||
+                !c.roleValid || value == null
+            ? null
+            : set,
+      );
+    }
+
+    return [
+      const SizedBox(height: 20),
+      state(
+        'Habilitado en este proyecto',
+        c.included,
+        c.membership?.data['incluido'],
+        'HABILITADO',
+        'INHABILITADO',
+        (v) => c.setMembershipState(included: v),
+      ),
+      if (c.fieldErrors['incluido'] != null)
+        Text(
+          c.fieldErrors['incluido']!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      state(
+        'Disponible',
+        c.disponible,
+        c.membership?.data['disponible'],
+        'LIBRE',
+        'OCUPADO',
+        (v) => c.setMembershipState(disponible: v),
+      ),
+      if (c.fieldErrors['disponible'] != null)
+        Text(
+          c.fieldErrors['disponible']!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ];
+  }
+
   /// Panel separado: identidad, asignación a proyectos y permisos.
   Widget _account() {
     final c = controller;
@@ -714,6 +832,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           DropdownButtonFormField<String>(
             key: ValueKey('principal-${c.revision}'),
             initialValue: c.draft['rol_principal'],
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Rol principal'),
             items: [
               for (final r in c.roles.where(
@@ -721,7 +840,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               ))
                 DropdownMenuItem(
                   value: r.id,
-                  child: Text(r.getStringValue('nombre_rol')),
+                  child: Text(
+                    r.getStringValue('nombre_rol'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
             ],
             onChanged: c.busy
@@ -737,14 +859,6 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            Tooltip(
-              message: _pending,
-              child: OutlinedButton.icon(
-                onPressed: null,
-                icon: Icon(Icons.tune),
-                label: Text('Estados y disponibilidad'),
-              ),
-            ),
             OutlinedButton.icon(
               onPressed: c.editable && !c.busy && _canAct
                   ? () => showDialog<void>(
@@ -848,7 +962,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             for (final p in c.projects)
               DropdownMenuItem(
                 value: p.id,
-                child: Text(p.getStringValue('nombre_proyecto')),
+                child: Text(
+                  p.getStringValue('nombre_proyecto'),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
           ],
           onChanged: c.busy
@@ -857,7 +974,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                   if (project != null &&
                       !await confirm(
                         'Cambiar proyecto',
-                        'Se descartará el borrador de permisos de este proyecto.',
+                        'Se descartará el borrador de permisos y estados de este proyecto.',
                       )) {
                     if (mounted) setState(() => c.revision++);
                     return;
@@ -909,13 +1026,17 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               ))
                 DropdownMenuItem(
                   value: r.id,
-                  child: Text(r.getStringValue('nombre_rol')),
+                  child: Text(
+                    r.getStringValue('nombre_rol'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
             ],
             onChanged: c.busy || c.own || !c.catalogsReady
                 ? null
                 : (v) => c.changeRole(v!),
           ),
+          if (c.membership != null) ..._membershipStates(c),
           if (c.membership == null)
             FilledButton(
               onPressed: c.busy || c.own || !c.catalogsReady || !c.roleValid
@@ -1097,10 +1218,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             child: const Text('Restaurar herencia'),
           ),
           FilledButton(
-            onPressed: c.busy || c.own || !c.catalogsReady || !c.roleValid
+            onPressed: c.busy || c.own || !_canAct || !c.catalogsReady || !c.roleValid
                 ? null
                 : c.saveMembership,
-            child: const Text('Guardar permisos de esta membresía'),
+            child: const Text('Guardar permisos y estados de esta membresía'),
           ),
         ],
       ],
@@ -1149,6 +1270,9 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       decoration: InputDecoration(labelText: label),
     );
     return AlertDialog(
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      elevation: 0,
+      shape: Theme.of(context).cardTheme.shape,
       title: const Text('Credenciales'),
       content: SizedBox(
         width: 420,
@@ -1157,6 +1281,7 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               input('Nueva contraseña', password),
+              const SizedBox(height: 16),
               input('Confirmar contraseña', confirm),
               TextButton(
                 onPressed: saving ? null : () => _submit(reset: true),
@@ -1181,10 +1306,15 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
           onPressed: saving ? null : () => Navigator.pop(context),
           child: Text(
             'Cancelar',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+            style: TextStyle(
+              color: saving
+                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  : Theme.of(context).colorScheme.error,
+            ),
           ),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
           onPressed: saving ? null : () => _submit(reset: false),
           child: const Text('Guardar'),
         ),
