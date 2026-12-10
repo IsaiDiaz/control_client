@@ -592,6 +592,42 @@ class UsersController extends Notifier<UsersState> {
     }
   }
 
+  /// Asocia los usuarios recién importados al proyecto elegido. Devuelve null
+  /// si no se puede iniciar la operación.
+  Future<ProjectAssignmentOutcome?> assignImportedUsers({
+    required Set<String> userIds,
+    required String projectId,
+  }) async {
+    if (!_alive ||
+        busy ||
+        service.canWrite?.call() == false ||
+        userIds.isEmpty ||
+        projectId.isEmpty) {
+      return null;
+    }
+    saving = true;
+    error = null;
+    try {
+      final outcome = await service.assignUsersToProject(
+        projectId: projectId,
+        userIds: userIds,
+      );
+      if (!_alive) return outcome;
+      await load();
+      return outcome;
+    } catch (_) {
+      if (_alive) {
+        error = 'No se pudieron asociar los usuarios al proyecto.';
+      }
+      return ProjectAssignmentOutcome(
+        assigned: const [],
+        failed: userIds.toList(),
+      );
+    } finally {
+      if (_alive) saving = false;
+    }
+  }
+
   RecordModel? get selected => _view.selected;
   set selected(RecordModel? value) => _set(state.copyWith(selected: value));
   RecordModel? get membership => _view.membership;

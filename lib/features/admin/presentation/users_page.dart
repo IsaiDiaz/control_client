@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pocketbase/pocketbase.dart';
@@ -7,6 +10,10 @@ import '../../../core/app_providers.dart';
 
 import '../application/users_controller.dart';
 import '../data/user_service.dart';
+import '../data/users_excel_exception.dart';
+import '../data/users_export_service.dart';
+import '../data/users_import_service.dart';
+import '../../../core/app_platform.dart';
 import '../../auth/application/login_controller.dart';
 import '../../auth/presentation/own_password_dialog.dart';
 import 'users_directory.dart';
@@ -14,6 +21,7 @@ import 'user_memberships_summary.dart';
 import 'users_summary.dart';
 import 'users_picker_dialog.dart';
 import 'create_user_dialog.dart';
+import 'import_result_dialog.dart';
 
 /// Acciones previstas en el gestor original que aún no tienen lógica.
 const _pending = 'Aún no disponible';
@@ -37,6 +45,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   String? project;
   final _permissionsScroll = ScrollController();
   bool _accountOpen = false;
+  bool _exporting = false;
+  bool _importing = false;
+  bool _progressOpen = false;
+  ({Uint8List bytes, String filename, String key})? _pendingImport;
   late final _search = TextEditingController();
 
   @override
@@ -255,6 +267,291 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     onChanged: controller.query,
   );
 
+  String _importErrorMessage(UsersExcelException error) =>
+      switch (error.statusCode) {
+        0 =>
+          error.message == 'Respuesta inválida del servidor.' ? error.message : 'No se pudo conectar con el servidor. Revisa la conexión e inténtalo de nuevo.',
+        400 => 'El archivo no es válido o supera 1000 filas.',
+        401 => 'La sesión venció. Vuelve a iniciar sesión.',
+        403 => 'No tienes permisos de administrador.',
+        409 =>
+          error.message.contains('another file')
+              ? 'La clave de importación ya se usó con otro archivo.'
+              : 'Ya hay una importación en curso o requiere recuperación manual. Inténtalo más tarde.',
+        429 => 'Ya hay una importación en curso. Inténtalo más tarde.',
+        >= 500 => 'La importación se interrumpió. Reintenta con la misma clave; si persiste, requiere recuperación manual.',
+        _ => 'No se pudo importar el archivo.',
+      };
+
+  String _exportErrorMessage(
+    UsersExcelException error,
+  ) => switch (error.statusCode) {
+    400 => 'No hay usuarios para exportar o el alcance no es válido.',
+    401 => 'La sesión venció. Vuelve a iniciar sesión.',
+    403 => 'No tienes permisos de administrador.',
+    409 => 'No se pudo exportar en este momento. Reinténtalo.',
+    >= 500 => 'El servidor no pudo preparar la exportación.',
+    _ =>
+      'No se pudo exportar la lista. Revisa la conexión e inténtalo de nuevo.',
+  };
+
+  void _openProgress() {
+    _progressOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(width: 20),
+              Expanded(
+                child: Text('Importando usuarios… No cierres la aplicación.'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _closeProgress() {
+    if (!_progressOpen) return;
+    _progressOpen = false;
+    Navigator.of(context, rootNavigator: true).pop();
+  }
+
+  Future<bool?> _askImportRetry(UsersExcelException error, bool retryable) =>
+      showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Importar Excel'),
+          content: Text(_importErrorMessage(error)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(
+                'Cerrar',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+            if (retryable)
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Reintentar'),
+              ),
+          ],
+        ),
+      );
+
+  Future<void> _import() async {
+    final platform = ref.read(platformProvider);
+    if (_importing ||
+        _exporting ||
+        !_canAct ||
+        platform == AppPlatform.unsupported) {
+      return;
+    }
+    final XFile? picked;
+    try {
+      picked = await openFile(
+        acceptedTypeGroups: [
+          const XTypeGroup(label: 'Excel', extensions: ['xlsx']),
+        ],
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo abrir el selector de archivos.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (picked == null || !mounted) return;
+    if (await picked.length() > maxImportBytes) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('El archivo supera el límite de 100 MB.'),
+          ),
+        );
+      }
+      return;
+    }
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    if (!await confirm(
+      'Importar Excel',
+      'Se crearán cuentas reales con contraseña inicial igual al C.I. '
+          'Los usuarios son globales y no se asignan a ningún proyecto. '
+          '¿Importar?',
+    )) {
+      return;
+    }
+    if (!mounted || !_canAct) return;
+    _pendingImport = (
+      bytes: bytes,
+      filename: picked.name,
+      key: UsersImportService.newIdempotencyKey(),
+    );
+    await _uploadImport();
+  }
+
+  Future<void> _uploadImport() async {
+    if (_importing || _pendingImport == null || !_canAct) return;
+    setState(() => _importing = true);
+    try {
+      while (true) {
+        final attempt = _pendingImport;
+        if (attempt == null || !mounted) return;
+        _openProgress();
+        try {
+          final result =
+              await UsersImportService(
+                ref.read(userServiceProvider(widget.session)),
+              ).upload(
+                bytes: attempt.bytes,
+                filename: attempt.filename,
+                idempotencyKey: attempt.key,
+              );
+          if (!mounted) return;
+          _closeProgress();
+          _pendingImport = null;
+          await controller.load();
+          if (!mounted) return;
+          final names = {
+            for (final user in controller.census)
+              user.id: user.getStringValue('nombre_usuario'),
+          };
+          await showDialog<void>(
+            context: context,
+            builder: (_) => UncontrolledProviderScope(
+              container: ProviderScope.containerOf(context),
+              child: ImportResultDialog(
+                session: widget.session,
+                result: result,
+                names: names,
+                canAct: () => _canAct,
+              ),
+            ),
+          );
+          return;
+        } on UsersExcelException catch (error) {
+          if (!mounted) return;
+          _closeProgress();
+          final otherFile =
+              error.statusCode == 409 && error.message.contains('another file');
+          final retryable =
+              otherFile ||
+              error.statusCode == 0 ||
+              error.statusCode == 429 ||
+              error.statusCode >= 500;
+          final retry = await _askImportRetry(error, retryable);
+          if (!mounted || retry != true) {
+            _pendingImport = null;
+            return;
+          }
+          if (otherFile) {
+            _pendingImport = (
+              bytes: attempt.bytes,
+              filename: attempt.filename,
+              key: UsersImportService.newIdempotencyKey(),
+            );
+          }
+        } catch (_) {
+          if (!mounted) return;
+          _closeProgress();
+          final retry = await _askImportRetry(
+            const UsersExcelException(0, ''),
+            true,
+          );
+          if (!mounted || retry != true) {
+            _pendingImport = null;
+            return;
+          }
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _export(UsersState state) async {
+    if (_exporting || _importing || !_canAct) return;
+    String? scope;
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Exportar Excel'),
+          content: DropdownButtonFormField<String>(
+            key: const Key('export-project'),
+            initialValue: allUsersFilter,
+            decoration: const InputDecoration(labelText: 'Proyecto'),
+            items: [
+              const DropdownMenuItem(
+                value: allUsersFilter,
+                child: Text('Todos'),
+              ),
+              for (final p in state.projects)
+                DropdownMenuItem(
+                  value: p.id,
+                  child: Text(p.getStringValue('nombre_proyecto')),
+                ),
+            ],
+            onChanged: (value) => setDialogState(() => scope = value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Cancelar',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, scope ?? allUsersFilter),
+              child: const Text('Exportar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !_canAct) return;
+    setState(() => _exporting = true);
+    try {
+      final saved = await UsersExportService(
+        ref.read(userServiceProvider(widget.session)),
+      ).export(projectId: chosen == allUsersFilter ? null : chosen);
+      if (mounted && saved) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Lista exportada con éxito.')),
+        );
+      }
+    } on UsersExcelException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_exportErrorMessage(error))));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo exportar la lista. Revisa la conexión e inténtalo de nuevo.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   Widget _toolbar(UsersState state) => Wrap(
     spacing: 8,
     runSpacing: 8,
@@ -339,19 +636,46 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         icon: const Icon(Icons.person_add_alt_1_outlined),
         label: const Text('Crear usuario'),
       ),
-      for (final action in const [
-        ('Importar Excel', Icons.upload_file_outlined),
-        ('Exportar Excel', Icons.file_download_outlined),
-      ])
-        Tooltip(
-          message: _pending,
-          child: OutlinedButton.icon(
-            style: _tagStyle,
-            onPressed: null,
-            icon: Icon(action.$2),
-            label: Text(action.$1),
-          ),
+      Tooltip(
+        message: ref.watch(platformProvider) == AppPlatform.unsupported
+            ? 'No disponible en esta plataforma'
+            : 'Importar usuarios desde Excel',
+        child: OutlinedButton.icon(
+          style: _tagStyle,
+          onPressed:
+              !_canAct ||
+                  state.busy ||
+                  _exporting ||
+                  _importing ||
+                  ref.watch(platformProvider) == AppPlatform.unsupported
+              ? null
+              : _import,
+          icon: const Icon(Icons.upload_file_outlined),
+          label: const Text('Importar Excel'),
         ),
+      ),
+      Tooltip(
+        message: switch (ref.watch(platformProvider)) {
+          AppPlatform.unsupported => 'No disponible en esta plataforma',
+          AppPlatform.androidMobile =>
+            'Guardar Excel no está disponible en Android',
+          _ => 'Exportar Excel',
+        },
+        child: OutlinedButton.icon(
+          style: _tagStyle,
+          onPressed:
+              state.busy ||
+                  _exporting ||
+                  _importing ||
+                  !_canAct ||
+                  ref.watch(platformProvider) == AppPlatform.androidMobile ||
+                  ref.watch(platformProvider) == AppPlatform.unsupported
+              ? null
+              : () => _export(state),
+          icon: const Icon(Icons.file_download_outlined),
+          label: const Text('Exportar Excel'),
+        ),
+      ),
       OutlinedButton.icon(
         style: _tagStyle,
         onPressed: state.busy ? null : controller.initialize,

@@ -35,6 +35,17 @@ Set<String> effectivePermissions(
   Set<String> denials,
 ) => {...inherited, ...grants}.difference(denials);
 
+/// Resultado confirmado de una asociación masiva a un proyecto.
+class ProjectAssignmentOutcome {
+  ProjectAssignmentOutcome({
+    required List<String> assigned,
+    required List<String> failed,
+  }) : assigned = List.unmodifiable(assigned),
+       failed = List.unmodifiable(failed);
+
+  final List<String> assigned, failed;
+}
+
 class UserService {
   UserService(this.client, {this.canWrite});
   final PocketBase client;
@@ -59,6 +70,10 @@ class UserService {
     }
     _requireAccess();
   }
+
+  /// Recheck server identity and effective session guard before a sensitive read.
+  Future<void> requireAdministrator() =>
+      _run('Export authorization', _requireAdministrator);
 
   Future<T> _run<T>(String operation, Future<T> Function() action) async {
     if (kDebugMode) debugPrint('[users] $operation start');
@@ -445,6 +460,87 @@ class UserService {
     return client
         .collection('proyecto_usuario')
         .update(membership.id, body: body);
+  });
+
+  /// Asocia usuarios recién importados sin rol ni permisos. Nunca duplica una
+  /// membresía existente y confirma el resultado con una relectura final.
+  Future<ProjectAssignmentOutcome> assignUsersToProject({
+    required String projectId,
+    required Set<String> userIds,
+  }) => _run('Bulk membership assignment', () async {
+    _requireAccess();
+    if (projectId.isEmpty) throw StateError('Missing project');
+    final ids = userIds.where((id) => id.isNotEmpty).toSet().toList()..sort();
+    final present = (await projectAssignments(projectId))
+        .map((m) => m.getStringValue('usuario'))
+        .toSet();
+    final assigned = <String>{};
+    final failed = <String>[];
+    for (final id in ids) {
+      if (present.contains(id)) {
+        assigned.add(id);
+        continue;
+      }
+      try {
+        _requireAccess();
+        await client
+            .collection('proyecto_usuario')
+            .create(
+              body: {
+                'usuario': id,
+                'proyecto': projectId,
+                'rol': '',
+                'permisos_adicionales': <String>[],
+                'permisos_revocados': <String>[],
+                'habilitado': true,
+                'incluido': true,
+                'disponible': true,
+              },
+            );
+        assigned.add(id);
+      } on ClientException catch (e) {
+        final definite =
+            e.statusCode >= 400 &&
+            e.statusCode < 500 &&
+            e.statusCode != 408 &&
+            e.statusCode != 429;
+        if (definite) {
+          failed.add(id);
+        }
+        // 408/429/5xx: resultado incierto; se resuelve con la relectura.
+      } catch (_) {
+        // Timeout o red: resultado incierto; se resuelve con la relectura.
+      }
+    }
+    if (failed.isNotEmpty || assigned.length != ids.length) {
+      try {
+        final fresh = (await projectAssignments(projectId))
+            .map((m) => m.getStringValue('usuario'))
+            .toSet();
+        return ProjectAssignmentOutcome(
+          assigned: [
+            for (final id in ids)
+              if (fresh.contains(id)) id,
+          ],
+          failed: [
+            for (final id in ids)
+              if (!fresh.contains(id)) id,
+          ],
+        );
+      } catch (_) {
+        // Sin relectura, lo no confirmado queda como fallido.
+      }
+    }
+    return ProjectAssignmentOutcome(
+      assigned: [
+        for (final id in ids)
+          if (assigned.contains(id)) id,
+      ],
+      failed: [
+        for (final id in ids)
+          if (!assigned.contains(id)) id,
+      ],
+    );
   });
 
   Future<(RecordModel, bool)> assignMembership({

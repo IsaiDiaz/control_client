@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
@@ -246,6 +247,7 @@ Future<void> _mount(
   bool allowUserCreate = false,
   bool ambiguousFirstUserCreate = false,
   bool hasCurrentProject = true,
+  AppPlatform platform = AppPlatform.unsupported,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -262,6 +264,7 @@ Future<void> _mount(
         child: child!,
       ),
       home: usersPage(
+        platform: platform,
         service: _service(
           requests,
           allowMembershipPatch: allowMembershipPatch,
@@ -1273,7 +1276,7 @@ void main() {
     );
 
     testWidgets(
-      'pending actions on ${size.width}x${size.height} are disabled with a brief notice and send nothing',
+      'unavailable actions on ${size.width}x${size.height} are disabled with a brief notice and send nothing',
       (tester) async {
         final requests = <http.Request>[];
         await _mount(tester, size, requests);
@@ -1288,7 +1291,7 @@ void main() {
                       .first,
                 )
                 .message,
-            'Aún no disponible',
+            'No disponible en esta plataforma',
           );
         }
         expect(
@@ -1331,6 +1334,68 @@ void main() {
       },
     );
   }
+
+  testWidgets('Windows desktop enables import and export', (tester) async {
+    await _mount(
+      tester,
+      const Size(1280, 800),
+      <http.Request>[],
+      platform: AppPlatform.windowsDesktop,
+    );
+    final import = find.widgetWithText(OutlinedButton, 'Importar Excel');
+    final export = find.widgetWithText(OutlinedButton, 'Exportar Excel');
+    expect(tester.widget<OutlinedButton>(import).onPressed, isNotNull);
+    expect(tester.widget<OutlinedButton>(export).onPressed, isNotNull);
+    expect(
+      tester
+          .widget<Tooltip>(
+            find.ancestor(of: import, matching: find.byType(Tooltip)).first,
+          )
+          .message,
+      'Importar usuarios desde Excel',
+    );
+    expect(
+      tester
+          .widget<Tooltip>(
+            find.ancestor(of: export, matching: find.byType(Tooltip)).first,
+          )
+          .message,
+      'Exportar Excel',
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Android enables import and keeps export disabled', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(1280, 800),
+      <http.Request>[],
+      platform: AppPlatform.androidMobile,
+    );
+    final import = find.widgetWithText(OutlinedButton, 'Importar Excel');
+    final export = find.widgetWithText(OutlinedButton, 'Exportar Excel');
+    expect(tester.widget<OutlinedButton>(import).onPressed, isNotNull);
+    expect(tester.widget<OutlinedButton>(export).onPressed, isNull);
+    expect(
+      tester
+          .widget<Tooltip>(
+            find.ancestor(of: import, matching: find.byType(Tooltip)).first,
+          )
+          .message,
+      'Importar usuarios desde Excel',
+    );
+    expect(
+      tester
+          .widget<Tooltip>(
+            find.ancestor(of: export, matching: find.byType(Tooltip)).first,
+          )
+          .message,
+      'Guardar Excel no está disponible en Android',
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'create account with short CI requires manual password, excludes admin and leaves membership untouched',

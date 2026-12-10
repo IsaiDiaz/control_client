@@ -97,12 +97,16 @@ Widget adminPage({
   );
 }
 
-Widget usersPage({required UserService service}) {
+Widget usersPage({
+  required UserService service,
+  AppPlatform platform = AppPlatform.unsupported,
+}) {
   final session = SessionKey(user: 'self', admittedAdmin: true);
   return ProviderScope(
     overrides: [
       currentSessionProvider.overrideWithValue(session),
       userServiceProvider(session).overrideWithValue(service),
+      platformProvider.overrideWithValue(platform),
     ],
     child: UsersPage(session: session),
   );
