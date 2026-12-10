@@ -188,61 +188,65 @@ void main() {
     },
   );
 
-  test('directory scopes users and states to selected membership; current flag is independent', () {
-    final state = UsersState(
-      users: [
-        RecordModel({'id': 'u', 'disponible': false, 'incluido': false}),
-        RecordModel({'id': 'none'}),
-      ],
-      census: [
-        RecordModel({'id': 'u'}),
-        RecordModel({'id': 'none'}),
-      ],
-      projects: [
-        RecordModel({
-          'id': 'p',
-          'nombre_proyecto': 'Actual',
-          'proyecto_actual': true,
-        }),
-        RecordModel({'id': 'q', 'nombre_proyecto': 'Otro'}),
-      ],
-      assignments: [
-        RecordModel({
-          'id': 'a',
-          'usuario': 'u',
-          'proyecto': 'p',
-          'disponible': true,
-          'incluido': false,
-        }),
-        RecordModel({
-          'id': 'b',
-          'usuario': 'u',
-          'proyecto': 'q',
-          'disponible': false,
-          'incluido': true,
-        }),
-      ],
-    );
-    expect(state.projectsFor('none'), isEmpty);
-    expect(state.projectsFor('u').map((p) => p.id), ['p', 'q']);
-    expect(state.projectUsers.map((u) => u.id), ['u', 'none']);
-    expect(state.assignmentFor('u')?.id, 'a');
-    expect(state.assignmentFor('none'), isNull);
-    final current = state.copyWith(projectFilter: 'p');
-    expect(current.projectUsers.map((u) => u.id), ['u']);
-    expect(current.assignmentFor('u')!.data['disponible'], true);
-    expect(current.assignedToCurrent('u'), true);
-    final filtered = state.copyWith(projectFilter: 'q');
-    expect(filtered.projectsFor('u').map((p) => p.id), ['p', 'q']);
-    expect(filtered.projectUsers.map((u) => u.id), ['u']);
-    expect(filtered.assignedToCurrent('u'), true);
-    expect(filtered.projectsFor('none'), isEmpty);
-    expect(filtered.assignmentFor('u')!.data['disponible'], false);
-    expect(filtered.assignmentFor('none'), isNull);
-    expect(state.copyWith(projects: []).assignmentFor('u'), isNull);
-    expect(filtered.copyWith(projects: []).assignedToCurrent('u'), isNull);
-    expect(stateLabel(null, yes: 'LIBRE', no: 'OCUPADO'), '—');
-  });
+  test(
+    'directory scopes assignment states to the selected project',
+    () {
+      final state = UsersState(
+        users: [
+          RecordModel({'id': 'u', 'disponible': false}),
+          RecordModel({'id': 'none'}),
+        ],
+        census: [
+          RecordModel({'id': 'u'}),
+          RecordModel({'id': 'none'}),
+        ],
+        projects: [
+          RecordModel({
+            'id': 'p',
+            'nombre_proyecto': 'Proyecto P',
+          }),
+          RecordModel({'id': 'q', 'nombre_proyecto': 'Otro'}),
+        ],
+        assignments: [
+          RecordModel({
+            'id': 'a',
+            'usuario': 'u',
+            'proyecto': 'p',
+            'disponible': true,
+          }),
+          RecordModel({
+            'id': 'b',
+            'usuario': 'u',
+            'proyecto': 'q',
+            'disponible': false,
+          }),
+        ],
+      );
+      expect(state.projectsFor('none'), isEmpty);
+      expect(state.projectsFor('u').map((p) => p.id), ['p', 'q']);
+      expect(state.projectUsers.map((u) => u.id), ['u', 'none']);
+      expect(state.assignmentFor('u'), isNull);
+      expect(state.assignedToSelectedProject('u'), isNull);
+      expect(state.assignmentFor('none'), isNull);
+      final selected = state.copyWith(projectFilter: 'p');
+      expect(selected.projectUsers.map((u) => u.id), ['u']);
+      expect(selected.assignmentFor('u')!.data['disponible'], true);
+      expect(selected.assignedToSelectedProject('u'), true);
+      final filtered = state.copyWith(projectFilter: 'q');
+      expect(filtered.projectsFor('u').map((p) => p.id), ['p', 'q']);
+      expect(filtered.projectUsers.map((u) => u.id), ['u']);
+      expect(filtered.assignedToSelectedProject('u'), true);
+      expect(filtered.projectsFor('none'), isEmpty);
+      expect(filtered.assignmentFor('u')!.data['disponible'], false);
+      expect(filtered.assignmentFor('none'), isNull);
+      expect(state.copyWith(projects: []).assignmentFor('u'), isNull);
+      expect(
+        filtered.copyWith(projects: []).assignedToSelectedProject('u'),
+        isNull,
+      );
+      expect(stateLabel(null, yes: 'LIBRE', no: 'OCUPADO'), '—');
+    },
+  );
 
   test('bulk assignment skips existing, reports partial failures and retries only failures', () async {
     final records = <Map<String, dynamic>>[];
@@ -270,8 +274,6 @@ void main() {
           'rol': '',
           'permisos_adicionales': [],
           'permisos_revocados': [],
-          'habilitado': true,
-          'incluido': true,
           'disponible': true,
         });
         if (body['usuario'] == 'b' && failB) {

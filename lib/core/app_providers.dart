@@ -21,6 +21,10 @@ class SessionKey {
   final int id;
   final String user;
   final bool admittedAdmin;
+  String? selectedProjectId;
+  String? candidateProjectId;
+  bool projectChosen = false;
+  bool projectAutoAttempted = false;
 }
 
 final currentSessionProvider = Provider<SessionKey?>(

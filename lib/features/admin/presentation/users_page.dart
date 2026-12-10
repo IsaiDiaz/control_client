@@ -345,9 +345,11 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           shape: Theme.of(context).cardTheme.shape,
           scrollable: true,
           title: const Text('Importar Excel'),
-          content: Text('${_importErrorMessage(error)}\n\n'
-              'Puedes recuperar el intento desde Importar Excel mientras esta pantalla siga abierta. '
-              'Al cerrar la pantalla se perderán la clave y el archivo en memoria; consulta el resultado antes de iniciar otro intento.'),
+          content: Text(
+            '${_importErrorMessage(error)}\n\n'
+            'Puedes recuperar el intento desde Importar Excel mientras esta pantalla siga abierta. '
+            'Al cerrar la pantalla se perderán la clave y el archivo en memoria; consulta el resultado antes de iniciar otro intento.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -475,7 +477,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               error.statusCode == 0 ||
               error.statusCode == 429 ||
               error.statusCode >= 500;
-          _importUncertain = _importUncertain || retryable || error.statusCode == 409;
+          _importUncertain =
+              _importUncertain || retryable || error.statusCode == 409;
           final retry = await _askImportRetry(error, retryable);
           if (!mounted || retry != true) {
             if (!_importUncertain) _pendingImport = null;
@@ -630,16 +633,16 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 value: p.id,
                 child: Row(
                   children: [
-                    if (p.id == state.currentProject)
+                    if (p.id == state.projectFilter)
                       const Icon(
                         Icons.star,
-                        semanticLabel: 'Proyecto actual',
+                        semanticLabel: 'Proyecto seleccionado',
                         size: 18,
                       ),
-                    if (p.id == state.currentProject) const SizedBox(width: 4),
+                    if (p.id == state.projectFilter) const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        '${p.getStringValue('nombre_proyecto')}${p.id == state.currentProject ? ' (actual)' : ''}',
+                        p.getStringValue('nombre_proyecto'),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -703,7 +706,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               ? null
               : _import,
           icon: const Icon(Icons.upload_file_outlined),
-          label: Text(_pendingImport == null ? 'Importar Excel' : 'Recuperar importación'),
+          label: Text(
+            _pendingImport == null ? 'Importar Excel' : 'Recuperar importación',
+          ),
         ),
       ),
       Tooltip(
@@ -767,8 +772,13 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         ),
         value: value ?? false,
         // Solo un administrador cambia estados, nunca sobre su propia cuenta.
-        onChanged: c.busy || c.own || !_canAct || !c.catalogsReady ||
-                !c.roleValid || value == null
+        onChanged:
+            c.busy ||
+                c.own ||
+                !_canAct ||
+                !c.catalogsReady ||
+                !c.roleValid ||
+                value == null
             ? null
             : set,
       );
@@ -776,19 +786,6 @@ class _UsersPageState extends ConsumerState<UsersPage> {
 
     return [
       const SizedBox(height: 20),
-      state(
-        'Habilitado en este proyecto',
-        c.included,
-        c.membership?.data['incluido'],
-        'HABILITADO',
-        'INHABILITADO',
-        (v) => c.setMembershipState(included: v),
-      ),
-      if (c.fieldErrors['incluido'] != null)
-        Text(
-          c.fieldErrors['incluido']!,
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
       state(
         'Disponible',
         c.disponible,
@@ -1218,7 +1215,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             child: const Text('Restaurar herencia'),
           ),
           FilledButton(
-            onPressed: c.busy || c.own || !_canAct || !c.catalogsReady || !c.roleValid
+            onPressed:
+                c.busy || c.own || !_canAct || !c.catalogsReady || !c.roleValid
                 ? null
                 : c.saveMembership,
             child: const Text('Guardar permisos y estados de esta membresía'),
@@ -1308,7 +1306,8 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
             'Cancelar',
             style: TextStyle(
               color: saving
-                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  ? Theme.of(context).colorScheme.onSurface
+                        .withValues(alpha: .38)
                   : Theme.of(context).colorScheme.error,
             ),
           ),

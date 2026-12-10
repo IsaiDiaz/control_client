@@ -47,6 +47,53 @@ Future<void> settle() async {
 }
 
 void main() {
+  test(
+    'unavailable membership still supplies project and alternate role',
+    () async {
+      final pb = PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient((r) async {
+          final Object body;
+          if (r.url.path.endsWith('/usuario/records/self')) {
+            body = {'id': 'self', 'rol': 'principal'};
+          } else if (r.url.path.endsWith('/rol/records/principal')) {
+            body = {'id': 'principal', 'nombre_rol': 'LAPTOP'};
+          } else if (r.url.path.endsWith('/rol/records/alternate')) {
+            body = {'id': 'alternate', 'nombre_rol': 'SUPERVISOR'};
+          } else if (r.url.path.endsWith('/proyecto/records/p')) {
+            body = {'id': 'p', 'nombre_proyecto': 'Proyecto'};
+          } else {
+            final membership = r.url.path.contains('/proyecto_usuario/');
+            body = {
+              'page': 1,
+              'perPage': 500,
+              'totalPages': 1,
+              'totalItems': 1,
+              'items': [
+                if (membership)
+                  {
+                    'id': 'm',
+                    'usuario': 'self',
+                    'proyecto': 'p',
+                    'rol': 'alternate',
+                    'disponible': false,
+                  }
+                else
+                  {'id': 'p', 'nombre_proyecto': 'Proyecto'},
+              ],
+            };
+          }
+          return http.Response(jsonEncode(body), 200);
+        }),
+      );
+      pb.authStore.save('token', record('self'));
+      final result = await AccessService(pb).read(selectedProjectId: 'p');
+      expect(result.project?.id, 'p');
+      expect(result.membership?.id, 'm');
+      expect(result.role.id, 'alternate');
+    },
+  );
+
   testWidgets(
     'verified principal revocation without project removes admin; transient HTTP error retains blocked draft',
     (tester) async {
@@ -327,7 +374,7 @@ void main() {
     expect(c.known, true);
     expect(c.snapshot!.role.id, 'new-role');
     expect(service.removed, contains('rol/r'));
-    expect(service.filters['proyecto/*'], contains('"new-project"'));
+    expect(c.snapshot!.project!.id, 'new-project');
     disposeController(c);
   });
 
@@ -350,6 +397,23 @@ void main() {
     event();
     await settle();
     expect(service.reads, count);
+  });
+
+  test('late failed read does not replace the disconnect state', () async {
+    final service = FakeAccessService(PocketBase('http://example.test'));
+    service.reader = () async => snapshot();
+    final controller = createAccessController(service);
+    await controller.start();
+    final slow = Completer<AccessSnapshot>();
+    service.reader = () => slow.future;
+    service.callbacks['usuario/self']!();
+    service.online = false;
+    service.disconnected!();
+    slow.completeError(StateError('late failure'));
+    await settle();
+    expect(controller.known, isFalse);
+    expect(controller.error, contains('Conexión interrumpida'));
+    disposeController(controller);
   });
 
   for (final failure in ['read', 'subscription']) {
@@ -388,11 +452,15 @@ void main() {
               'nombre_rol': 'LAPTOP',
               'permisos': [membershipRole.isEmpty ? 'a' : 'b'],
             };
+          } else if (r.url.path.endsWith('/proyecto/records/p')) {
+            data = {'id': 'p', 'nombre_proyecto': 'Proyecto'};
           } else {
             final items = r.url.path.contains('/proyecto_usuario/')
                 ? [
                     {
                       'id': 'm',
+                      'usuario': 'self',
+                      'proyecto': 'p',
                       'rol': membershipRole,
                       'permisos_adicionales': ['c'],
                       'permisos_revocados': ['c'],
@@ -413,48 +481,61 @@ void main() {
         }),
       );
       pb.authStore.save('token', record('self'));
-      final result = await AccessService(pb).read();
+      final result = await AccessService(pb).read(selectedProjectId: 'p');
       expect(result.administrator, false);
       expect(result.role.id, membershipRole.isEmpty ? 'principal' : 'override');
       expect(result.permissions, {membershipRole.isEmpty ? 'a' : 'b'});
     }
   });
 
-  test('membership ADMINISTRADOR rejects login and read even with non-admin principal', () async {
-    final pb = PocketBase(
-      'http://example.test',
-      httpClientFactory: () => MockClient((r) async {
-        Object data;
-        if (r.url.path.endsWith('/usuario/records/self')) {
-          data = {'id': 'self', 'rol': 'principal'};
-        } else if (r.url.path.endsWith('/principal')) {
-          data = {'id': 'principal', 'nombre_rol': 'LAPTOP'};
-        } else if (r.url.path.endsWith('/override')) {
-          data = {'id': 'override', 'nombre_rol': 'ADMINISTRADOR'};
-        } else {
-          data = {
-            'page': 1,
-            'perPage': 500,
-            'totalPages': 1,
-            'totalItems': 1,
-            'items': r.url.path.contains('/proyecto_usuario/')
-                ? [
-                    {'id': 'm', 'rol': 'override'},
-                  ]
-                : [
-                    {'id': 'p'},
-                  ],
-          };
-        }
-        return http.Response(jsonEncode(data), 200);
-      }),
-    );
-    pb.authStore.save('token', record('self', {'rol': 'principal'}));
-    final service = AuthService(pb);
-    await expectLater(service.resolveProjectRole(), throwsA(AuthFailure.other));
-    expect(service.principalAdministrator, false);
-    await expectLater(AccessService(pb).read(), throwsStateError);
-  });
+  test(
+    'membership ADMINISTRADOR cannot elevate a non-admin principal',
+    () async {
+      final pb = PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient((r) async {
+          Object data;
+          if (r.url.path.endsWith('/usuario/records/self')) {
+            data = {'id': 'self', 'rol': 'principal'};
+          } else if (r.url.path.endsWith('/principal')) {
+            data = {'id': 'principal', 'nombre_rol': 'LAPTOP'};
+          } else if (r.url.path.endsWith('/override')) {
+            data = {'id': 'override', 'nombre_rol': 'ADMINISTRADOR'};
+          } else if (r.url.path.endsWith('/proyecto/records/p')) {
+            data = {'id': 'p'};
+          } else {
+            data = {
+              'page': 1,
+              'perPage': 500,
+              'totalPages': 1,
+              'totalItems': 1,
+              'items': r.url.path.contains('/proyecto_usuario/')
+                  ? [
+                      {
+                        'id': 'm',
+                        'usuario': 'self',
+                        'proyecto': 'p',
+                        'rol': 'override',
+                      },
+                    ]
+                  : [
+                      {'id': 'p'},
+                    ],
+            };
+          }
+          return http.Response(jsonEncode(data), 200);
+        }),
+      );
+      pb.authStore.save('token', record('self', {'rol': 'principal'}));
+      final service = AuthService(pb);
+      expect(await service.resolveProjectRole(), (null, 'LAPTOP'));
+      expect(service.principalAdministrator, false);
+      await expectLater(
+        AccessService(pb).read(selectedProjectId: 'p'),
+        throwsStateError,
+      );
+    },
+  );
 
   testWidgets(
     'principal revocation closes admin and dialogs, disconnect blocks without losing project draft',

@@ -23,10 +23,16 @@ class _AccessPageState extends ConsumerState<AccessPage> {
   @override
   void initState() {
     super.initState();
-    _subscription = ref.listenManual(accessProvider(widget.session), (_, next) {
+    _subscription = ref.listenManual(accessProvider(widget.session), (
+      previous,
+      next,
+    ) {
       // Unknown/disconnected is not a verified revocation.
       if (mounted &&
-          (next.principalAdministrator == false &&
+          (next.known &&
+                  previous?.snapshot?.membership != null &&
+                  next.snapshot?.membership == null ||
+              next.principalAdministrator == false &&
                   widget.session.admittedAdmin ||
               next.known &&
                   !next.allows(
@@ -75,12 +81,16 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                             user: snapshot.user,
                             accountOnly: snapshot.accountOnly,
                             assignedProjects: snapshot.assignedProjects,
+                            onSelectProject:
+                                access.known &&
+                                    controller.canSelectProject &&
+                                    snapshot.assignedProjects.isNotEmpty
+                                ? controller.selectProject
+                                : null,
                             projectName: snapshot.project?.getStringValue(
                               'nombre_proyecto',
                             ),
-                            role: snapshot.principalRole.getStringValue(
-                              'nombre_rol',
-                            ),
+                            role: snapshot.role.getStringValue('nombre_rol'),
                             permissions: access.known && !snapshot.accountOnly
                                 ? snapshot.permissions
                                 : null,

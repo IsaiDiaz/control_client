@@ -12,6 +12,7 @@ class SessionPage extends StatelessWidget {
     this.accountOnly = false,
     this.onProfile,
     this.assignedProjects = const [],
+    this.onSelectProject,
   });
 
   final VoidCallback onLogout;
@@ -22,6 +23,7 @@ class SessionPage extends StatelessWidget {
   final bool accountOnly;
   final VoidCallback? onProfile;
   final List<RecordModel> assignedProjects;
+  final ValueChanged<String>? onSelectProject;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -62,14 +64,19 @@ class SessionPage extends StatelessWidget {
                     ),
                     Text('CI: ${user!.getStringValue('carnet_identidad')}'),
                     Text('Usuario: ${user!.getStringValue('nombre_usuario')}'),
-                    if (accountOnly)
-                      const Text(
-                        'Sin acceso al proyecto actual. Solo perfil personal.',
-                      ),
+                    if (accountOnly) const Text('Solo perfil personal.'),
                     if (accountOnly && assignedProjects.isNotEmpty)
                       Text(
                         'Proyectos asignados: ${assignedProjects.map((p) => p.getStringValue('nombre_proyecto')).join(', ')}',
                       ),
+                    if (onSelectProject != null)
+                      for (final project in assignedProjects)
+                        TextButton(
+                          onPressed: () => onSelectProject!(project.id),
+                          child: Text(
+                            project.getStringValue('nombre_proyecto'),
+                          ),
+                        ),
                     if (onProfile != null)
                       TextButton(
                         onPressed: onProfile,

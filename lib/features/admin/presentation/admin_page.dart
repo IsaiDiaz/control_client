@@ -36,41 +36,6 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     });
   }
 
-  Future<bool> _confirmChange(String previousName) async {
-    if (!mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Cambiar proyecto actual'),
-            content: Text(
-              'Ya existe un proyecto actual. ¿Deseas cambiarlo por este?'
-              '\n\nProyecto actual: $previousName',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(
-                  'Cancelar',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(
-                  context,
-                  ref
-                          .read(projectServiceProvider(widget.session))
-                          .canWrite
-                          ?.call() ??
-                      true,
-                ),
-                child: const Text('Cambiar'),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.watch(adminProvider(widget.session));
@@ -309,8 +274,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               title: Text(project.getStringValue('nombre_proyecto')),
               subtitle: Text(
                 '${project.getIntValue('cantidad_impresora')} impresoras · '
-                '${project.getIntValue('cantidad_laptops')} laptops'
-                '${project.getBoolValue('proyecto_actual') ? ' · Proyecto actual' : ''}',
+                '${project.getIntValue('cantidad_laptops')} laptops',
               ),
               onTap: () => _controller.select(project),
             ),
@@ -385,24 +349,12 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               onChanged: (value) => _controller.laptops = value,
             ),
             const SizedBox(height: 24),
-            SwitchListTile(
-              title: const Text('Proyecto actual'),
-              subtitle: const Text('Se aplica al guardar el proyecto.'),
-              value: _controller.current,
-              onChanged: _controller.busy ? null : _controller.setCurrent,
-              contentPadding: EdgeInsets.zero,
-            ),
-            const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _controller.busy
                   ? null
                   : () {
                       if (_form.currentState!.validate()) {
-                        _controller.save(
-                          confirmChange: (previous) => _confirmChange(
-                            previous.getStringValue('nombre_proyecto'),
-                          ),
-                        );
+                        _controller.save();
                       }
                     },
               icon: const Icon(Icons.save_outlined),

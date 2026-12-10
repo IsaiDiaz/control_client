@@ -64,8 +64,6 @@ void main() {
         'rol': '',
         'permisos_adicionales': [],
         'permisos_revocados': [],
-        'habilitado': true,
-        'incluido': true,
         'disponible': true,
       });
     }

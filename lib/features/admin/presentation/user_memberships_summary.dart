@@ -32,22 +32,11 @@ class UserMembershipsSummary extends StatelessWidget {
                       '—',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
-                if (m.getStringValue('proyecto') == state.currentProject)
-                  const Chip(label: Text('Actual')),
                 Text('Rol: ${state.membershipRoleLabel(m)}'),
                 membershipStateBadge(
                   context,
                   stateLabel(m.data['disponible'], yes: 'LIBRE', no: 'OCUPADO'),
                   m.data['disponible'] == false,
-                ),
-                membershipStateBadge(
-                  context,
-                  stateLabel(
-                    m.data['incluido'],
-                    yes: 'HABILITADO',
-                    no: 'INHABILITADO',
-                  ),
-                  m.data['incluido'] == false,
                 ),
               ],
             ),

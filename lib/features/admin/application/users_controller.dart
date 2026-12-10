@@ -16,7 +16,9 @@ final usersProvider = NotifierProvider.autoDispose
     .family<UsersController, UsersState, SessionKey>(UsersController.new);
 
 // In-memory only; a new admitted session discards the previous session's locks.
-final importedAssignmentLocksProvider = Provider<Map<String, Set<String>>>((ref) {
+final importedAssignmentLocksProvider = Provider<Map<String, Set<String>>>((
+  ref,
+) {
   ref.watch(currentSessionProvider);
   return {};
 });
@@ -83,7 +85,6 @@ class UsersState {
     Set<String> grants = const <String>{},
     denials = const <String>{},
     this.role = '',
-    this.included,
     this.disponible,
     this.search = '',
     this.group = 0,
@@ -119,8 +120,8 @@ class UsersState {
   final Set<String> grants, denials;
   final String role, search;
 
-  /// Borrador de estados de la membresía; nulo si el servidor no los envió.
-  final bool? included, disponible;
+  /// Disponibilidad de la membresía; nula si el servidor no la envió.
+  final bool? disponible;
   final String? error, message;
   final int group, revision;
   final bool loading, saving, editable, catalogsReady;
@@ -150,7 +151,6 @@ class UsersState {
     Set<String>? grants,
     denials,
     String? role,
-    Object? included = _unchanged,
     Object? disponible = _unchanged,
     search,
     int? group,
@@ -186,9 +186,6 @@ class UsersState {
     grants: grants ?? this.grants,
     denials: denials ?? this.denials,
     role: role ?? this.role,
-    included: identical(included, _unchanged)
-        ? this.included
-        : included as bool?,
     disponible: identical(disponible, _unchanged)
         ? this.disponible
         : disponible as bool?,
@@ -219,13 +216,13 @@ class UsersState {
     return '${name.isEmpty ? 'No disponible' : name}${alternate.isEmpty ? ' (heredado)' : ''}';
   }
 
-  String? get currentProject {
-    final matches = projects.where((p) => p.data['proyecto_actual'] == true);
-    return matches.length == 1 ? matches.single.id : null;
-  }
+  String? get selectedStatusProject =>
+      !allUsers && projects.any((p) => p.id == projectFilter)
+      ? projectFilter
+      : null;
 
-  /// Proyecto que define Ocupado y Habilitado: el elegido o, en «Todos», el actual.
-  String? get statusProject => allUsers ? currentProject : projectFilter;
+  /// Los estados solo tienen sentido para un proyecto seleccionado.
+  String? get statusProject => selectedStatusProject;
 
   Set<String> get memberIds => {
     if (projectFilter != null)
@@ -246,12 +243,12 @@ class UsersState {
     return census.where((u) => !ids.contains(u.id)).toList();
   }
 
-  bool? assignedToCurrent(String userId) {
-    if (currentProject == null) return null;
+  bool? assignedToSelectedProject(String userId) {
+    if (selectedStatusProject == null) return null;
     return assignments.any(
       (m) =>
           m.getStringValue('usuario') == userId &&
-          m.getStringValue('proyecto') == currentProject,
+          m.getStringValue('proyecto') == selectedStatusProject,
     );
   }
 
@@ -632,7 +629,8 @@ class UsersController extends Notifier<UsersState> {
     }
     saving = true;
     error = null;
-    final locks = ref.read(importedAssignmentLocksProvider)
+    final locks = ref
+        .read(importedAssignmentLocksProvider)
         .putIfAbsent(projectId, () => <String>{});
     final blocked = userIds.intersection(locks);
     final targets = userIds.difference(locks);
@@ -684,9 +682,8 @@ class UsersController extends Notifier<UsersState> {
   set denials(Set<String> value) => _set(state.copyWith(denials: value));
   String get role => _view.role;
   set role(String value) => _set(state.copyWith(role: value));
-  bool? get included => _view.included;
   bool? get disponible => _view.disponible;
-  void setMembershipState({bool? included, bool? disponible}) {
+  void setMembershipState({bool? disponible}) {
     if (!_alive ||
         busy ||
         own ||
@@ -698,9 +695,6 @@ class UsersController extends Notifier<UsersState> {
     }
     _set(
       state.copyWith(
-        included: included != null && _view.included != null
-            ? included
-            : _unchanged,
         disponible: disponible != null && _view.disponible != null
             ? disponible
             : _unchanged,
@@ -887,7 +881,7 @@ class UsersController extends Notifier<UsersState> {
       projects = result[0];
       if (_view.projectFilter != allUsersFilter &&
           !_view.projects.any((p) => p.id == _view.projectFilter)) {
-        _set(state.copyWith(projectFilter: _view.currentProject, group: 0));
+        _set(state.copyWith(projectFilter: allUsersFilter, group: 0));
       }
       roles = result[1];
       permissions = result[2];
@@ -1045,9 +1039,6 @@ class UsersController extends Notifier<UsersState> {
     role = membership?.getStringValue('rol') ?? '';
     _set(
       state.copyWith(
-        included: membership?.data['incluido'] is bool
-            ? membership!.data['incluido'] as bool
-            : null,
         disponible: membership?.data['disponible'] is bool
             ? membership!.data['disponible'] as bool
             : null,
@@ -1222,20 +1213,13 @@ class UsersController extends Notifier<UsersState> {
         role: draft.role,
         grants: draft.grants,
         denials: draft.denials,
-        included: draft.included,
         disponible: draft.disponible,
       );
       if (!_alive) return;
-      for (final field in ['incluido', 'disponible']) {
-        final before = draft.membership!.data[field];
-        final proposed = field == 'incluido'
-            ? draft.included
-            : draft.disponible;
-        if (proposed != null &&
-            before != proposed &&
-            saved.data[field] != proposed) {
-          throw StateError('Membership update not confirmed');
-        }
+      if (draft.disponible != null &&
+          draft.membership!.data['disponible'] != draft.disponible &&
+          saved.data['disponible'] != draft.disponible) {
+        throw StateError('Membership update not confirmed');
       }
       membership = saved;
       memberships = [
@@ -1250,7 +1234,10 @@ class UsersController extends Notifier<UsersState> {
       return;
     }
     final userId = selected!.id, selectedRole = role;
-    if (ref.read(importedAssignmentLocksProvider)[projectId]?.contains(userId) ?? false) {
+    if (ref
+            .read(importedAssignmentLocksProvider)[projectId]
+            ?.contains(userId) ??
+        false) {
       error = 'La asociación tiene un resultado incierto. Revisa manualmente; no reintentes en esta sesión.';
       return;
     }
@@ -1385,7 +1372,6 @@ class UsersController extends Notifier<UsersState> {
             'carnet_identidad',
             'nombre_usuario',
             'rol',
-            'incluido',
             'disponible',
             'permisos_adicionales',
             'permisos_revocados',

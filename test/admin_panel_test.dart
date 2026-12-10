@@ -18,16 +18,14 @@ import 'package:pocketbase/pocketbase.dart';
 
 import 'support/access_fake.dart';
 
-Map<String, dynamic> project(String id, String name, {bool current = false}) =>
-    {
-      'id': id,
-      'nombre_proyecto': name,
-      'cantidad_impresora': 150,
-      'cantidad_laptops': 3,
-      'color_pagina_preguntas': 'VERDE',
-      'proyecto_actual': current,
-      'otro_campo': 'preservar',
-    };
+Map<String, dynamic> project(String id, String name) => {
+  'id': id,
+  'nombre_proyecto': name,
+  'cantidad_impresora': 150,
+  'cantidad_laptops': 3,
+  'color_pagina_preguntas': 'VERDE',
+  'otro_campo': 'preservar',
+};
 
 http.Response json(Object body, [int status = 200]) =>
     http.Response(jsonEncode(body), status);
@@ -47,146 +45,75 @@ PocketBase client(Future<http.Response> Function(http.Request) handler) =>
     );
 
 void main() {
-  for (final confirm in [false, true]) {
-    testWidgets('current project dialog confirm=$confirm', (tester) async {
-      var records = [
-        project('a', 'Anterior', current: true),
-        project('b', 'Destino'),
-      ];
-      var writes = 0;
-      var reads = 0;
-      final service = ProjectService(
+  testWidgets('editing a project sends only editable fields', (tester) async {
+    var records = [project('a', 'Anterior'), project('b', 'Destino')];
+    var writes = 0;
+    var reads = 0;
+    final service = ProjectService(
+      client((request) async {
+        if (request.method == 'GET') {
+          reads++;
+          return list(records);
+        }
+        writes++;
+        expect(request.method, 'PATCH');
+        expect(request.url.path, endsWith('/b'));
+        // Deliberado: evita reintroducir el campo legado en escrituras.
+        expect(jsonDecode(request.body), isNot(contains('otro_campo')));
+        records = [
+          records.first,
+          {...records.last, ...jsonDecode(request.body)},
+        ];
+        return json(records.last);
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: adminPage(service: service, onLogout: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Destino'));
+    await tester.pumpAndSettle();
+    expect(writes, 0); // Selection is local, not activation.
+    expect(find.byType(SwitchListTile), findsNothing);
+    await tester.ensureVisible(find.text('Guardar proyecto'));
+    await tester.tap(find.text('Guardar proyecto'));
+    await tester.pumpAndSettle();
+    expect(writes, 1);
+    expect(reads, 2);
+    expect(find.text('Proyecto guardado.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('create omits legacy fields and refreshes the list', () async {
+    var records = <Map<String, dynamic>>[];
+    var writes = 0;
+    final controller = createAdminController(
+      ProjectService(
         client((request) async {
-          if (request.method == 'GET') {
-            reads++;
-            return list(records);
-          }
+          if (request.method == 'GET') return list(records);
           writes++;
-          expect(request.method, 'PATCH');
-          expect(request.url.path, endsWith('/b'));
-          expect(jsonDecode(request.body)['proyecto_actual'], true);
-          expect(jsonDecode(request.body), isNot(contains('otro_campo')));
+          expect(request.method, 'POST');
+          // Deliberado: evita reintroducir el campo legado en escrituras.
           records = [
-            project('a', 'Anterior'),
-            {...records.last, ...jsonDecode(request.body)},
+            project('a', 'Proyecto existente'),
+            {...jsonDecode(request.body), 'id': 'new'},
           ];
           return json(records.last);
         }),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: appTheme,
-          home: adminPage(service: service, onLogout: () {}),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Destino'));
-      await tester.pumpAndSettle();
-      expect(writes, 0); // Selection is local, not activation.
-      expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
-        false,
-      );
-      await tester.ensureVisible(find.byType(SwitchListTile));
-      await tester.tap(find.byType(SwitchListTile));
-      await tester.pumpAndSettle();
-      expect(writes, 0); // Switching is still only a draft.
-      await tester.ensureVisible(find.text('Guardar proyecto'));
-      await tester.tap(find.text('Guardar proyecto'));
-      // Saving stays busy while the dialog is open (indeterminate progress).
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(reads, 2); // Fresh read before the dialog.
-      expect(writes, 0);
-      expect(
-        find.textContaining(
-          'Ya existe un proyecto actual. ¿Deseas cambiarlo por este?',
-        ),
-        findsOneWidget,
-      );
-      expect(find.textContaining('Proyecto actual: Anterior'), findsOneWidget);
-      final disabledSwitch = tester.widget<SwitchListTile>(
-        find.byType(SwitchListTile),
-      );
-      expect(disabledSwitch.onChanged, isNull);
-      await tester.tap(find.text(confirm ? 'Cambiar' : 'Cancelar'));
-      await tester.pumpAndSettle();
-      expect(writes, confirm ? 1 : 0);
-      expect(reads, confirm ? 3 : 2);
-      expect(records.first['proyecto_actual'], !confirm);
-      expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
-        true,
-      );
-      if (confirm) {
-        expect(find.text('Proyecto guardado.'), findsOneWidget);
-        final previous = tester.widget<ListTile>(
-          find.byKey(const ValueKey('a')),
-        );
-        expect(
-          (previous.subtitle! as Text).data,
-          isNot(contains('Proyecto actual')),
-        );
-        final destination = tester.widget<ListTile>(
-          find.byKey(const ValueKey('b')),
-        );
-        expect(
-          (destination.subtitle! as Text).data,
-          contains('Proyecto actual'),
-        );
-      }
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  test(
-    'create current refreshes stale list before confirmation and after save',
-    () async {
-      var records = <Map<String, dynamic>>[];
-      var writes = 0;
-      final controller = createAdminController(
-        ProjectService(
-          client((request) async {
-            if (request.method == 'GET') return list(records);
-            writes++;
-            expect(request.method, 'POST');
-            expect(jsonDecode(request.body)['proyecto_actual'], true);
-            records = [
-              project('a', 'Actual en servidor'),
-              {...jsonDecode(request.body), 'id': 'new'},
-            ];
-            return json(records.last);
-          }),
-        ),
-      );
-      await controller.reload();
-      expect(controller.current, false);
-      controller.name = 'Nuevo';
-      controller.setCurrent(true);
-      records = [project('a', 'Actual en servidor', current: true)];
-      var confirmations = 0;
-      await controller.save(
-        confirmChange: (previous) async {
-          confirmations++;
-          expect(previous.id, 'a');
-          expect(controller.busy, true);
-          return true;
-        },
-      );
-      expect(confirmations, 1);
-      expect(writes, 1);
-      expect(controller.selectedId, 'new');
-      expect(controller.projects.first.getBoolValue('proyecto_actual'), false);
-      expect(controller.projects.last.getBoolValue('proyecto_actual'), true);
-      controller.select(controller.projects.first);
-      expect(controller.current, false);
-      controller.select(controller.projects.last);
-      expect(controller.current, true);
-      controller.select(null);
-      expect(controller.current, false);
-      disposeController(controller);
-    },
-  );
+      ),
+    );
+    await controller.reload();
+    controller.name = 'Nuevo';
+    records = [project('a', 'Proyecto existente')];
+    await controller.save();
+    expect(writes, 1);
+    expect(controller.selectedId, 'new');
+    expect(controller.projects.map((p) => p.id), containsAll(['a', 'new']));
+    disposeController(controller);
+  });
 
   test('successful save with failed refresh is not a failed save', () async {
     var writes = 0;
@@ -210,7 +137,7 @@ void main() {
     disposeController(controller);
   });
 
-  test('failed preflight does not write or discard current draft', () async {
+  test('failed project write retains the draft', () async {
     var writes = 0;
     final controller = createAdminController(
       ProjectService(
@@ -221,10 +148,8 @@ void main() {
       ),
     );
     controller.name = 'Borrador';
-    controller.setCurrent(true);
-    await controller.save(confirmChange: (_) async => fail('must not confirm'));
-    expect(writes, 0);
-    expect(controller.current, true);
+    await controller.save();
+    expect(writes, 1);
     expect(controller.name, 'Borrador');
     expect(controller.error, contains('Tus cambios se conservan'));
     expect(controller.busy, false);
@@ -393,7 +318,6 @@ void main() {
       'cantidad_impresora': 0,
       'cantidad_laptops': 200,
       'color_pagina_preguntas': 'ROSADO',
-      'proyecto_actual': false,
     });
     expect(controller.projects.firstWhere((p) => p.id == 'first').data, first);
     controller.select(null);
@@ -406,7 +330,6 @@ void main() {
       'cantidad_impresora': 0,
       'cantidad_laptops': 0,
       'color_pagina_preguntas': 'AMARILLO',
-      'proyecto_actual': false,
     });
     expect(controller.selectedId, 'created');
     await controller.reload();
@@ -564,9 +487,7 @@ void main() {
         if (request.url.path.contains('/proyecto_usuario/')) return list([]);
         if (request.url.path.contains('/proyecto/')) {
           return list(
-            role == 'ADMINISTRADOR'
-                ? []
-                : [project('one', 'Activo', current: true)],
+            role == 'ADMINISTRADOR' ? [] : [project('one', 'Proyecto uno')],
           );
         }
         throw StateError('Unexpected request ${request.url}');
@@ -587,12 +508,7 @@ void main() {
           findsOneWidget,
           reason: requests.map((r) => r.url.path).join('\n'),
         );
-        expect(
-          requests.any(
-            (r) => r.url.queryParameters['filter'] == 'proyecto_actual = true',
-          ),
-          isFalse,
-        );
+        // Deliberado: protege contra un filtro por la antigua marca global.
         await tester.tap(find.byTooltip('Open navigation menu'));
         await tester.pumpAndSettle();
         final menu = find.descendant(
@@ -610,7 +526,6 @@ void main() {
         expect(find.byType(AdminPage), findsNothing);
         expect(find.byType(SessionPage), findsOneWidget);
         expect(find.byType(Drawer), findsNothing);
-        expect(find.text('Proyecto: Activo'), findsNothing);
         expect(find.textContaining('Solo perfil personal'), findsOneWidget);
         await tester.tap(find.text('Cerrar sesión'));
       }

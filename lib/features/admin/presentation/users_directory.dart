@@ -150,6 +150,16 @@ class _UsersDirectoryState extends State<UsersDirectory> {
   Widget _stateCell(BuildContext context, String label, bool attention) =>
       membershipStateBadge(context, label, attention);
 
+  String _projectNames(UsersState state, String userId) {
+    final assignedIds = state.projectsFor(userId).map((p) => p.id).toSet();
+    final names = state.projects
+        .where((p) => assignedIds.contains(p.id))
+        .map((p) => p.getStringValue('nombre_proyecto'))
+        .where((name) => name.isNotEmpty)
+        .toList();
+    return names.isEmpty ? '—' : names.join(', ');
+  }
+
   Widget _table(BuildContext context) {
     final state = widget.state;
     return LayoutBuilder(
@@ -178,7 +188,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                   headingRowColor: WidgetStatePropertyAll(
                     Theme.of(context).colorScheme.primaryContainer,
                   ),
-                  columns: const [
+                  columns: [
                     DataColumn(label: Text('#')),
                     DataColumn(
                       label: SizedBox(
@@ -191,9 +201,8 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                       label: SizedBox(width: 130, child: Text('Usuario')),
                     ),
                     DataColumn(label: SizedBox(width: 150, child: Text('Rol'))),
-                    DataColumn(label: Text('Proyecto')),
-                    DataColumn(label: Text('Ocupado')),
-                    DataColumn(label: Text('Habilitado')),
+                    if (state.allUsers) DataColumn(label: Text('Proyecto')),
+                    if (!state.allUsers) DataColumn(label: Text('Disponible')),
                     DataColumn(label: Text('Acción')),
                   ],
                   rows: [
@@ -292,46 +301,34 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                               ),
                             ),
                           ),
-                          DataCell(
-                            SizedBox(
-                              width: 180,
-                              child: Text(switch (state.assignedToCurrent(
-                                user.id,
-                              )) {
-                                true => 'Asignado al actual',
-                                false => 'No asignado al actual',
-                                null => '—',
-                              }),
-                            ),
-                          ),
-                          DataCell(
-                            _stateCell(
-                              context,
-                              stateLabel(
-                                state
-                                    .assignmentFor(user.id)
-                                    ?.data['disponible'],
-                                yes: 'LIBRE',
-                                no: 'OCUPADO',
+                          if (state.allUsers)
+                            DataCell(
+                              SizedBox(
+                                width: 180,
+                                child: Text(
+                                  _projectNames(state, user.id),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                              state
+                            ),
+                          if (!state.allUsers)
+                            DataCell(
+                              _stateCell(
+                                context,
+                                stateLabel(
+                                  state
                                       .assignmentFor(user.id)
-                                      ?.data['disponible'] ==
-                                  false,
-                            ),
-                          ),
-                          DataCell(
-                            _stateCell(
-                              context,
-                              stateLabel(
-                                state.assignmentFor(user.id)?.data['incluido'],
-                                yes: 'HABILITADO',
-                                no: 'INHABILITADO',
+                                      ?.data['disponible'],
+                                  yes: 'LIBRE',
+                                  no: 'OCUPADO',
+                                ),
+                                state
+                                        .assignmentFor(user.id)
+                                        ?.data['disponible'] ==
+                                    false,
                               ),
-                              state.assignmentFor(user.id)?.data['incluido'] ==
-                                  false,
                             ),
-                          ),
                           DataCell(
                             IconButton(
                               key: ValueKey('account-${user.id}'),

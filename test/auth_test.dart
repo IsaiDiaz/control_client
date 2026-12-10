@@ -26,7 +26,7 @@ PocketBase _client(Future<http.Response> Function(http.Request) handler) =>
     );
 
 void main() {
-  test('logs in, resolves project and role, and logs out', () async {
+  test('logs in, resolves principal role, and logs out', () async {
     final requests = <String>[];
     final client = _client((request) async {
       requests.add(request.url.path);
@@ -54,7 +54,11 @@ void main() {
             'totalItems': 1,
             'totalPages': 1,
             'items': [
-              {'id': 'membership-1', 'rol': 'role-2'},
+              {
+                'id': 'membership-1',
+                'rol': 'role-2',
+                'disponible': false,
+              },
             ],
           });
         case '/api/collections/rol/records/role-1':
@@ -69,13 +73,10 @@ void main() {
 
     await service.login(' maria ', 'secret');
     final (project, role) = await service.resolveProjectRole();
-    expect((project!.id, project.name, role), ('project-1', 'Test', 'LAPTOP'));
+    expect((project, role), (null, 'LAPTOP'));
     expect(requests, [
       '/api/collections/usuario/auth-with-password',
       '/api/collections/rol/records/role-1',
-      '/api/collections/proyecto/records',
-      '/api/collections/proyecto_usuario/records',
-      '/api/collections/rol/records/role-2',
     ]);
     service.logout();
     expect(client.authStore.isValid, isFalse);

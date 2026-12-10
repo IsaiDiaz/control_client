@@ -47,6 +47,7 @@ class AccessController extends Notifier<AccessState> {
   bool _disposed = false, _running = false, _pending = false;
   int _generation = 0;
   bool _started = false;
+  bool _selectionRejected = false;
 
   @override
   AccessState build() {
@@ -60,6 +61,22 @@ class AccessController extends Notifier<AccessState> {
   bool get administrator => state.administrator;
   bool get known => state.known;
   String? get error => state.error;
+  bool get canSelectProject =>
+      !session.projectChosen && session.candidateProjectId == null;
+
+  void selectProject(String id) {
+    if (!_alive ||
+        !known ||
+        !canSelectProject ||
+        !(snapshot?.assignedProjects.any((project) => project.id == id) ??
+            false)) {
+      return;
+    }
+    session.candidateProjectId = id;
+    session.projectAutoAttempted = true;
+    _selectionRejected = false;
+    invalidate();
+  }
 
   bool allows(AppPlatform platform, bool admittedAdmin) {
     return _alive && state.allows(platform, admittedAdmin);
@@ -129,8 +146,10 @@ class AccessController extends Notifier<AccessState> {
   }
 
   Future<AccessSnapshot> _read(int generation) => service.read(
+    selectedProjectId: session.candidateProjectId ?? session.selectedProjectId,
     onPrincipalVerified: (user, principal) async {
       if (!_current(generation)) return;
+      if (user.id != session.user) throw StateError('Session identity changed');
       final admin = principal.getStringValue('nombre_rol') == 'ADMINISTRADOR';
       if (principalAdministrator != admin) {
         state = AccessState(
@@ -196,15 +215,50 @@ class AccessController extends Notifier<AccessState> {
         }
         if (generation != _generation) continue;
         if (!service.connected) throw StateError('Disconnected');
+        if (!next.administrator &&
+            !session.projectChosen &&
+            !session.projectAutoAttempted &&
+            session.candidateProjectId == null &&
+            next.assignedProjects.length == 1) {
+          session.candidateProjectId = next.assignedProjects.single.id;
+          session.projectAutoAttempted = true;
+          _pending = true;
+          continue;
+        }
+        if (!next.administrator && session.candidateProjectId != null) {
+          if (next.project?.id == session.candidateProjectId &&
+              next.membership != null) {
+            session.selectedProjectId = session.candidateProjectId;
+            session.projectChosen = true;
+          } else {
+            _selectionRejected = true;
+          }
+          session.candidateProjectId = null;
+        }
+        if (session.projectChosen &&
+            !next.administrator &&
+            session.selectedProjectId != null &&
+            next.membership == null) {
+          session.selectedProjectId = null;
+        }
         state = AccessState(
           snapshot: next,
           principalAdministrator: principalAdministrator,
           known: true,
+          error: _selectionRejected
+              ? 'No se pudo seleccionar el proyecto. Selecciona otro o reintenta.'
+              : null,
         );
       }
-    } catch (_) {
+    } catch (failure) {
       if (attemptGeneration == _generation) _pending = false;
-      if (_alive) {
+      if (_current(attemptGeneration)) {
+        if (failure is InvalidProjectRole &&
+            session.candidateProjectId != null) {
+          session.candidateProjectId = null;
+          _selectionRejected = true;
+          _pending = true;
+        }
         state = AccessState(
           snapshot: snapshot,
           principalAdministrator: principalAdministrator,

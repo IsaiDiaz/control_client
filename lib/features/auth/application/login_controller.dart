@@ -157,7 +157,7 @@ class LoginController extends Notifier<LoginState> {
         AuthFailure.rolePlatform => roleDeniedMessage,
         AuthFailure.locked => 'Cuenta bloqueada.',
         AuthFailure.noActiveProject =>
-          'No se pudo comprobar el proyecto actual. Reintenta.',
+          'No se pudo comprobar el proyecto. Reintenta.',
         AuthFailure.other => 'No se pudo iniciar sesión. Inténtalo de nuevo.',
       };
     } on AccountLockedFailure catch (failure) {

@@ -212,8 +212,6 @@ void main() {
             'rol': role,
             'permisos_adicionales': [],
             'permisos_revocados': [],
-            'habilitado': true,
-            'incluido': true,
             'disponible': true,
           },
         );
@@ -313,7 +311,7 @@ void main() {
     disposeController(c);
   });
 
-  testWidgets('without an actual project directory requests a selection', (
+  testWidgets('without a preselected project directory requests a selection', (
     tester,
   ) async {
     final service = UserService(
@@ -780,8 +778,6 @@ void main() {
               'rol': '',
               'permisos_adicionales': [],
               'permisos_revocados': [],
-              'habilitado': true,
-              'incluido': true,
               'disponible': true,
             });
             createdMembership = {'id': 'new-membership', ...jsonDecode(r.body)};
@@ -798,8 +794,7 @@ void main() {
               {'id': 'p', 'nombre_proyecto': 'Proyecto'},
               {
                 'id': 'q',
-                'nombre_proyecto': 'Proyecto actual',
-                'proyecto_actual': true,
+                'nombre_proyecto': 'Proyecto Q',
               },
             ]);
           }

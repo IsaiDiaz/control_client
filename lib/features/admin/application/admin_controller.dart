@@ -16,7 +16,6 @@ class AdminState {
     this.color = 'AMARILLO',
     this.printers = '0',
     this.laptops = '0',
-    this.current = false,
     this.error,
     this.message,
     this.loading = false,
@@ -26,7 +25,7 @@ class AdminState {
   final List<RecordModel> projects;
   final String? selectedId, error, message;
   final String name, color, printers, laptops;
-  final bool current, loading, saving;
+  final bool loading, saving;
   final int formRevision;
   bool get busy => loading || saving;
 
@@ -39,8 +38,7 @@ class AdminState {
     laptops,
     error,
     message,
-    bool? current,
-    loading,
+    bool? loading,
     saving,
     int? formRevision,
     bool clearSelection = false,
@@ -53,7 +51,6 @@ class AdminState {
     color: color ?? this.color,
     printers: printers ?? this.printers,
     laptops: laptops ?? this.laptops,
-    current: current ?? this.current,
     error: clearError ? null : error ?? this.error,
     message: clearMessage ? null : message ?? this.message,
     loading: loading ?? this.loading,
@@ -90,8 +87,6 @@ class AdminController extends Notifier<AdminState> {
   set printers(String value) => state = state.copyWith(printers: value);
   String get laptops => state.laptops;
   set laptops(String value) => state = state.copyWith(laptops: value);
-  bool get current => state.current;
-  set current(bool value) => state = state.copyWith(current: value);
   String? get error => state.error;
   set error(String? value) =>
       state = state.copyWith(error: value, clearError: value == null);
@@ -132,38 +127,18 @@ class AdminController extends Notifier<AdminState> {
     color = project?.getStringValue('color_pagina_preguntas') ?? 'AMARILLO';
     printers = (project?.getIntValue('cantidad_impresora') ?? 0).toString();
     laptops = (project?.getIntValue('cantidad_laptops') ?? 0).toString();
-    current = project?.getBoolValue('proyecto_actual') ?? false;
     error = null;
     message = null;
     formRevision++;
   }
 
-  void setCurrent(bool value) {
-    if (busy) return;
-    current = value;
-  }
-
-  Future<void> save({
-    Future<bool> Function(RecordModel previous)? confirmChange,
-  }) async {
+  Future<void> save() async {
     if (!_alive || busy) return;
     final draft = state;
     saving = true;
     error = null;
     message = null;
     try {
-      if (current) {
-        // Query before confirming rather than trusting a potentially stale list.
-        final latest = await service.list();
-        if (!_alive) return;
-        for (final project in latest) {
-          if (project.id != draft.selectedId &&
-              project.getBoolValue('proyecto_actual')) {
-            if (confirmChange == null || !await confirmChange(project)) return;
-            break;
-          }
-        }
-      }
       if (!_alive) return;
       final saved = await service.save(
         id: draft.selectedId,
@@ -171,7 +146,6 @@ class AdminController extends Notifier<AdminState> {
         color: draft.color,
         printers: draft.printers,
         laptops: draft.laptops,
-        current: draft.current,
       );
       if (!_alive) return;
       selectedId = saved.id;

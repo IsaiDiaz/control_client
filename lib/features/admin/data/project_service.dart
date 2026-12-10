@@ -55,7 +55,6 @@ class ProjectService {
     required String color,
     required String printers,
     required String laptops,
-    bool current = false,
   }) async {
     final operation = id == null ? 'Create' : 'Update';
     if (kDebugMode) {
@@ -78,7 +77,6 @@ class ProjectService {
         'color_pagina_preguntas': color,
         'cantidad_impresora': int.parse(printers.trim()),
         'cantidad_laptops': int.parse(laptops.trim()),
-        'proyecto_actual': current,
       };
       final collection = client.collection('proyecto');
       final saved = id == null

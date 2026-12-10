@@ -76,25 +76,28 @@ PocketBase _client(
 }
 
 void main() {
-  test('non-admin login rejects alternate administrator membership', () async {
-    final client = _client(
-      [],
-      principal: 'LAPTOP',
-      projects: 1,
-      memberships: [
-        {'id': 'm1', 'rol': 'member'},
-      ],
-      memberRole: 'ADMINISTRADOR',
-    );
-    final controller = createLoginController(
-      AuthService(client),
-      AppPlatform.windowsDesktop,
-    );
-    await controller.login('user', 'secret');
-    expect(controller.signedIn, false);
-    expect(client.authStore.record, isNull);
-    disposeController(controller);
-  });
+  test(
+    'alternate administrator membership never grants principal admin',
+    () async {
+      final client = _client(
+        [],
+        principal: 'LAPTOP',
+        projects: 1,
+        memberships: [
+          {'id': 'm1', 'rol': 'member'},
+        ],
+        memberRole: 'ADMINISTRADOR',
+      );
+      final controller = createLoginController(
+        AuthService(client),
+        AppPlatform.windowsDesktop,
+      );
+      await controller.login('user', 'secret');
+      expect(controller.signedIn, true);
+      expect(controller.service.principalAdministrator, false);
+      disposeController(controller);
+    },
+  );
 
   for (final projects in [0, 2]) {
     test(
@@ -109,26 +112,19 @@ void main() {
     );
   }
 
-  test(
-    'zero active projects admits account-only; multiple fail closed',
-    () async {
-      for (final projects in [0, 2]) {
-        final requests = <String>[];
-        final operation = AuthService(
-          _client(requests, principal: 'SUPERVISOR', projects: projects),
-        ).resolveProjectRole();
-        if (projects == 0) {
-          expect(await operation, (null, 'SUPERVISOR'));
-        } else {
-          await expectLater(operation, throwsA(AuthFailure.other));
-        }
-        expect(
-          requests,
-          isNot(contains('/api/collections/proyecto_usuario/records')),
-        );
-      }
-    },
-  );
+  test('principal login does not query global projects', () async {
+    for (final projects in [0, 2]) {
+      final requests = <String>[];
+      final operation = AuthService(
+        _client(requests, principal: 'SUPERVISOR', projects: projects),
+      ).resolveProjectRole();
+      expect(await operation, (null, 'SUPERVISOR'));
+      expect(
+        requests,
+        isNot(contains('/api/collections/proyecto_usuario/records')),
+      );
+    }
+  });
 
   test(
     'controller admits account-only when no active project is available',
@@ -145,31 +141,24 @@ void main() {
     },
   );
 
-  test(
-    'controller does not mislabel ambiguity, API errors or invalid roles',
-    () async {
-      for (final client in [
-        _client([], principal: 'LAPTOP', projects: 2),
-        for (final status in [0, 403, 500])
-          _client([], principal: 'LAPTOP', projectStatus: status),
-        _client([], principal: 'LAPTOP', principalStatus: 403),
-        _client([], principal: 'LAPTOP', projects: 1, membershipStatus: 403),
-        _client([], principal: '', projects: 1),
-      ]) {
-        final controller = createLoginController(
-          AuthService(client),
-          AppPlatform.windowsDesktop,
-        );
-        await controller.login('user', 'secret');
-        expect(controller.signedIn, isFalse);
-        expect(
-          controller.error,
-          'No se pudo iniciar sesión. Inténtalo de nuevo.',
-        );
-        disposeController(controller);
-      }
-    },
-  );
+  test('controller rejects missing or unreadable principal roles', () async {
+    for (final client in [
+      _client([], principal: 'LAPTOP', principalStatus: 403),
+      _client([], principal: '', projects: 1),
+    ]) {
+      final controller = createLoginController(
+        AuthService(client),
+        AppPlatform.windowsDesktop,
+      );
+      await controller.login('user', 'secret');
+      expect(controller.signedIn, isFalse);
+      expect(
+        controller.error,
+        'No se pudo iniciar sesión. Inténtalo de nuevo.',
+      );
+      disposeController(controller);
+    }
+  });
 
   test(
     'controller admits principal but no project without membership',
@@ -202,7 +191,7 @@ void main() {
       ).resolveProjectRole();
       if (status == 200) {
         final result = await operation;
-        expect(result.$1?.name, 'Test');
+        expect(result.$1, isNull);
         expect(result.$2, 'SUPERVISOR');
       } else {
         await expectLater(operation, throwsA(isA<ClientException>()));
@@ -228,7 +217,7 @@ void main() {
           memberships: memberships,
         ),
       ).resolveProjectRole();
-      expect(result.$1?.name, memberships.isEmpty ? null : 'Test');
+      expect(result.$1, isNull);
       expect(result.$2, 'SUPERVISOR');
     }
   });

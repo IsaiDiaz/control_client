@@ -50,6 +50,9 @@ void main() {
             {'id': 'p1'},
           ]);
         }
+        if (path.endsWith('/proyecto/records/p1')) {
+          return json({'id': 'p1'});
+        }
         if (path.endsWith('/proyecto_usuario/records')) {
           return list([
             {
@@ -109,39 +112,32 @@ void main() {
               'permisos': ['alternative'],
             });
           }
-          if (path.endsWith('/proyecto/records')) {
-            if (mode == 'denied') return json({'message': 'denied'}, 403);
-            return list(
-              mode == 'zero'
-                  ? []
-                  : [
-                      {'id': 'p1', 'nombre_proyecto': 'Proyecto 1'},
-                    ],
-            );
-          }
           if (path.endsWith('/proyecto_usuario/records')) {
-            final filter = r.url.queryParameters['filter'] ?? '';
-            if (filter.contains('proyecto =')) {
-              return list(
-                mode == 'duplicate'
-                    ? [
-                        {'id': 'm1', 'rol': 'alternate'},
-                        {'id': 'm2', 'rol': 'alternate'},
-                      ]
-                    : mode == 'member'
-                    ? [
-                        {'id': 'm1', 'rol': 'alternate'},
-                      ]
-                    : [],
-              );
-            }
+            if (mode == 'denied') return json({'message': 'denied'}, 403);
             return list(
               mode == 'p2'
                   ? [
                       {'id': 'm2', 'usuario': 'self', 'proyecto': 'p2'},
                     ]
+                  : mode == 'duplicate'
+                  ? [
+                      {'id': 'm1', 'usuario': 'self', 'proyecto': 'p1'},
+                      {'id': 'm2', 'usuario': 'self', 'proyecto': 'p1'},
+                    ]
+                  : mode == 'member'
+                  ? [
+                      {
+                        'id': 'm1',
+                        'usuario': 'self',
+                        'proyecto': 'p1',
+                        'rol': 'alternate',
+                      },
+                    ]
                   : [],
             );
+          }
+          if (path.endsWith('/proyecto/records/p1')) {
+            return json({'id': 'p1', 'nombre_proyecto': 'Proyecto 1'});
           }
           if (path.endsWith('/proyecto/records/p2')) {
             return json({'id': 'p2', 'nombre_proyecto': 'Proyecto 2'});
@@ -152,23 +148,44 @@ void main() {
       pb.authStore.save(token, RecordModel({'id': 'self', 'rol': 'principal'}));
       final auth = AuthService(pb);
       if (mode == 'denied' || mode == 'duplicate') {
-        await expectLater(auth.resolveProjectRole(), throwsA(anything));
+        expect(await auth.resolveProjectRole(), (null, 'LAPTOP'));
         await expectLater(AccessService(pb).read(), throwsA(anything));
       } else {
         final (project, role) = await auth.resolveProjectRole();
-        expect(project?.id, mode == 'member' ? 'p1' : null);
+        expect(project, isNull);
         expect(role, 'LAPTOP');
         final service = AccessService(pb);
-        final access = await service.read();
-        expect(access.accountOnly, mode != 'member');
-        expect(access.project?.id, mode == 'member' ? 'p1' : null);
+        final access = await service.read(
+          selectedProjectId: mode == 'member'
+              ? 'p1'
+              : mode == 'p2'
+              ? 'p2'
+              : null,
+        );
+        expect(access.accountOnly, mode == 'zero');
+        expect(
+          access.project?.id,
+          mode == 'member'
+              ? 'p1'
+              : mode == 'p2'
+              ? 'p2'
+              : null,
+        );
         expect(
           access.permissions,
-          mode == 'member' ? {'alternative'} : <String>{},
+          mode == 'member'
+              ? {'alternative'}
+              : mode == 'p2'
+              ? {'protected'}
+              : <String>{},
         );
         expect(
           access.assignedProjects.map((p) => p.id),
-          mode == 'p2' ? ['p2'] : <String>[],
+          mode == 'p2'
+              ? ['p2']
+              : mode == 'member'
+              ? ['p1']
+              : <String>[],
         );
         expect(
           service.topics(access)['proyecto_usuario/*'],

@@ -4,6 +4,10 @@ import 'package:pocketbase/pocketbase.dart';
 import '../../admin/data/user_service.dart';
 import 'auth_service.dart';
 
+class InvalidProjectRole extends StateError {
+  InvalidProjectRole() : super('Invalid project role');
+}
+
 class AccessSnapshot {
   AccessSnapshot({
     required this.user,
@@ -75,6 +79,7 @@ class AccessService {
   }
 
   Future<AccessSnapshot> read({
+    String? selectedProjectId,
     Future<void> Function(RecordModel user, RecordModel principal)?
     onPrincipalVerified,
   }) async {
@@ -94,64 +99,55 @@ class AccessService {
       // Publish verified authority before project context can fail.
       await onPrincipalVerified?.call(user, principal);
       RecordModel? project, membership;
-      if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR') {
-        final projects = await client
-            .collection('proyecto')
-            .getFullList(
-              filter: 'proyecto_actual = true',
-              fields: 'id,nombre_proyecto',
-            );
-        project = optionalSingleActiveProject(projects) == null
-            ? null
-            : projects.single;
-        final entries = project == null
-            ? <RecordModel>[]
-            : await client
-                  .collection('proyecto_usuario')
-                  .getFullList(
-                    filter: client.filter(
-                      'usuario = {:user} && proyecto = {:project}',
-                      {'user': id, 'project': project.id},
-                    ),
-                  );
-        if (entries.length > 1) throw StateError('Ambiguous membership');
-        membership = entries.firstOrNull;
-        if (membership == null) project = null;
-      }
       final assignedProjects = <RecordModel>[];
-      if (project == null &&
-          principal.getStringValue('nombre_rol') != 'ADMINISTRADOR') {
+      if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR') {
         final own = await client
             .collection('proyecto_usuario')
             .getFullList(
               filter: client.filter('usuario = {:user}', {'user': id}),
             );
+        final seen = <String>{};
         for (final entry in own) {
           final projectId = entry.getStringValue('proyecto');
-          if (projectId.isEmpty) continue;
-          try {
-            assignedProjects.add(
-              await client
-                  .collection('proyecto')
-                  .getOne(projectId, fields: 'id,nombre_proyecto'),
-            );
-          } on ClientException catch (error) {
-            if (error.statusCode != 403 && error.statusCode != 404) rethrow;
-            // The project view rule may deny a readable membership's project.
+          if (entry.getStringValue('usuario') != id ||
+              projectId.isEmpty ||
+              !seen.add(projectId)) {
+            throw StateError('Invalid or ambiguous membership');
+          }
+          final assigned = await client
+              .collection('proyecto')
+              .getOne(projectId, fields: 'id,nombre_proyecto');
+          if (assigned.id != projectId) throw StateError('Invalid project');
+          assignedProjects.add(assigned);
+          if (projectId == selectedProjectId) {
+            project = assigned;
+            membership = entry;
           }
         }
       }
       final roleId = resolveRoleId(user, [?membership]);
       if (roleId == null || roleId.isEmpty) throw StateError('Missing role');
-      final role = roleId == principalId
-          ? principal
-          : await client.collection('rol').getOne(roleId);
+      RecordModel role;
+      try {
+        role = roleId == principalId
+            ? principal
+            : await client.collection('rol').getOne(roleId);
+      } on ClientException catch (error) {
+        if (membership != null &&
+            (error.statusCode == 403 || error.statusCode == 404)) {
+          throw InvalidProjectRole();
+        }
+        rethrow;
+      }
       if (role.getStringValue('nombre_rol').isEmpty) {
+        if (membership != null && roleId != principalId) {
+          throw InvalidProjectRole();
+        }
         throw StateError('Missing role name');
       }
       if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR' &&
           role.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
-        throw StateError('Administrator membership role not allowed');
+        throw InvalidProjectRole();
       }
       final result = AccessSnapshot(
         user: user,
@@ -177,9 +173,8 @@ class AccessService {
       'rol/${snapshot.principalRole.id}': null,
     'rol/${snapshot.role.id}': null,
     if (!snapshot.administrator) ...{
-      'proyecto/*': client.filter('proyecto_actual = true || id = {:id}', {
-        'id': snapshot.project?.id ?? '',
-      }),
+      for (final project in snapshot.assignedProjects)
+        'proyecto/${project.id}': null,
       'proyecto_usuario/*': client.filter('usuario = {:user}', {
         'user': snapshot.user.id,
       }),

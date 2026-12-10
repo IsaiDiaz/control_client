@@ -451,7 +451,6 @@ class UserService {
     required String role,
     required Set<String> grants,
     required Set<String> denials,
-    bool? included,
     bool? disponible,
   }) => _run('Membership update', () async {
     _requireAccess();
@@ -467,10 +466,6 @@ class UserService {
       'permisos_revocados': denials.toList()..sort(),
       if (role != membership.getStringValue('rol')) 'rol': role,
       // Solo estados recibidos y cambiados: nunca se escribe un valor inferido.
-      if (included != null &&
-          membership.data['incluido'] is bool &&
-          included != membership.data['incluido'])
-        'incluido': included,
       if (disponible != null &&
           membership.data['disponible'] is bool &&
           disponible != membership.data['disponible'])
@@ -518,8 +513,6 @@ class UserService {
                 'rol': '',
                 'permisos_adicionales': <String>[],
                 'permisos_revocados': <String>[],
-                'habilitado': true,
-                'incluido': true,
                 'disponible': true,
               },
             );
@@ -564,7 +557,10 @@ class UserService {
         for (final id in ids)
           if (failed.contains(id)) id,
       ],
-      uncertain: [for (final id in ids) if (uncertain.contains(id)) id],
+      uncertain: [
+        for (final id in ids)
+          if (uncertain.contains(id)) id,
+      ],
     );
   });
 
@@ -600,8 +596,6 @@ class UserService {
             'rol': role,
             'permisos_adicionales': <String>[],
             'permisos_revocados': <String>[],
-            'habilitado': true,
-            'incluido': true,
             'disponible': true,
           },
         );

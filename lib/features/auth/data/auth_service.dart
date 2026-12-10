@@ -96,40 +96,9 @@ class AuthService {
         principalName == 'ADMINISTRADOR') {
       throw AuthFailure.other;
     }
-    if (kDebugMode) debugPrint('[auth] Resolving active project');
-    final projects = await client
-        .collection('proyecto')
-        .getFullList(
-          filter: 'proyecto_actual = true',
-          fields: 'id,nombre_proyecto',
-        );
-    if (kDebugMode) {
-      debugPrint('[auth] Active project count=${projects.length}');
-    }
-    final activeProject = optionalSingleActiveProject(projects);
-    final memberships = activeProject == null
-        ? <RecordModel>[]
-        : await client
-              .collection('proyecto_usuario')
-              .getFullList(
-                filter: client.filter(
-                  'usuario = {:user} && proyecto = {:project}',
-                  {'user': user.id, 'project': activeProject.id},
-                ),
-              );
-    if (kDebugMode) debugPrint('[auth] Membership count=${memberships.length}');
-    if (memberships.length > 1) throw AuthFailure.other;
-    final alternateId = memberships.firstOrNull?.getStringValue('rol') ?? '';
-    if (alternateId.isNotEmpty) {
-      final alternate = await client.collection('rol').getOne(alternateId);
-      if (alternate.getStringValue('nombre_rol').isEmpty ||
-          alternate.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
-        throw AuthFailure.other;
-      }
-    }
     // Login is admitted by the principal role, not by a project override.
     if (kDebugMode) debugPrint('[auth] Role resolution success');
-    return (memberships.isEmpty ? null : activeProject, principalName);
+    return (null, principalName);
   }
 
   Future<void> login(String identity, String password) async {

@@ -20,13 +20,17 @@ class FakeAccessService extends AccessService {
   void close() => disconnected = null;
   @override
   Future<AccessSnapshot> read({
+    String? selectedProjectId,
     Future<void> Function(RecordModel user, RecordModel principal)?
     onPrincipalVerified,
   }) async {
     reads++;
     if (failRead) throw StateError('Read denied');
     if (reader == null) {
-      return super.read(onPrincipalVerified: onPrincipalVerified);
+      return super.read(
+        selectedProjectId: selectedProjectId,
+        onPrincipalVerified: onPrincipalVerified,
+      );
     }
     final result = await reader!();
     await onPrincipalVerified?.call(result.user, result.principalRole);
