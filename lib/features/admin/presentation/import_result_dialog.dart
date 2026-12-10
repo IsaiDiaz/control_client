@@ -96,6 +96,11 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
     final created = widget.result.created;
     final createdIds = widget.result.createdUserIds;
     final failedRows = widget.result.failedRows;
+    final locked = _projectId == null
+        ? <String>{}
+        : createdIds.intersection(
+            ref.read(importedAssignmentLocksProvider)[_projectId] ?? {},
+          );
     return AlertDialog(
       title: const Text('Resultado de importación'),
       content: ConstrainedBox(
@@ -158,8 +163,12 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                     onChanged: (value) => setState(() => _projectId = value),
                   ),
                   const SizedBox(height: 12),
+                  if (locked.isNotEmpty)
+                    Text('${locked.length} asociación(es) incierta(s) no se volverán a enviar en esta sesión.'),
                   FilledButton(
-                    onPressed: _projectId != null && widget.canAct()
+                    onPressed: _projectId != null &&
+                            locked.length < createdIds.length &&
+                            widget.canAct()
                         ? () => _assign(createdIds)
                         : null,
                     child: const Text('Asociar a proyecto'),
@@ -188,7 +197,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                       'Confirmados: ${_assigned.length}. Rechazados: ${_failed.length}. Inciertos: ${_uncertain.length}.',
                     ),
                     if (_uncertain.isNotEmpty) ...[
-                      const Text('Resultado incierto o relaciones duplicadas. Revisa manualmente; no reintentes mientras pueda haber operaciones en curso.'),
+                      const Text('Resultado incierto o relaciones duplicadas. El bloqueo solo se conserva en memoria durante esta sesión; al cambiar de sesión o cerrar la aplicación se pierde. Revisa manualmente y no reintentes mientras pueda haber operaciones en curso.'),
                       for (final id in _uncertain)
                         Text('• ${widget.names[id] ?? id}'),
                     ],

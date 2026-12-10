@@ -15,6 +15,12 @@ enum CreationCheck { detected, uncertain, unavailable }
 final usersProvider = NotifierProvider.autoDispose
     .family<UsersController, UsersState, SessionKey>(UsersController.new);
 
+// In-memory only; a new admitted session discards the previous session's locks.
+final importedAssignmentLocksProvider = Provider<Map<String, Set<String>>>((ref) {
+  ref.watch(currentSessionProvider);
+  return {};
+});
+
 const _unchanged = Object();
 
 /// Usuarios por grupo; cada grupo es una página de PocketBase.
@@ -453,6 +459,7 @@ class UsersController extends Notifier<UsersState> {
       return;
     }
     final projectId = _view.projectFilter!;
+    final locked = ref.read(importedAssignmentLocksProvider)[projectId] ?? {};
     final pending = _unverifiedAssignments.putIfAbsent(
       projectId,
       () => <String>{},
@@ -475,6 +482,11 @@ class UsersController extends Notifier<UsersState> {
         if (!_alive || service.canWrite?.call() == false) {
           revoked = true;
           break;
+        }
+        if (locked.contains(user.id)) {
+          failed[user.id] = user.getStringValue('nombre_usuario');
+          failedIds.add(user.id);
+          continue;
         }
         if (assigned.contains(user.id)) {
           skipped++;
@@ -607,15 +619,30 @@ class UsersController extends Notifier<UsersState> {
     }
     saving = true;
     error = null;
+    final locks = ref.read(importedAssignmentLocksProvider)
+        .putIfAbsent(projectId, () => <String>{});
+    final blocked = userIds.intersection(locks);
+    final targets = userIds.difference(locks);
+    locks.addAll(targets);
     try {
-      final outcome = await service.assignUsersToProject(
-        projectId: projectId,
-        userIds: userIds,
+      final outcome = targets.isEmpty
+          ? ProjectAssignmentOutcome(assigned: [], failed: [])
+          : await service.assignUsersToProject(
+              projectId: projectId,
+              userIds: targets,
+            );
+      locks.removeAll(outcome.assigned);
+      locks.removeAll(outcome.failed);
+      final combined = ProjectAssignmentOutcome(
+        assigned: outcome.assigned,
+        failed: outcome.failed,
+        uncertain: [...blocked, ...outcome.uncertain],
       );
-      if (!_alive) return outcome;
+      if (!_alive) return combined;
       await load();
-      return outcome;
+      return combined;
     } catch (_) {
+      locks.addAll(userIds);
       if (_alive) {
         error = 'No se pudieron asociar los usuarios al proyecto.';
       }
@@ -1157,6 +1184,10 @@ class UsersController extends Notifier<UsersState> {
       return;
     }
     final userId = selected!.id, selectedRole = role;
+    if (ref.read(importedAssignmentLocksProvider)[projectId]?.contains(userId) ?? false) {
+      error = 'La asociación tiene un resultado incierto. Revisa manualmente; no reintentes en esta sesión.';
+      return;
+    }
     final pending = _unverifiedAssignments.putIfAbsent(
       projectId,
       () => <String>{},
