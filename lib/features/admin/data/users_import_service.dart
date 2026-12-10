@@ -58,6 +58,8 @@ class UsersImportService {
   final UserService users;
   final http.Client Function() _newClient;
 
+  Uri _endpoint(String path) => Uri.parse(users.client.baseURL).resolve(path);
+
   static String newIdempotencyKey() {
     final random = Random.secure();
     return [
@@ -78,7 +80,7 @@ class UsersImportService {
       await users.requireAdministrator();
       final request = http.MultipartRequest(
         'POST',
-        Uri.parse('${users.client.baseURL}/api/control/usuarios/importaciones'),
+        _endpoint('/api/control/usuarios/importaciones'),
       );
       request.headers['Authorization'] =
           'Bearer ${users.client.authStore.token}';

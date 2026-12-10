@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/admin/data/users_excel_exception.dart';
 import 'package:control_client/features/admin/data/users_import_service.dart';
+import 'package:control_client/features/admin/presentation/import_result_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -133,6 +134,25 @@ void main() {
         idempotencyKey: 'key-1',
       ),
       throwsUsersExcelException(0, 'Respuesta inválida del servidor.'),
+    );
+  });
+
+  test('the CI password reason uses the range sent by the server', () {
+    expect(
+      importReason(
+        'CI cannot be used as initial password (6–71 characters required).',
+      ),
+      'El CI no puede usarse como contraseña inicial (6–71 caracteres).',
+    );
+    expect(
+      importReason(
+        'CI cannot be used as initial password (6-71 characters required).',
+      ),
+      'El CI no puede usarse como contraseña inicial (6–71 caracteres).',
+    );
+    expect(
+      importReason('CI cannot be used as initial password.'),
+      'El CI no puede usarse como contraseña inicial. Revisa la longitud permitida.',
     );
   });
 

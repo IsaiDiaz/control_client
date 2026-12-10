@@ -14,6 +14,9 @@ class UsersExportService {
 
   final UserService users;
 
+  static Uri _endpoint(String baseURL, String path) =>
+      Uri.parse(baseURL).resolve(path);
+
   /// Devuelve false si el usuario cancela el diálogo de guardar.
   Future<bool> export({
     String? projectId,
@@ -28,7 +31,7 @@ class UsersExportService {
         'Authorization': 'Bearer ${users.client.authStore.token}',
       };
       final target = await client.post(
-        Uri.parse('$base/api/control/usuarios/exportaciones'),
+        _endpoint(base, '/api/control/usuarios/exportaciones'),
         headers: {...auth, 'Content-Type': 'application/json'},
         body: jsonEncode(
           projectId == null
@@ -49,7 +52,7 @@ class UsersExportService {
         throw const UsersExcelException(0, 'Respuesta inválida del servidor.');
       }
       final tokenResponse = await client.post(
-        Uri.parse('$base/api/files/token'),
+        _endpoint(base, '/api/files/token'),
         headers: auth,
       );
       if (tokenResponse.statusCode != 200) {
@@ -63,11 +66,11 @@ class UsersExportService {
         throw const UsersExcelException(0, 'Respuesta inválida del servidor.');
       }
       final download = await client.get(
-        Uri.parse(
-          '$base/api/files/archivos/${Uri.encodeComponent(recordId)}'
-          '/${Uri.encodeComponent(archived)}'
-          '?token=${Uri.encodeQueryComponent(token)}',
-        ),
+        _endpoint(
+          base,
+          '/api/files/archivos/${Uri.encodeComponent(recordId)}'
+          '/${Uri.encodeComponent(archived)}',
+        ).replace(queryParameters: {'token': token}),
       );
       if (download.statusCode != 200 || download.bodyBytes.isEmpty) {
         throw UsersExcelException(

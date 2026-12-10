@@ -5,6 +5,35 @@ import '../../../core/app_providers.dart';
 import '../application/users_controller.dart';
 import '../data/users_import_service.dart';
 
+/// Traduce los motivos conocidos del servidor; el rango del CI se toma del
+/// propio mensaje para no duplicar límites del campo.
+String importReason(String? reason) {
+  final text = reason?.trim() ?? '';
+  if (text.isEmpty) return 'Error desconocido.';
+  if (text.startsWith('CI cannot be used as initial password')) {
+    final range = RegExp(r'\((\d+)[–-](\d+)').firstMatch(text);
+    if (range == null) {
+      return 'El CI no puede usarse como contraseña inicial. Revisa la longitud permitida.';
+    }
+    return 'El CI no puede usarse como contraseña inicial '
+        '(${range.group(1)}–${range.group(2)} caracteres).';
+  }
+  return const {
+        'CI already exists.': 'El CI ya existe.',
+        'Required field missing.': 'Falta un campo obligatorio.',
+        'Empty row.': 'Fila vacía.',
+        'Unexpected column.': 'Columna inesperada.',
+        'Field exceeds 100 characters.': 'Un campo supera 100 caracteres.',
+        'ADMINISTRADOR cannot be imported.':
+            'No se puede importar un administrador.',
+        'Unknown role.': 'Rol desconocido.',
+        'Generated username exceeds 100 characters.':
+            'El nombre de usuario generado supera 100 caracteres.',
+        'Username unavailable.': 'No se pudo asignar un nombre de usuario.',
+      }[text] ??
+      text;
+}
+
 /// Resumen de la importación y asociación opcional de los usuarios creados.
 class ImportResultDialog extends ConsumerStatefulWidget {
   const ImportResultDialog({
@@ -28,6 +57,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
   String? _projectId;
   bool _assigning = false, _associated = false;
   String? _assignmentError;
+  Set<String>? _lastAttempt;
   final _assigned = <String>{}, _failed = <String>{};
 
   Future<void> _assign(Set<String> ids) async {
@@ -39,6 +69,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
       _assigning = true;
       _associated = true;
       _assignmentError = null;
+      _lastAttempt = ids;
     });
     final outcome = await ref
         .read(usersProvider(widget.session).notifier)
@@ -55,28 +86,6 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
         ..removeAll(outcome.assigned)
         ..addAll(outcome.failed);
     });
-  }
-
-  String _reason(String? reason) {
-    final text = reason?.trim() ?? '';
-    if (text.isEmpty) return 'Error desconocido.';
-    if (text.startsWith('CI cannot be used as initial password')) {
-      return 'El CI no puede usarse como contraseña inicial (debe tener entre 8 y 71 caracteres).';
-    }
-    return const {
-          'CI already exists.': 'El CI ya existe.',
-          'Required field missing.': 'Falta un campo obligatorio.',
-          'Empty row.': 'Fila vacía.',
-          'Unexpected column.': 'Columna inesperada.',
-          'Field exceeds 100 characters.': 'Un campo supera 100 caracteres.',
-          'ADMINISTRADOR cannot be imported.':
-              'No se puede importar un administrador.',
-          'Unknown role.': 'Rol desconocido.',
-          'Generated username exceeds 100 characters.':
-              'El nombre de usuario generado supera 100 caracteres.',
-          'Username unavailable.': 'No se pudo asignar un nombre de usuario.',
-        }[text] ??
-        text;
   }
 
   @override
@@ -110,7 +119,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                 for (final row in failedRows)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: Text('Fila ${row.row}: ${_reason(row.reason)}'),
+                    child: Text('Fila ${row.row}: ${importReason(row.reason)}'),
                   ),
               ],
               if (created > 0) ...[
@@ -155,14 +164,21 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                   const SizedBox(height: 16),
                   if (_assigning)
                     const Text('Asociando usuarios…')
-                  else if (_assignmentError != null)
+                  else if (_assignmentError != null) ...[
                     Text(
                       _assignmentError!,
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.error,
                       ),
-                    )
-                  else ...[
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: widget.canAct() && _lastAttempt != null
+                          ? () => _assign(_lastAttempt!)
+                          : null,
+                      child: const Text('Reintentar'),
+                    ),
+                  ] else ...[
                     Text(
                       'Asociados: ${_assigned.length}. Fallidos: ${_failed.length}.',
                     ),
