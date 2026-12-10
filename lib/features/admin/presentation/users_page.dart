@@ -1142,7 +1142,7 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       obscureText: true,
       enableSuggestions: false,
       autocorrect: false,
-      maxLength: 71,
+      maxLength: maxPasswordLength,
       enabled: !saving,
       decoration: InputDecoration(labelText: label),
     );

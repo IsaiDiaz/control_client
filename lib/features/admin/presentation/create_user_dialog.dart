@@ -51,7 +51,8 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
     final controller = ref.read(usersProvider(widget.session).notifier);
     final pending = controller.creationUnverified;
     final ci = fields['ci']!.text;
-    final manual = ci.length < 8 || ci.length > 71;
+    final manual =
+        ci.length < minPasswordLength || ci.length > maxPasswordLength;
     final roles = state.roles
         .where(
           (r) =>
@@ -71,14 +72,16 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
       obscureText: secret,
       enableSuggestions: !secret,
       autocorrect: !secret,
-      maxLength: secret ? 71 : 100,
+      maxLength: secret ? maxPasswordLength : 100,
       decoration: InputDecoration(labelText: label),
       onChanged: key == 'ci' ? (_) => setState(() {}) : null,
       validator: (value) {
         if (required && (value ?? '').trim().isEmpty) return 'Campo requerido.';
         if (key == 'ci' && value!.length > 100) return 'Máximo 100 caracteres.';
-        if (secret && (value!.length < 8 || value.length > 71)) {
-          return 'Entre 8 y 71 caracteres.';
+        if (secret &&
+            (value!.length < minPasswordLength ||
+                value.length > maxPasswordLength)) {
+          return 'Entre $minPasswordLength y $maxPasswordLength caracteres.';
         }
         if (key == 'confirm' && value != fields['password']!.text) {
           return 'Las contraseñas no coinciden.';
@@ -124,7 +127,7 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
                 ),
                 if (manual) ...[
                   const Text(
-                    'El CI no tiene entre 8 y 71 caracteres. Ingresa una contraseña inicial.',
+                    'El CI no tiene entre $minPasswordLength y $maxPasswordLength caracteres. Ingresa una contraseña inicial.',
                   ),
                   input('password', 'Contraseña inicial', secret: true),
                   input('confirm', 'Confirmar contraseña', secret: true),

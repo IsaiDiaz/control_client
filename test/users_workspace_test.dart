@@ -1431,7 +1431,7 @@ void main() {
         find.byKey(const Key('create-segundo_apellido')),
         'Soto',
       );
-      await tester.enterText(find.byKey(const Key('create-ci')), '1234567');
+      await tester.enterText(find.byKey(const Key('create-ci')), '12345');
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('create-password')), findsOneWidget);
       await tester.enterText(
@@ -1483,9 +1483,12 @@ void main() {
       await tester.pumpAndSettle();
       final ci = find.byKey(const Key('create-ci'));
       final password = find.byKey(const Key('create-password'));
-      await tester.enterText(ci, '1234567');
+      await tester.enterText(ci, '12345');
       await tester.pumpAndSettle();
       expect(password, findsOneWidget);
+      await tester.enterText(ci, '123456');
+      await tester.pumpAndSettle();
+      expect(password, findsNothing);
       await tester.enterText(ci, '12345678');
       await tester.pumpAndSettle();
       expect(password, findsNothing);
@@ -1495,7 +1498,7 @@ void main() {
       await tester.enterText(ci, '1' * 72);
       await tester.pumpAndSettle();
       expect(password, findsOneWidget);
-      await tester.enterText(ci, '1234567');
+      await tester.enterText(ci, '12345');
       await tester.enterText(
         find.byKey(const Key('create-primer_nombre')),
         'Ana',
@@ -1566,7 +1569,7 @@ void main() {
         find.byKey(const Key('create-segundo_apellido')),
         'Soto',
       );
-      await tester.enterText(ci, '1234567');
+      await tester.enterText(ci, '12345');
       await tester.enterText(password, 'manualpass');
       await tester.enterText(
         find.byKey(const Key('create-confirm')),

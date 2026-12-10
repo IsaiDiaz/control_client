@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
+const minPasswordLength = 6;
+const maxPasswordLength = 71;
+
 const identityFields = [
   'primer_nombre',
   'segundo_nombre',
@@ -173,10 +176,12 @@ class UserService {
     if (ci.trim().isEmpty || ci.length > 100) {
       throw FormatException('Revisa el CI.');
     }
-    if (password.length < 8 ||
-        password.length > 71 ||
+    if (password.length < minPasswordLength ||
+        password.length > maxPasswordLength ||
         password != passwordConfirm ||
-        (ci.length >= 8 && ci.length <= 71 && password != ci)) {
+        (ci.length >= minPasswordLength &&
+            ci.length <= maxPasswordLength &&
+            password != ci)) {
       throw FormatException('Revisa la contraseña inicial.');
     }
     if (role.isEmpty) throw FormatException('Selecciona un rol principal.');
@@ -300,7 +305,9 @@ class UserService {
   Future<RecordModel> resetPassword(RecordModel user) {
     final document = user.getStringValue('carnet_identidad');
     if (!validPassword(document)) {
-      throw FormatException('El CI no tiene entre 8 y 71 caracteres.');
+      throw FormatException(
+        'El CI no tiene entre $minPasswordLength y $maxPasswordLength caracteres.',
+      );
     }
     return _setPassword(user.id, {
       'password': document,
@@ -309,7 +316,7 @@ class UserService {
   }
 
   static bool validPassword(String value) =>
-      value.length >= 8 && value.length <= 71;
+      value.length >= minPasswordLength && value.length <= maxPasswordLength;
 
   Future<RecordModel> _setPassword(String userId, Map<String, String> body) =>
       _run('Password update', () async {

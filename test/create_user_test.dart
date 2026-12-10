@@ -96,6 +96,49 @@ void main() {
   });
 
   test(
+    'CI of 6 characters can be the initial password; 5 is rejected',
+    () async {
+      var posts = 0;
+      final client = PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient((r) async {
+          if (r.url.path.contains('/rol/records/')) {
+            return http.Response('{"id":"role","nombre_rol":"LAPTOP"}', 200);
+          }
+          if (r.method == 'POST') {
+            posts++;
+            return http.Response('{"id":"new"}', 200);
+          }
+          return http.Response(
+            '{"items":[],"page":1,"perPage":500,"totalPages":1,"totalItems":0}',
+            200,
+          );
+        }),
+      );
+      final service = UserService(client);
+      final created = await service.createGlobal(
+        names: names,
+        ci: '123456',
+        role: 'role',
+        password: '123456',
+        passwordConfirm: '123456',
+      );
+      expect(created.id, 'new');
+      await expectLater(
+        service.createGlobal(
+          names: names,
+          ci: '12345',
+          role: 'role',
+          password: '12345',
+          passwordConfirm: '12345',
+        ),
+        throwsFormatException,
+      );
+      expect(posts, 1);
+    },
+  );
+
+  test(
     'rejects admin, missing names and invalid passwords before POST',
     () async {
       var posts = 0;

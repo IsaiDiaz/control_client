@@ -39,7 +39,7 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
       obscureText: true,
       enableSuggestions: false,
       autocorrect: false,
-      maxLength: 71,
+      maxLength: maxPasswordLength,
       enabled: !saving,
       decoration: InputDecoration(labelText: label),
     );
