@@ -43,10 +43,12 @@ class ProjectAssignmentOutcome {
   ProjectAssignmentOutcome({
     required List<String> assigned,
     required List<String> failed,
+    List<String> uncertain = const [],
   }) : assigned = List.unmodifiable(assigned),
-       failed = List.unmodifiable(failed);
+       failed = List.unmodifiable(failed),
+       uncertain = List.unmodifiable(uncertain);
 
-  final List<String> assigned, failed;
+  final List<String> assigned, failed, uncertain;
 }
 
 class UserService {
@@ -469,8 +471,7 @@ class UserService {
         .update(membership.id, body: body);
   });
 
-  /// Asocia usuarios recién importados sin rol ni permisos. Nunca duplica una
-  /// membresía existente y confirma el resultado con una relectura final.
+  /// Asocia usuarios recién importados sin rol ni permisos.
   Future<ProjectAssignmentOutcome> assignUsersToProject({
     required String projectId,
     required Set<String> userIds,
@@ -478,13 +479,20 @@ class UserService {
     _requireAccess();
     if (projectId.isEmpty) throw StateError('Missing project');
     final ids = userIds.where((id) => id.isNotEmpty).toSet().toList()..sort();
-    final present = (await projectAssignments(projectId))
-        .map((m) => m.getStringValue('usuario'))
-        .toSet();
+    final present = <String, int>{};
+    for (final m in await projectAssignments(projectId)) {
+      final id = m.getStringValue('usuario');
+      present[id] = (present[id] ?? 0) + 1;
+    }
     final assigned = <String>{};
     final failed = <String>[];
+    final uncertain = <String>{};
     for (final id in ids) {
-      if (present.contains(id)) {
+      if ((present[id] ?? 0) > 1) {
+        uncertain.add(id);
+        continue;
+      }
+      if (present.containsKey(id)) {
         assigned.add(id);
         continue;
       }
@@ -513,30 +521,28 @@ class UserService {
             e.statusCode != 429;
         if (definite) {
           failed.add(id);
+        } else {
+          uncertain.add(id);
         }
-        // 408/429/5xx: resultado incierto; se resuelve con la relectura.
       } catch (_) {
-        // Timeout o red: resultado incierto; se resuelve con la relectura.
+        uncertain.add(id);
       }
     }
-    if (failed.isNotEmpty || assigned.length != ids.length) {
+    if (ids.isNotEmpty) {
       try {
-        final fresh = (await projectAssignments(projectId))
-            .map((m) => m.getStringValue('usuario'))
-            .toSet();
-        return ProjectAssignmentOutcome(
-          assigned: [
-            for (final id in ids)
-              if (fresh.contains(id)) id,
-          ],
-          failed: [
-            for (final id in ids)
-              if (!fresh.contains(id)) id,
-          ],
-        );
-      } catch (_) {
-        // Sin relectura, lo no confirmado queda como fallido.
-      }
+        final fresh = <String, int>{};
+        for (final m in await projectAssignments(projectId)) {
+          final id = m.getStringValue('usuario');
+          fresh[id] = (fresh[id] ?? 0) + 1;
+        }
+        for (final id in ids) {
+          if ((fresh[id] ?? 0) > 1) {
+            assigned.remove(id);
+            failed.remove(id);
+            uncertain.add(id);
+          }
+        }
+      } catch (_) {}
     }
     return ProjectAssignmentOutcome(
       assigned: [
@@ -545,8 +551,9 @@ class UserService {
       ],
       failed: [
         for (final id in ids)
-          if (!assigned.contains(id)) id,
+          if (failed.contains(id)) id,
       ],
+      uncertain: [for (final id in ids) if (uncertain.contains(id)) id],
     );
   });
 

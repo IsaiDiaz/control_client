@@ -58,7 +58,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
   bool _assigning = false, _associated = false;
   String? _assignmentError;
   Set<String>? _lastAttempt;
-  final _assigned = <String>{}, _failed = <String>{};
+  final _assigned = <String>{}, _failed = <String>{}, _uncertain = <String>{};
 
   Future<void> _assign(Set<String> ids) async {
     final projectId = _projectId;
@@ -85,6 +85,8 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
       _failed
         ..removeAll(outcome.assigned)
         ..addAll(outcome.failed);
+      _uncertain.addAll(outcome.uncertain);
+      _failed.removeAll(_uncertain);
     });
   }
 
@@ -126,6 +128,9 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                 const Divider(height: 24),
                 const Text(
                   'Los usuarios creados son globales y no pertenecen a ningún proyecto hasta asociarlos.',
+                ),
+                const Text(
+                  'Otros administradores pueden asociar al mismo usuario simultáneamente; no se garantiza unicidad.',
                 ),
                 if (projects.isNotEmpty &&
                     !_associated &&
@@ -180,8 +185,13 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                     ),
                   ] else ...[
                     Text(
-                      'Asociados: ${_assigned.length}. Fallidos: ${_failed.length}.',
+                      'Confirmados: ${_assigned.length}. Rechazados: ${_failed.length}. Inciertos: ${_uncertain.length}.',
                     ),
+                    if (_uncertain.isNotEmpty) ...[
+                      const Text('Resultado incierto o relaciones duplicadas. Revisa manualmente; no reintentes mientras pueda haber operaciones en curso.'),
+                      for (final id in _uncertain)
+                        Text('• ${widget.names[id] ?? id}'),
+                    ],
                     if (_failed.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       for (final id in _failed)

@@ -621,7 +621,8 @@ class UsersController extends Notifier<UsersState> {
       }
       return ProjectAssignmentOutcome(
         assigned: const [],
-        failed: userIds.toList(),
+        failed: const [],
+        uncertain: userIds.toList(),
       );
     } finally {
       if (_alive) saving = false;

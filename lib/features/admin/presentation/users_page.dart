@@ -48,6 +48,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   bool _exporting = false;
   bool _importing = false;
   bool _progressOpen = false;
+  bool _importUncertain = false;
   ({Uint8List bytes, String filename, String key})? _pendingImport;
   late final _search = TextEditingController();
 
@@ -277,7 +278,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         409 =>
           error.message.contains('another file')
               ? 'La clave de importación ya se usó con otro archivo.'
-              : 'Ya hay una importación en curso o requiere recuperación manual. Inténtalo más tarde.',
+              : 'La importación puede estar en curso o requerir recuperación manual; su resultado no está confirmado.',
         429 => 'Ya hay una importación en curso. Inténtalo más tarde.',
         >= 500 => 'La importación se interrumpió. Reintenta con la misma clave; si persiste, requiere recuperación manual.',
         _ => 'No se pudo importar el archivo.',
@@ -328,7 +329,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Importar Excel'),
-          content: Text(_importErrorMessage(error)),
+          content: Text('${_importErrorMessage(error)}\n\n'
+              'Puedes recuperar el intento desde Importar Excel mientras esta pantalla siga abierta. '
+              'Al cerrar la pantalla se perderán la clave y el archivo en memoria; consulta el resultado antes de iniciar otro intento.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -352,6 +355,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         _exporting ||
         !_canAct ||
         platform == AppPlatform.unsupported) {
+      return;
+    }
+    if (_pendingImport != null) {
+      await _uploadImport();
       return;
     }
     final XFile? picked;
@@ -421,6 +428,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           if (!mounted) return;
           _closeProgress();
           _pendingImport = null;
+          _importUncertain = false;
           await controller.load();
           if (!mounted) return;
           final names = {
@@ -446,31 +454,25 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           final otherFile =
               error.statusCode == 409 && error.message.contains('another file');
           final retryable =
-              otherFile ||
+              (!otherFile && error.statusCode == 409) ||
               error.statusCode == 0 ||
               error.statusCode == 429 ||
               error.statusCode >= 500;
+          _importUncertain = _importUncertain || retryable || error.statusCode == 409;
           final retry = await _askImportRetry(error, retryable);
           if (!mounted || retry != true) {
-            _pendingImport = null;
+            if (!_importUncertain) _pendingImport = null;
             return;
-          }
-          if (otherFile) {
-            _pendingImport = (
-              bytes: attempt.bytes,
-              filename: attempt.filename,
-              key: UsersImportService.newIdempotencyKey(),
-            );
           }
         } catch (_) {
           if (!mounted) return;
           _closeProgress();
+          _importUncertain = true;
           final retry = await _askImportRetry(
             const UsersExcelException(0, ''),
             true,
           );
           if (!mounted || retry != true) {
-            _pendingImport = null;
             return;
           }
         }
@@ -651,7 +653,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               ? null
               : _import,
           icon: const Icon(Icons.upload_file_outlined),
-          label: const Text('Importar Excel'),
+          label: Text(_pendingImport == null ? 'Importar Excel' : 'Recuperar importación'),
         ),
       ),
       Tooltip(
