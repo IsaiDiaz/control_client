@@ -63,6 +63,15 @@ void main() {
             },
           ]);
         }
+        if (path.endsWith('/butaca/records')) {
+          return json({
+            'items': [],
+            'page': 1,
+            'perPage': 1,
+            'totalItems': 1,
+            'totalPages': 1,
+          });
+        }
         throw StateError(path);
       }),
     );
@@ -85,8 +94,16 @@ void main() {
     disposeController(c);
   });
 
-  test('p2-only membership never grants p1; zero project is self-only; denial and duplicates fail closed', () async {
-    for (final mode in ['p2', 'zero', 'denied', 'duplicate', 'member']) {
+  test('p2-only membership never grants p1; empty BASE and denied BASE reads fail closed', () async {
+    for (final mode in [
+      'p2',
+      'zero',
+      'noBase',
+      'baseDenied',
+      'denied',
+      'duplicate',
+      'member',
+    ]) {
       final pb = PocketBase(
         'http://example.test',
         httpClientFactory: () => MockClient((r) async {
@@ -124,13 +141,14 @@ void main() {
                       {'id': 'm1', 'usuario': 'self', 'proyecto': 'p1'},
                       {'id': 'm2', 'usuario': 'self', 'proyecto': 'p1'},
                     ]
-                  : mode == 'member'
+                  : mode == 'member' || mode == 'noBase' || mode == 'baseDenied'
                   ? [
                       {
                         'id': 'm1',
                         'usuario': 'self',
                         'proyecto': 'p1',
                         'rol': 'alternate',
+                        'permisos_adicionales': ['grant'],
                       },
                     ]
                   : [],
@@ -141,6 +159,19 @@ void main() {
           }
           if (path.endsWith('/proyecto/records/p2')) {
             return json({'id': 'p2', 'nombre_proyecto': 'Proyecto 2'});
+          }
+          if (path.endsWith('/butaca/records')) {
+            if (mode == 'baseDenied') {
+              return json({'message': 'denied'}, 403);
+            }
+            final count = mode == 'noBase' ? 0 : 1;
+            return json({
+              'items': [],
+              'page': 1,
+              'perPage': 1,
+              'totalItems': count,
+              'totalPages': count,
+            });
           }
           throw StateError(path);
         }),
@@ -155,17 +186,25 @@ void main() {
         expect(project, isNull);
         expect(role, 'LAPTOP');
         final service = AccessService(pb);
+        if (mode == 'baseDenied') {
+          await expectLater(
+            service.read(selectedProjectId: 'p1'),
+            throwsA(isA<ClientException>()),
+          );
+          continue;
+        }
         final access = await service.read(
-          selectedProjectId: mode == 'member'
+          selectedProjectId:
+              mode == 'member' || mode == 'noBase' || mode == 'baseDenied'
               ? 'p1'
               : mode == 'p2'
               ? 'p2'
               : null,
         );
-        expect(access.accountOnly, mode == 'zero');
+        expect(access.accountOnly, mode == 'zero' || mode == 'noBase');
         expect(
           access.project?.id,
-          mode == 'member'
+          mode == 'member' || mode == 'noBase'
               ? 'p1'
               : mode == 'p2'
               ? 'p2'
@@ -174,7 +213,7 @@ void main() {
         expect(
           access.permissions,
           mode == 'member'
-              ? {'alternative'}
+              ? {'alternative', 'grant'}
               : mode == 'p2'
               ? {'protected'}
               : <String>{},

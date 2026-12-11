@@ -1,16 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
 import 'package:control_client/features/auth/data/access_service.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:control_client/features/auth/presentation/access_page.dart';
+import 'package:control_client/core/notices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pocketbase/pocketbase.dart';
+import 'package:toastification/toastification.dart';
 
 import 'support/access_fake.dart';
 import 'support/provider_harness.dart';
@@ -620,6 +624,74 @@ void main() {
       expect(find.text('Rol: LAPTOP'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       expect(auth.access.disconnected, isNull);
+    },
+  );
+
+  testWidgets(
+    'reset notice waits for confirmed membership loss and matches project',
+    (tester) async {
+      final pb = PocketBase('http://example.test');
+      final auth = RealtimeTestAuth(pb)..principalAdministrator = false;
+      var member = true;
+      AccessSnapshot state() {
+        final project = record('p', {'nombre_proyecto': 'Proyecto'});
+        return AccessSnapshot(
+          user: record('self', {'rol': 'principal'}),
+          principalRole: record('principal', {'nombre_rol': 'LAPTOP'}),
+          role: record('principal', {'nombre_rol': 'LAPTOP'}),
+          project: member ? project : null,
+          membership: member ? record('m', {'proyecto': 'p'}) : null,
+          projectIds: member ? ['p'] : const [],
+          assignedProjects: member ? [project] : const [],
+          projectHasBase: true,
+        );
+      }
+
+      auth.access.reader = () async => state();
+      final session = SessionKey(user: 'self', admittedAdmin: false);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authServiceProvider.overrideWithValue(auth),
+            platformProvider.overrideWithValue(AppPlatform.windowsDesktop),
+            currentSessionProvider.overrideWithValue(session),
+          ],
+          child: ToastificationWrapper(
+            child: MaterialApp(
+              builder: (context, child) => NoticeHost(child: child!),
+              home: AccessPage(session: session, onLogout: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(auth.access.resetCallback, isNotNull);
+      expect(auth.access.callbacks, contains('proyecto_usuario/*'));
+
+      member = false;
+      auth.access.callbacks['proyecto_usuario/*']!();
+      await tester.pumpAndSettle();
+      expect(find.text('Solo perfil personal.'), findsOneWidget);
+      expect(
+        find.text('El proyecto se reinició. Volviste a tu perfil.'),
+        findsNothing,
+      );
+
+      auth.access.resetCallback!('otro-proyecto');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('El proyecto se reinició. Volviste a tu perfil.'),
+        findsNothing,
+      );
+      auth.access.resetCallback!('p');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('El proyecto se reinició. Volviste a tu perfil.'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
     },
   );
 }

@@ -221,6 +221,31 @@ void main() {
     },
   );
 
+  test(
+    'project reset posts the exact confirmation without exposing logs',
+    () async {
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+      final service = ProjectService(
+        client((request) async {
+          expect(request.method, 'POST');
+          expect(request.url.path, '/api/control/proyectos/p%2F1/reset');
+          expect(jsonDecode(request.body), {
+            'confirmation': 'Proyecto privado',
+          });
+          return json({'reset': true});
+        }),
+      );
+      await service.reset(id: 'p/1', confirmation: 'Proyecto privado');
+      expect(logs, ['[project] Reset start', '[project] Reset success']);
+      expect(logs.join(), isNot(contains('Proyecto privado')));
+    },
+  );
+
   test('validates name, integer quantities and exact schema colors', () async {
     var requests = 0;
     final service = ProjectService(
@@ -572,6 +597,58 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Editar proyecto'), findsOneWidget);
     await tester.ensureVisible(find.text('Guardar proyecto'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('project reset requires exact name and warns about its scope', (
+    tester,
+  ) async {
+    var resetRequests = 0;
+    final service = ProjectService(
+      client((request) async {
+        if (request.method == 'GET') {
+          return list([project('one', 'Proyecto de prueba')]);
+        }
+        expect(request.method, 'POST');
+        expect(request.url.path, '/api/control/proyectos/one/reset');
+        expect(jsonDecode(request.body), {
+          'confirmation': 'Proyecto de prueba',
+        });
+        resetRequests++;
+        return json({'reset': true});
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: adminPage(service: service, onLogout: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Proyecto de prueba'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reiniciar proyecto'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Se eliminarán los bloques, eventos, butacas'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Se conservarán el proyecto y su configuración'),
+      findsOneWidget,
+    );
+    await tester.enterText(find.byType(TextField).last, 'proyecto de prueba');
+    await tester.tap(find.text('Reiniciar').last);
+    await tester.pumpAndSettle();
+    expect(resetRequests, 0);
+
+    await tester.tap(find.text('Reiniciar proyecto'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Proyecto de prueba');
+    await tester.tap(find.text('Reiniciar').last);
+    await tester.pumpAndSettle();
+    expect(resetRequests, 1);
+    expect(find.text('El proyecto se reinició.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

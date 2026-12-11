@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:control_client/features/auth/data/access_service.dart';
+import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/features/auth/presentation/session_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,6 +65,7 @@ void main() {
   for (final count in [0, 1, 2]) {
     test('$count memberships give profile, automatic project or selector', () async {
       var projects = List.generate(count, (i) => 'p$i');
+      var baseCount = 1;
       final client = PocketBase(
         'http://example.test',
         httpClientFactory: () => MockClient((request) async {
@@ -99,6 +101,14 @@ void main() {
               'id': path.split('/').last,
               'nombre_proyecto': path.split('/').last,
             };
+          } else if (path.endsWith('/butaca/records')) {
+            body = {
+              'items': [],
+              'page': 1,
+              'perPage': 1,
+              'totalItems': baseCount,
+              'totalPages': 1,
+            };
           } else {
             throw StateError('Unexpected $path ${request.method}');
           }
@@ -117,6 +127,21 @@ void main() {
       expect(controller.known, isTrue);
       expect(controller.snapshot!.assignedProjects.length, count);
       expect(controller.snapshot!.project?.id, count == 1 ? 'p0' : null);
+      if (count == 1) {
+        baseCount = 0;
+        service.callbacks['proyecto/p0']!();
+        for (var i = 0; i < 30; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(controller.snapshot!.projectHasBase, isFalse);
+        expect(controller.allows(AppPlatform.windowsDesktop, false), isFalse);
+        baseCount = 1;
+        service.callbacks['butaca/*']!();
+        for (var i = 0; i < 30; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(controller.snapshot!.projectHasBase, isTrue);
+      }
       if (count == 2) {
         controller.selectProject('p1');
         for (var i = 0; i < 30; i++) {

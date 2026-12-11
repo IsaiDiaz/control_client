@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/notices.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../../admin/presentation/admin_page.dart';
 import '../../admin/data/user_service.dart';
@@ -27,6 +28,17 @@ class _AccessPageState extends ConsumerState<AccessPage> {
       previous,
       next,
     ) {
+      final controller = ref.read(accessProvider(widget.session).notifier);
+      final resetConfirmed =
+          mounted &&
+          next.known &&
+          next.snapshot?.membership == null &&
+          controller.takeResetSignal();
+      if (resetConfirmed) {
+        ref
+            .read(noticeProvider.notifier)
+            .success('El proyecto se reinició. Volviste a tu perfil.');
+      }
       // Unknown/disconnected is not a verified revocation.
       if (mounted &&
           (next.known &&
@@ -38,7 +50,8 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                   !next.allows(
                     ref.read(platformProvider),
                     widget.session.admittedAdmin,
-                  ))) {
+                  ) ||
+              resetConfirmed)) {
         Navigator.of(context).popUntil((route) => route.isFirst);
       }
     });

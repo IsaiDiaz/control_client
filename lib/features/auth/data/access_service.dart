@@ -16,20 +16,29 @@ class AccessSnapshot {
     this.project,
     this.membership,
     this.assignedProjects = const [],
+    this.projectIds = const [],
+    this.projectHasBase = true,
   });
   final RecordModel user, principalRole, role;
   final RecordModel? project, membership;
   final List<RecordModel> assignedProjects;
+  final List<String> projectIds;
+  final bool projectHasBase;
   bool get administrator =>
       principalRole.getStringValue('nombre_rol') == 'ADMINISTRADOR';
-  bool get accountOnly => !administrator && membership == null;
-  Set<String> get permissions => effectivePermissions(
-    project != null && membership != null
-        ? relationIds(role, 'permisos')
-        : <String>{},
-    relationIds(membership, 'permisos_adicionales'),
-    relationIds(membership, 'permisos_revocados'),
-  );
+  bool get accountOnly =>
+      !administrator &&
+      (membership == null || project == null || !projectHasBase);
+  Set<String> get permissions {
+    if (project == null || membership == null || !projectHasBase) {
+      return const {};
+    }
+    return effectivePermissions(
+      relationIds(role, 'permisos'),
+      relationIds(membership, 'permisos_adicionales'),
+      relationIds(membership, 'permisos_revocados'),
+    );
+  }
 }
 
 class AccessService {
@@ -78,6 +87,42 @@ class AccessService {
     }
   }
 
+  Future<UnsubscribeFunc> watchProjectReset(
+    String userId,
+    void Function(String projectId) callback,
+  ) async {
+    if (kDebugMode) debugPrint('[access] Reset signal subscribe start');
+    void listener(dynamic event) {
+      final payload = event.jsonData();
+      final projectId = payload['projectId'];
+      if (payload['action'] == 'project_reset' &&
+          projectId is String &&
+          projectId.isNotEmpty) {
+        callback(projectId);
+      }
+    }
+
+    try {
+      final unsubscribe = await client.realtime.subscribe(
+        'project_reset/$userId',
+        listener,
+      );
+      if (kDebugMode) debugPrint('[access] Reset signal subscribe success');
+      return unsubscribe;
+    } catch (error) {
+      await client.realtime.unsubscribeByTopicAndListener(
+        'project_reset/$userId',
+        listener,
+      );
+      if (kDebugMode) {
+        debugPrint(
+          '[access] Reset signal subscribe error type=${error.runtimeType}',
+        );
+      }
+      rethrow;
+    }
+  }
+
   Future<AccessSnapshot> read({
     String? selectedProjectId,
     Future<void> Function(RecordModel user, RecordModel principal)?
@@ -100,6 +145,8 @@ class AccessService {
       await onPrincipalVerified?.call(user, principal);
       RecordModel? project, membership;
       final assignedProjects = <RecordModel>[];
+      final projectIds = <String>[];
+      var projectHasBase = false;
       if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR') {
         final own = await client
             .collection('proyecto_usuario')
@@ -114,14 +161,27 @@ class AccessService {
               !seen.add(projectId)) {
             throw StateError('Invalid or ambiguous membership');
           }
+          projectIds.add(projectId);
           final assigned = await client
               .collection('proyecto')
               .getOne(projectId, fields: 'id,nombre_proyecto');
           if (assigned.id != projectId) throw StateError('Invalid project');
-          assignedProjects.add(assigned);
+          final butacas = await client
+              .collection('butaca')
+              .getList(
+                page: 1,
+                perPage: 1,
+                filter: client.filter('proyecto = {:project}', {
+                  'project': projectId,
+                }),
+                fields: 'id',
+              );
+          final hasBase = butacas.totalItems > 0;
+          if (hasBase) assignedProjects.add(assigned);
           if (projectId == selectedProjectId) {
             project = assigned;
             membership = entry;
+            projectHasBase = hasBase;
           }
         }
       }
@@ -156,6 +216,8 @@ class AccessService {
         project: project,
         membership: membership,
         assignedProjects: assignedProjects,
+        projectIds: projectIds,
+        projectHasBase: projectHasBase,
       );
       if (kDebugMode) debugPrint('[access] Read success');
       return result;
@@ -175,6 +237,17 @@ class AccessService {
     if (!snapshot.administrator) ...{
       for (final project in snapshot.assignedProjects)
         'proyecto/${project.id}': null,
+      if (snapshot.projectIds.isNotEmpty)
+        'butaca/*': client.filter(
+          [
+            for (var i = 0; i < snapshot.projectIds.length; i++)
+              'proyecto = {:project$i}',
+          ].join(' || '),
+          {
+            for (var i = 0; i < snapshot.projectIds.length; i++)
+              'project$i': snapshot.projectIds[i],
+          },
+        ),
       'proyecto_usuario/*': client.filter('usuario = {:user}', {
         'user': snapshot.user.id,
       }),

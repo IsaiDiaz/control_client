@@ -96,4 +96,30 @@ class ProjectService {
       rethrow;
     }
   }
+
+  Future<void> reset({required String id, required String confirmation}) async {
+    if (kDebugMode) debugPrint('[project] Reset start');
+    try {
+      if (canWrite != null && !canWrite!()) {
+        throw StateError('Access unknown or revoked');
+      }
+      final response = await client.send(
+        '/api/control/proyectos/${Uri.encodeComponent(id)}/reset',
+        method: 'POST',
+        body: {'confirmation': confirmation},
+      );
+      if (response is! Map || response['reset'] != true) {
+        throw StateError('Unexpected reset response');
+      }
+      if (kDebugMode) debugPrint('[project] Reset success');
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint(
+          '[project] Reset failure type=${error.runtimeType}'
+          ' status=${error is ClientException ? error.statusCode : 'n/a'}',
+        );
+      }
+      rethrow;
+    }
+  }
 }

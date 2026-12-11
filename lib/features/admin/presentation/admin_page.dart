@@ -1,3 +1,4 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +9,7 @@ import '../../../shared/widgets/mosaic_loader.dart';
 import '../../../shared/widgets/mosaic_mark.dart';
 
 import '../application/admin_controller.dart';
+import '../data/base_import_service.dart';
 import '../data/project_service.dart';
 import 'users_page.dart';
 
@@ -27,6 +29,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   final _form = GlobalKey<FormState>();
   bool _users = false;
   bool _visitedUsers = false;
+  bool _importingBase = false;
 
   @override
   void initState() {
@@ -255,6 +258,41 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             ],
           ),
           const Divider(),
+          if (_controller.selectedId != null)
+            Wrap(
+              spacing: 8,
+              runSpacing: 16,
+              children: [
+                FilledButton.icon(
+                  onPressed: _controller.busy || _importingBase
+                      ? null
+                      : () => _importBase('cargar'),
+                  icon: const Icon(Icons.upload_file),
+                  label: const Text('Cargar BASE'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _controller.busy || _importingBase
+                      ? null
+                      : () => _importBase('agregar'),
+                  icon: const Icon(Icons.playlist_add),
+                  label: const Text('Agregar butacas'),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                    side: BorderSide(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                  onPressed: _controller.busy || _importingBase
+                      ? null
+                      : _confirmProjectReset,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Reiniciar proyecto'),
+                ),
+              ],
+            ),
+          if (_controller.selectedId != null) const Divider(),
           if (_controller.projects.isEmpty && !_controller.loading)
             const Padding(
               padding: EdgeInsets.all(16),
@@ -367,4 +405,209 @@ class _AdminPageState extends ConsumerState<AdminPage> {
       ),
     ),
   );
+
+  Future<void> _importBase(String mode) async {
+    final projectId = _controller.selectedId;
+    if (projectId == null || _importingBase || _controller.busy) {
+      return;
+    }
+    final XFile? file;
+    try {
+      file = await openFile(
+        acceptedTypeGroups: [
+          const XTypeGroup(label: 'Excel', extensions: ['xlsx']),
+        ],
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo abrir el selector de archivos.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (file == null || !mounted) return;
+    if (await file.length() > (100 << 20)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('El archivo supera el límite permitido.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final project = _controller.projects.where((item) => item.id == projectId);
+    final projectName = project.isEmpty
+        ? 'proyecto seleccionado'
+        : project.first.getStringValue('nombre_proyecto');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(mode == 'cargar' ? 'Cargar BASE' : 'Agregar butacas'),
+        content: Text(
+          mode == 'cargar'
+              ? 'Cargar BASE en $projectName. Esta operación requiere que el proyecto no tenga butacas.'
+              : 'Agregar butacas a $projectName. Las butacas ya existentes se omitirán.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(
+              'Cancelar',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _controller.selectedId != projectId) {
+      return;
+    }
+    setState(() => _importingBase = true);
+    try {
+      final result = await _controller.importBase(
+        mode: mode,
+        bytes: await file.readAsBytes(),
+        filename: file.name,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Resultado de importación'),
+          content: SizedBox(
+            width: 560,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text(
+                  'Creadas: ${result.created}. Omitidas: ${result.omitted}.',
+                ),
+                for (final row in result.rows.where(
+                  (row) => row.status == 'error',
+                ))
+                  Text(
+                    'Fila ${row.row}: ${row.reason ?? 'Error de validación.'}',
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Cerrar',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ],
+        ),
+      );
+    } on BaseImportException catch (failure) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('No se pudo importar la BASE'),
+          content: SizedBox(
+            width: 560,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text(failure.message),
+                for (final row in failure.rows)
+                  Text(
+                    'Fila ${row.row}: ${row.reason ?? 'Error de validación.'}',
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Cerrar',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo importar la BASE.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importingBase = false);
+    }
+  }
+
+  Future<void> _confirmProjectReset() async {
+    final projectId = _controller.selectedId;
+    if (projectId == null || _controller.busy) return;
+    final projectName = _controller.name;
+    var enteredName = '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Reiniciar proyecto'),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Se eliminarán los bloques, eventos, butacas, casos especiales, '
+                'comentarios, observaciones, membresías y mensajes de este proyecto. '
+                'Se conservarán el proyecto y su configuración, las cuentas, los catálogos compartidos y los archivos. '
+                'Esta acción no se puede deshacer. '
+                'Para confirmar, escribe exactamente: $projectName',
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                autofocus: true,
+                onChanged: (value) => enteredName = value,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre exacto del proyecto',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(
+              'Cancelar',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, enteredName == projectName),
+            child: const Text('Reiniciar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _controller.selectedId != projectId) {
+      return;
+    }
+    await _controller.resetProject(confirmation: enteredName);
+  }
 }

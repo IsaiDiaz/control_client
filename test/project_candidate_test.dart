@@ -71,6 +71,14 @@ class Fixture {
                 'id': path.split('/').last,
                 'nombre_proyecto': path.split('/').last.toUpperCase(),
               };
+            } else if (path.endsWith('/butaca/records')) {
+              data = {
+                'items': [],
+                'page': 1,
+                'perPage': 1,
+                'totalItems': 1,
+                'totalPages': 1,
+              };
             } else {
               throw StateError('Unexpected request $path');
             }

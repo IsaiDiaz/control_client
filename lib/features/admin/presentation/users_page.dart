@@ -1034,7 +1034,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 : (v) => c.changeRole(v!),
           ),
           if (c.membership != null) ..._membershipStates(c),
-          if (c.membership == null)
+          if (c.membership == null) ...[
+            const SizedBox(height: 16),
             FilledButton(
               onPressed: c.busy || c.own || !c.catalogsReady || !c.roleValid
                   ? null
@@ -1054,6 +1055,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                     },
               child: const Text('Asignar a este proyecto'),
             ),
+          ],
         ],
         if (c.membership != null) ...[
           const SizedBox(height: 24),

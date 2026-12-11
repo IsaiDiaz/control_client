@@ -29,6 +29,11 @@ class AccessState {
   bool allows(AppPlatform platform, bool admittedAdmin) {
     final current = snapshot;
     if (!known || current == null) return false;
+    if (current.project != null &&
+        current.membership != null &&
+        !current.projectHasBase) {
+      return false;
+    }
     if (current.administrator && !administrator) return false;
     if (current.administrator && !admittedAdmin) return false;
     final role = current.principalRole.getStringValue('nombre_rol');
@@ -44,6 +49,9 @@ class AccessController extends Notifier<AccessState> {
   (String, bool)? _authoritySubscriptions;
   final Map<String, (String?, UnsubscribeFunc)> _subscriptions = {};
   UnsubscribeFunc? _connect;
+  UnsubscribeFunc? _resetSubscription;
+  bool _resetSignaled = false;
+  String? _lastMembershipProjectId;
   bool _disposed = false, _running = false, _pending = false;
   int _generation = 0;
   bool _started = false;
@@ -63,6 +71,12 @@ class AccessController extends Notifier<AccessState> {
   String? get error => state.error;
   bool get canSelectProject =>
       !session.projectChosen && session.candidateProjectId == null;
+  bool get resetSignaled => _resetSignaled;
+  bool takeResetSignal() {
+    final signaled = _resetSignaled;
+    _resetSignaled = false;
+    return signaled;
+  }
 
   void selectProject(String id) {
     if (!_alive ||
@@ -150,6 +164,28 @@ class AccessController extends Notifier<AccessState> {
     onPrincipalVerified: (user, principal) async {
       if (!_current(generation)) return;
       if (user.id != session.user) throw StateError('Session identity changed');
+      if (_resetSubscription == null) {
+        final unsubscribe = await service.watchProjectReset(user.id, (
+          projectId,
+        ) {
+          if (!_alive) return;
+          final currentMembershipProject = snapshot?.membership?.getStringValue(
+            'proyecto',
+          );
+          if (projectId != session.selectedProjectId &&
+              projectId != currentMembershipProject &&
+              projectId != _lastMembershipProjectId) {
+            return;
+          }
+          _resetSignaled = true;
+          invalidate();
+        });
+        if (!_current(generation)) {
+          await _unsubscribe(unsubscribe);
+          return;
+        }
+        _resetSubscription = unsubscribe;
+      }
       final admin = principal.getStringValue('nombre_rol') == 'ADMINISTRADOR';
       if (principalAdministrator != admin) {
         state = AccessState(
@@ -227,7 +263,8 @@ class AccessController extends Notifier<AccessState> {
         }
         if (!next.administrator && session.candidateProjectId != null) {
           if (next.project?.id == session.candidateProjectId &&
-              next.membership != null) {
+              next.membership != null &&
+              next.projectHasBase) {
             session.selectedProjectId = session.candidateProjectId;
             session.projectChosen = true;
           } else {
@@ -240,6 +277,13 @@ class AccessController extends Notifier<AccessState> {
             session.selectedProjectId != null &&
             next.membership == null) {
           session.selectedProjectId = null;
+        }
+        final membershipProject = next.membership?.getStringValue('proyecto');
+        if (membershipProject != null && membershipProject.isNotEmpty) {
+          _lastMembershipProjectId = membershipProject;
+        }
+        if (_resetSignaled && next.membership != null) {
+          _resetSignaled = false;
         }
         state = AccessState(
           snapshot: next,
@@ -277,6 +321,9 @@ class AccessController extends Notifier<AccessState> {
     ++_generation;
     service.close();
     if (_connect != null) unawaited(_unsubscribe(_connect!));
+    if (_resetSubscription != null) {
+      unawaited(_unsubscribe(_resetSubscription!));
+    }
     for (final entry in _subscriptions.values) {
       unawaited(_unsubscribe(entry.$2));
     }

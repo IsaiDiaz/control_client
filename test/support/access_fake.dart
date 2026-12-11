@@ -9,11 +9,21 @@ class FakeAccessService extends AccessService {
   final filters = <String, String?>{};
   final removed = <String>[];
   VoidCallback? disconnected;
+  void Function(String projectId)? resetCallback;
   bool online = true, failWatch = false, failRead = false;
   Future<AccessSnapshot> Function()? reader;
   int reads = 0;
   @override
   bool get connected => online;
+  @override
+  Future<UnsubscribeFunc> watchProjectReset(
+    String userId,
+    void Function(String projectId) callback,
+  ) async {
+    resetCallback = callback;
+    return () async => resetCallback = null;
+  }
+
   @override
   void onDisconnect(VoidCallback callback) => disconnected = callback;
   @override

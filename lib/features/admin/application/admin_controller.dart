@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import '../../../core/app_providers.dart';
 import '../../../core/notices.dart';
+import '../data/base_import_service.dart';
 import '../data/project_service.dart';
 
 final adminProvider = NotifierProvider.autoDispose
@@ -182,6 +185,66 @@ class AdminController extends Notifier<AdminState> {
       }
     } finally {
       if (_alive) saving = false;
+    }
+  }
+
+  Future<BaseImportResult> importBase({
+    required String mode,
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    final projectId = state.selectedId;
+    if (!_alive || busy || projectId == null) {
+      throw StateError('Select a project before importing BASE');
+    }
+    saving = true;
+    error = null;
+    message = null;
+    try {
+      final result =
+          await BaseImportService(
+            service.client,
+            canWrite: service.canWrite,
+          ).upload(
+            projectId: projectId,
+            mode: mode,
+            bytes: bytes,
+            filename: filename,
+          );
+      if (_alive) {
+        message =
+            'BASE cargada. Creadas: ${result.created}. Omitidas: ${result.omitted}.';
+      }
+      return result;
+    } finally {
+      if (_alive) saving = false;
+    }
+  }
+
+  Future<void> resetProject({required String confirmation}) async {
+    final draft = state;
+    if (!_alive || busy || draft.selectedId == null) return;
+    saving = true;
+    error = null;
+    message = null;
+    try {
+      await service.reset(id: draft.selectedId!, confirmation: confirmation);
+      if (_alive) {
+        message = 'El proyecto se reinició.';
+        await reloadAfterReset();
+      }
+    } catch (_) {
+      if (_alive) error = 'No se pudo reiniciar el proyecto.';
+    } finally {
+      if (_alive) saving = false;
+    }
+  }
+
+  Future<void> reloadAfterReset() async {
+    try {
+      projects = await service.list();
+    } catch (_) {
+      // El reinicio se confirmó; conservar el mensaje de éxito.
     }
   }
 }
