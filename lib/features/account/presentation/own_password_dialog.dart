@@ -51,27 +51,24 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
       scrollable: true,
       title: const Text('Cambiar mi contraseña'),
       content: SizedBox(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              input('Contraseña actual', current),
-              const SizedBox(height: 16),
-              input('Nueva contraseña', password),
-              const SizedBox(height: 16),
-              input('Confirmar contraseña', confirm),
-              if (error != null)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            input('Contraseña actual', current),
+            const SizedBox(height: 16),
+            input('Nueva contraseña', password),
+            const SizedBox(height: 16),
+            input('Confirmar contraseña', confirm),
+            if (error != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
       actions: [
@@ -81,7 +78,8 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
             'Cancelar',
             style: TextStyle(
               color: saving
-                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  ? Theme.of(context).colorScheme.onSurface
+                        .withValues(alpha: .38)
                   : Theme.of(context).colorScheme.error,
             ),
           ),
@@ -109,11 +107,13 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
       if (!mounted) return;
       Navigator.pop(context);
       widget.onChanged();
-    } on FormatException catch (e) {
+    } on AccountValidation catch (e) {
       if (mounted) setState(() => error = e.message);
     } catch (_) {
       if (mounted) {
-        setState(() => error = 'No se pudo cambiar la contraseña. Reintenta.');
+        setState(
+          () => error = 'No se pudo confirmar el cambio. Comprueba si la nueva contraseña funciona antes de cambiarla otra vez.',
+        );
       }
     } finally {
       if (mounted) setState(() => saving = false);

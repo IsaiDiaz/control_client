@@ -13,9 +13,10 @@ class UserMembershipsSummary extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (state.memberships.isEmpty) const Text('Sin membresías'),
+      if (state.memberships.isEmpty) const Text('Sin proyectos asignados'),
       for (final m in state.memberships)
         Card(
+          margin: const EdgeInsets.only(bottom: 8),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Wrap(

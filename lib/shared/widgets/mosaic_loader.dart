@@ -4,12 +4,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
-const mosaicColors = [
-  Color(0xFFFFFFFF),
-  Color(0xFFE6BD36),
-  Color(0xFFC43B42),
-  Color(0xFFF5F3ED),
-];
+const mosaicColors = [Color(0xFFFFFFFF), Color(0xFFE6BD36), Color(0xFFC43B42)];
 
 const _onLight = [Color(0xFF24569A), Color(0xFFAD8200), Color(0xFFC43B42)];
 const _onDark = [Color(0xFF83CAFF), Color(0xFFE6BD36), Color(0xFFFF9696)];

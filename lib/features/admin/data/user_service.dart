@@ -132,6 +132,21 @@ class UserService {
         );
   });
 
+  /// Solo identificadores: la búsqueda sigue usando la semántica de PocketBase.
+  Future<Set<String>> matchingIds(String search) =>
+      _run('Search IDs', () async {
+        final matches = await client
+            .collection('usuario')
+            .getFullList(
+              fields: 'id',
+              sort: 'id',
+              filter: client.filter(searchFilter(search), {
+                'query': search.trim(),
+              }),
+            );
+        return matches.map((u) => u.id).toSet();
+      });
+
   /// Todos los usuarios con los campos mínimos: alimenta el resumen, el
   /// detector de CI repetidos y los candidatos del selector de asignación.
   Future<List<RecordModel>> census() => _run(
@@ -157,12 +172,12 @@ class UserService {
     for (final field in identityFields) {
       final value = (names[field] ?? '').trim().toUpperCase();
       if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
-        throw FormatException('Revisa los nombres y apellidos.');
+        throw const AccountValidation('Revisa los nombres y apellidos.');
       }
       normalized[field] = value;
     }
     if (ci.trim().isEmpty || ci.length > 100) {
-      throw FormatException('Revisa el CI.');
+      throw const AccountValidation('Revisa el CI.');
     }
     if (password.length < minPasswordLength ||
         password.length > maxPasswordLength ||
@@ -170,9 +185,11 @@ class UserService {
         (ci.length >= minPasswordLength &&
             ci.length <= maxPasswordLength &&
             password != ci)) {
-      throw FormatException('Revisa la contraseña inicial.');
+      throw const AccountValidation('Revisa la contraseña inicial.');
     }
-    if (role.isEmpty) throw FormatException('Selecciona un rol principal.');
+    if (role.isEmpty) {
+      throw const AccountValidation('Selecciona un rol principal.');
+    }
     final selected = await client.collection('rol').getOne(role);
     if (selected.getStringValue('nombre_rol').isEmpty ||
         selected.getStringValue('nombre_rol').toUpperCase() ==
@@ -186,7 +203,7 @@ class UserService {
     for (var attempt = 0; attempt < 3; attempt++) {
       final username = initialUsername(normalized, taken);
       if (username.length > 100) {
-        throw FormatException(
+        throw const AccountValidation(
           'El nombre de usuario generado supera 100 caracteres.',
         );
       }
@@ -281,7 +298,7 @@ class UserService {
     String confirm,
   ) {
     if (!validPassword(password) || password != confirm) {
-      throw FormatException('Revisa la nueva contraseña.');
+      throw const AccountValidation('Revisa la nueva contraseña.');
     }
     return _setPassword(user.id, {
       'password': password,
@@ -293,7 +310,7 @@ class UserService {
   Future<RecordModel> resetPassword(RecordModel user) {
     final document = user.getStringValue('carnet_identidad');
     if (!validPassword(document)) {
-      throw FormatException(
+      throw const AccountValidation(
         'El CI no tiene entre $minPasswordLength y $maxPasswordLength caracteres.',
       );
     }
@@ -325,22 +342,21 @@ class UserService {
   }) => _run('Identity update', () async {
     await _requireAdministrator();
     final latest = await user(original.id);
-    if (latest.id == client.authStore.record?.id ||
-        !await canEdit(latest)) {
+    if (latest.id == client.authStore.record?.id || !await canEdit(latest)) {
       throw StateError('Protected account');
     }
     final body = <String, dynamic>{};
     for (final field in identityFields) {
       final value = (draft[field] ?? original.getStringValue(field)).trim();
       if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
-        throw FormatException('Revisa los nombres y apellidos.');
+        throw const AccountValidation('Revisa los nombres y apellidos.');
       }
       if (value != original.getStringValue(field)) body[field] = value;
     }
     for (final field in ['carnet_identidad', 'nombre_usuario']) {
       final value = (draft[field] ?? original.getStringValue(field)).trim();
       if (value.isEmpty || value.length > 100) {
-        throw FormatException('Revisa el CI y el nombre de usuario.');
+        throw const AccountValidation('Revisa el CI y el nombre de usuario.');
       }
       if (value != original.getStringValue(field)) body[field] = value;
     }

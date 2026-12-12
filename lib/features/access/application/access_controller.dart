@@ -111,7 +111,7 @@ class AccessController extends Notifier<AccessState> {
       state = AccessState(
         snapshot: snapshot,
         principalAdministrator: principalAdministrator,
-        error: 'Conexión interrumpida. Acceso desconocido hasta resincronizar.',
+        error: 'Conexión interrumpida. Reintenta para verificar tu acceso.',
       );
     });
     await resync();
@@ -331,7 +331,7 @@ class AccessController extends Notifier<AccessState> {
         state = AccessState(
           snapshot: snapshot,
           principalAdministrator: principalAdministrator,
-          error: 'Acceso desconocido: lectura o suscripción denegada/no disponible. Reintenta.',
+          error: 'No se pudo verificar tu acceso. Reintenta cuando tengas conexión.',
         );
       }
     } finally {

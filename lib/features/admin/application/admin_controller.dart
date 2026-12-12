@@ -8,6 +8,7 @@ import '../../../core/app_providers.dart';
 import '../../../core/notices.dart';
 import '../data/base_import_service.dart';
 import '../data/project_service.dart';
+import 'base_import_messages.dart';
 
 final adminProvider = NotifierProvider.autoDispose
     .family<AdminController, AdminState, SessionKey>(AdminController.new);
@@ -110,6 +111,7 @@ class AdminController extends Notifier<AdminState> {
     }
     state = state.copyWith(error: value, clearError: value == null);
   }
+
   String? get message => state.message;
   set message(String? value) {
     _messageTimer?.cancel();
@@ -121,6 +123,7 @@ class AdminController extends Notifier<AdminState> {
     }
     state = state.copyWith(message: value, clearMessage: value == null);
   }
+
   bool get loading => state.loading;
   set loading(bool value) => state = state.copyWith(loading: value);
   bool get saving => state.saving;
@@ -202,11 +205,9 @@ class AdminController extends Notifier<AdminState> {
       } catch (_) {
         if (_alive) message = 'Guardado; no se pudo actualizar la lista';
       }
-    } on FormatException catch (failure) {
-      if (_alive) error = failure.message;
     } catch (_) {
       if (_alive) {
-        error = 'No se pudo guardar el proyecto. Tus cambios se conservan.';
+        error = 'No se pudo confirmar el guardado. Tus cambios se conservan. Comprueba la lista antes de volver a guardar.';
       }
     } finally {
       if (_alive) saving = false;
@@ -223,7 +224,9 @@ class AdminController extends Notifier<AdminState> {
     String? successMode,
     String? message,
   }) {
-    final details = <String>[?message];
+    final details = <String>[
+      if (message == 'Importación procesada.') 'Importación procesada.',
+    ];
     for (var i = 0; i < rows.length; i++) {
       final first = rows[i];
       final omitted = first.status == 'omitted';
@@ -245,9 +248,8 @@ class AdminController extends Notifier<AdminState> {
       final label = first.row == last
           ? 'Fila $last'
           : 'Filas ${first.row} a $last';
-      final fallback = omitted ? 'Omitida.' : 'Error de validación.';
-      final reason = first.reason;
-      final text = reason == null || reason.trim().isEmpty ? fallback : reason;
+      final fallback = omitted ? 'Omitida.' : 'Revisa los datos de esta fila.';
+      final text = baseDetail(first.reason) ?? fallback;
       details.add('$label: $text');
     }
     return details;
@@ -301,7 +303,7 @@ class AdminController extends Notifier<AdminState> {
         await reloadAfterReset();
       }
     } catch (_) {
-      if (_alive) error = 'No se pudo reiniciar el proyecto.';
+      if (_alive) error = 'No se pudo confirmar el reinicio. No lo repitas sin comprobar el estado del proyecto.';
     } finally {
       if (_alive) saving = false;
     }

@@ -84,7 +84,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   child: Semantics(
                     liveRegion: true,
                     label: 'Cerrando sesión',
-                    child: CircularProgressIndicator(),
+                    child: MosaicLoader(),
                   ),
                 ),
               ),
@@ -96,108 +96,98 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 700;
-          final panelWidth = wide
-              ? constraints.maxWidth / 2
-              : constraints.maxWidth;
+          final width = math.min(1080.0, constraints.maxWidth - 48);
+          final panelWidth = wide ? width / 2 : width;
           final contentWidth = math.max(0.0, panelWidth - 64);
-          final fitColumns = ((contentWidth + 8) / 44).floor().clamp(1, 1000);
-          final mosaicColumns = fitColumns < 6
-              ? fitColumns
-              : ((contentWidth * 0.7 + 8) / 44).floor().clamp(6, fitColumns);
+          final mosaicColumns = ((contentWidth + 8) / 44).floor().clamp(1, 10);
           final identity = _IdentityPanel(mosaicColumns: mosaicColumns);
           final form = Padding(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(vertical: 24),
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Form(
-                      key: _form,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Container(
-                              width: 40,
-                              height: 4,
-                              color: Theme.of(context).colorScheme.secondary,
-                            ),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Form(
+                    key: _form,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Iniciar sesión',
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 24),
+                        if (unsupported) ...[
+                          const Text(
+                            'Inicio de sesión no disponible en esta plataforma.',
+                            key: Key('unsupported-platform-message'),
                           ),
+                          const SizedBox(height: 16),
+                        ],
+                        TextFormField(
+                          controller: _identity,
+                          onChanged: (_) => _usernameEdited = true,
+                          enabled:
+                              !_controller.loading &&
+                              !login.loggingOut &&
+                              !unsupported,
+                          autofillHints: const [AutofillHints.username],
+                          decoration: const InputDecoration(
+                            labelText: 'Usuario',
+                            prefixIcon: Icon(Icons.person_outline),
+                          ),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                              ? 'Introduce tu usuario.'
+                              : null,
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: _password,
+                          enabled:
+                              !_controller.loading &&
+                              !login.loggingOut &&
+                              !unsupported,
+                          obscureText: true,
+                          autofillHints: const [AutofillHints.password],
+                          decoration: const InputDecoration(
+                            labelText: 'Contraseña',
+                            prefixIcon: Icon(Icons.lock_outline),
+                          ),
+                          validator: (value) => value == null || value.isEmpty
+                              ? 'Introduce tu contraseña.'
+                              : null,
+                          onFieldSubmitted: (_) => _login(),
+                        ),
+                        if (_controller.error != null) ...[
                           const SizedBox(height: 16),
                           Text(
-                            'Iniciar sesión',
-                            style: Theme.of(context).textTheme.headlineSmall,
-                          ),
-                          const SizedBox(height: 24),
-                          if (unsupported) ...[
-                            const Text(
-                              'Inicio de sesión no disponible en esta plataforma.',
-                              key: Key('unsupported-platform-message'),
+                            _controller.error!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
                             ),
-                            const SizedBox(height: 16),
-                          ],
-                          TextFormField(
-                            controller: _identity,
-                            onChanged: (_) => _usernameEdited = true,
-                            enabled: !_controller.loading &&
-                                !login.loggingOut &&
-                                !unsupported,
-                            autofillHints: const [AutofillHints.username],
-                            decoration: const InputDecoration(
-                              labelText: 'Usuario',
-                            ),
-                            validator: (value) =>
-                                value == null || value.trim().isEmpty
-                                ? 'Introduce tu usuario.'
-                                : null,
-                          ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _password,
-                            enabled: !_controller.loading &&
-                                !login.loggingOut &&
-                                !unsupported,
-                            obscureText: true,
-                            autofillHints: const [AutofillHints.password],
-                            decoration: const InputDecoration(
-                              labelText: 'Contraseña',
-                            ),
-                            validator: (value) => value == null || value.isEmpty
-                                ? 'Introduce tu contraseña.'
-                                : null,
-                            onFieldSubmitted: (_) => _login(),
-                          ),
-                          if (_controller.error != null) ...[
-                            const SizedBox(height: 16),
-                            Text(
-                              _controller.error!,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                              semanticsLabel: _controller.error,
-                            ),
-                          ],
-                          const SizedBox(height: 24),
-                          FilledButton(
-                            onPressed: _controller.loading ||
-                                    login.loggingOut ||
-                                    unsupported
-                                ? null
-                                : _login,
-                            child: Text(
-                              login.loggingOut
-                                  ? 'Cerrando sesión…'
-                                  : _controller.loading
-                                  ? 'Iniciando sesión…'
-                                  : 'Entrar',
-                            ),
+                            semanticsLabel: _controller.error,
                           ),
                         ],
-                      ),
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed:
+                              _controller.loading ||
+                                  login.loggingOut ||
+                                  unsupported
+                              ? null
+                              : _login,
+                          child: Text(
+                            login.loggingOut
+                                ? 'Cerrando sesión…'
+                                : _controller.loading
+                                ? 'Iniciando sesión…'
+                                : 'Entrar',
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -207,17 +197,28 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           return SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: wide
-                  ? IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(child: identity),
-                          Expanded(child: form),
-                        ],
-                      ),
-                    )
-                  : Column(children: [identity, form]),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1080),
+                    child: Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: wide
+                          ? IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: identity),
+                                  Expanded(child: form),
+                                ],
+                              ),
+                            )
+                          : Column(children: [identity, form]),
+                    ),
+                  ),
+                ),
+              ),
             ),
           );
         },
@@ -242,18 +243,18 @@ class _IdentityPanel extends StatelessWidget {
           padding: const EdgeInsets.all(32),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 'Control',
-                style: Theme.of(context).textTheme.headlineMedium
+                style: Theme.of(context).textTheme.headlineLarge
                     ?.copyWith(color: Colors.white),
               ),
               const SizedBox(height: 12),
               Text(
                 'Cada detalle en su lugar. Accede para continuar.',
-                style: Theme.of(context).textTheme.titleMedium
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyLarge
                     ?.copyWith(color: Colors.white),
               ),
               const SizedBox(height: 24),
@@ -288,7 +289,7 @@ class _BlockMosaicState extends State<_BlockMosaic> {
       ...List.filled(whiteCount, _colors[0]),
       ...List.generate(
         count - whiteCount,
-        (_) => _colors[1 + _random.nextInt(3)],
+        (_) => _colors[1 + _random.nextInt(_colors.length - 1)],
       ),
     ]..shuffle(_random);
   }
@@ -304,7 +305,9 @@ class _BlockMosaicState extends State<_BlockMosaic> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
     if (_reduceMotion != reduceMotion) {
       _reduceMotion = reduceMotion;
       if (reduceMotion) {

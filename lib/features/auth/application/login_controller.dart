@@ -232,7 +232,7 @@ class LoginController extends Notifier<LoginState> {
       if (!_disposed) {
         state = LoginState(
           error: teardownFailed
-              ? 'No se pudo completar la limpieza de sesión. Inténtalo de nuevo.'
+              ? 'No se pudo cerrar la sesión por completo. Inténtalo de nuevo.'
               : null,
         );
       }

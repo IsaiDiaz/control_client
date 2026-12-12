@@ -10,6 +10,7 @@ import '../application/navigation_catalog.dart';
 import '../../account/presentation/identity_dialog.dart';
 import 'work_in_progress_page.dart';
 import 'session_page.dart';
+import 'access_recovery.dart';
 
 typedef AdminPageBuilder = Widget Function({
   required SessionKey session,
@@ -127,10 +128,11 @@ class _AccessPageState extends ConsumerState<AccessPage> {
               return IdentityDialog(
                 controller: ref.read(accountProvider(widget.session)),
                 user: current.user,
-                roleDescription: membership == null ||
+                roleDescription:
+                    membership == null ||
                         membership.getStringValue('rol').isEmpty
                     ? '${current.principalRole.getStringValue('nombre_rol')} (principal${membership == null ? '' : ', heredado'})'
-                    : '${current.role.getStringValue('nombre_rol')} (membresía)',
+                    : '${current.role.getStringValue('nombre_rol')} (del proyecto)',
                 onLogout: widget.onLogout,
                 rememberUsername: widget.rememberUsername,
                 onSaved: (changed) {
@@ -161,13 +163,20 @@ class _AccessPageState extends ConsumerState<AccessPage> {
       }
       setState(() => _activePermission = route.permission);
     }
+
     final adminPage = snapshot != null && admin
         ? widget.adminPageBuilder(
             session: widget.session,
             onLogout: widget.onLogout,
-            operationRoutes: authorizedRoutes(operationRoutes, snapshot.permissionCodes),
+            operationRoutes: authorizedRoutes(
+              operationRoutes,
+              snapshot.permissionCodes,
+            ),
             adminPermissions: {
-              for (final route in authorizedRoutes(adminRoutes, snapshot.permissionCodes))
+              for (final route in authorizedRoutes(
+                adminRoutes,
+                snapshot.permissionCodes,
+              ))
                 route.permission,
             },
             onNavigate: navigate,
@@ -179,7 +188,7 @@ class _AccessPageState extends ConsumerState<AccessPage> {
         if (adminPage != null)
           Positioned.fill(
             child: Offstage(
-               offstage: _activePermission != null,
+              offstage: _activePermission != null,
               child: ExcludeFocus(
                 excluding: blocked,
                 child: AbsorbPointer(absorbing: blocked, child: adminPage),
@@ -188,70 +197,48 @@ class _AccessPageState extends ConsumerState<AccessPage> {
           ),
         Positioned.fill(
           child: _activePermission != null
-                ? WorkInProgressPage(
-                   title: operationRoutes
-                       .firstWhere(
-                         (route) => route.permission == _activePermission,
-                       )
-                       .title,
-                   session: widget.session,
-                   permission: _activePermission!,
-                   routes: routes,
-                   onNavigate: navigate,
-                   onProfile: profile,
-                   onLogout: widget.onLogout,
-                 )
-               : !access.known && snapshot == null
-               ? Center(
-                   child: Column(
-                     mainAxisSize: MainAxisSize.min,
-                     children: [
-                       if (access.error == null) const MosaicLoader(),
-                       if (access.error != null) ...[
-                         Text(access.error!),
-                         TextButton(
-                           onPressed: controller.resync,
-                           child: const Text('Reintentar'),
-                         ),
-                         TextButton(
-                           onPressed: widget.onLogout,
-                           child: const Text('Cerrar sesión'),
-                         ),
-                       ],
-                     ],
-                   ),
-                 )
-               : blocked && !admin
-               ? Center(
-                   child: Column(
-                     mainAxisSize: MainAxisSize.min,
-                     children: [
-                       const Text(
-                         'No se pudo confirmar el acceso a esta plataforma. Reintenta o cierra sesión.',
-                         textAlign: TextAlign.center,
-                       ),
-                       TextButton(
-                         onPressed: controller.resync,
-                         child: const Text('Reintentar'),
-                       ),
-                       TextButton(
-                         onPressed: widget.onLogout,
-                         child: const Text('Cerrar sesión'),
-                       ),
-                     ],
-                   ),
-                 )
-               : snapshot == null
-               ? const Center(child: MosaicLoader())
-               : ExcludeFocus(
+              ? WorkInProgressPage(
+                  title: operationRoutes
+                      .firstWhere(
+                        (route) => route.permission == _activePermission,
+                      )
+                      .title,
+                  session: widget.session,
+                  permission: _activePermission!,
+                  routes: routes,
+                  onNavigate: navigate,
+                  onProfile: profile,
+                  onLogout: widget.onLogout,
+                )
+              : !access.known && snapshot == null
+              ? access.error == null
+                    ? const Center(child: MosaicLoader())
+                    : AccessRecovery(
+                        message: access.error!,
+                        retry: controller.resync,
+                        logout: widget.onLogout,
+                      )
+              : blocked && !admin
+              ? AccessRecovery(
+                  message: 'No se pudo confirmar el acceso a esta plataforma. Reintenta o cierra sesión.',
+                  retry: controller.resync,
+                  logout: widget.onLogout,
+                )
+              : snapshot == null
+              ? const Center(child: MosaicLoader())
+              : ExcludeFocus(
                   excluding: blocked,
                   child: AbsorbPointer(
                     absorbing: blocked,
-                       child: admin &&
-                               access.principalAdministrator != false &&
-                               adminRoutes.any((route) =>
-                                    snapshot.permissionCodes.contains(route.permission))
-                           ? const SizedBox.shrink()
+                    child:
+                        admin &&
+                            access.principalAdministrator != false &&
+                            adminRoutes.any(
+                              (route) => snapshot.permissionCodes.contains(
+                                route.permission,
+                              ),
+                            )
+                        ? const SizedBox.shrink()
                         : SessionPage(
                             user: snapshot.user,
                             accountOnly: snapshot.accountOnly,
@@ -268,9 +255,11 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                             role: snapshot.role.getStringValue('nombre_rol'),
                             roleDescription: snapshot.membership == null
                                 ? 'principal'
-                                : snapshot.membership!.getStringValue('rol').isEmpty
+                                : snapshot.membership!
+                                      .getStringValue('rol')
+                                      .isEmpty
                                 ? 'heredado'
-                                : 'membresía',
+                                : 'del proyecto',
                             permissions: access.known && !snapshot.accountOnly
                                 ? snapshot.permissions
                                 : null,
@@ -283,19 +272,19 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                 ),
         ),
         if (snapshot != null &&
-            (access.refreshing || access.error != null || blocked && !access.known))
+            (access.refreshing ||
+                access.error != null ||
+                blocked && !access.known))
           Positioned(
             top: 8,
             right: 8,
-            child: Material(
-              elevation: 3,
-              borderRadius: BorderRadius.circular(8),
+            child: Card(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
+                    horizontal: 16,
+                    vertical: 12,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -315,8 +304,6 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                               liveRegion: true,
                               child: Text(
                                 access.error ?? 'Verificando acceso…',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ),
@@ -324,6 +311,7 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                       ),
                       if (blocked)
                         Wrap(
+                          runSpacing: 16,
                           alignment: WrapAlignment.end,
                           children: [
                             TextButton(

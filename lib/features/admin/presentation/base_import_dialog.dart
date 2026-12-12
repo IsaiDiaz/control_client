@@ -15,7 +15,11 @@ class BaseImportDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(
-      failed ? 'No se pudo importar la BASE' : 'Resultado de importación',
+      failed ? 'Revisar importación de BASE' : 'Resultado de importación',
+      style: failed
+          ? Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(color: Theme.of(context).colorScheme.error)
+          : null,
     ),
     content: ConstrainedBox(
       constraints: BoxConstraints(
@@ -26,8 +30,14 @@ class BaseImportDialog extends StatelessWidget {
         child: ListView.builder(
           shrinkWrap: true,
           itemCount: details.length + 1,
-          itemBuilder: (_, index) => Text(
-            index == 0 ? summary : details[index - 1],
+          itemBuilder: (_, index) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              index == 0 ? summary : details[index - 1],
+              style: index == 0
+                  ? Theme.of(context).textTheme.titleMedium
+                  : null,
+            ),
           ),
         ),
       ),

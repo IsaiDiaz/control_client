@@ -26,10 +26,40 @@ class _HealthPageState extends State<HealthPage> {
           if (snapshot.connectionState != ConnectionState.done) {
             return const MosaicLoader();
           }
-          if (snapshot.hasError) {
-            return const Text('No se pudo consultar el estado del servidor.');
-          }
-          return Text(snapshot.data!);
+          final theme = Theme.of(context);
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 16,
+                    children: [
+                      Icon(
+                        snapshot.hasError
+                            ? Icons.cloud_off_outlined
+                            : Icons.cloud_done_outlined,
+                        size: 40,
+                        color: snapshot.hasError
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.primary,
+                      ),
+                      Text(
+                        snapshot.hasError
+                            ? 'No se pudo consultar el estado del servidor. Comprueba la conexión.'
+                            : 'Servidor disponible.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
         },
       ),
     ),

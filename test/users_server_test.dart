@@ -104,7 +104,7 @@ void main() {
       final state = container.read(usersProvider(session));
       expect(state.users, isEmpty);
       expect(state.total, isNull);
-      expect(state.error, contains('servidor rechazó la búsqueda'));
+      expect(state.error, 'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.');
     },
   );
 

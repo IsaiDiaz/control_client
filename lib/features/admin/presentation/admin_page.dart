@@ -9,14 +9,16 @@ import '../../account/presentation/identity_dialog.dart';
 import '../../access/presentation/navigation_menu.dart';
 import '../../access/application/navigation_catalog.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
-import '../../../shared/widgets/mosaic_mark.dart';
+import 'workspace_header.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
 
 import '../application/admin_controller.dart';
+import '../application/base_import_messages.dart';
 import '../application/users_controller.dart';
 import '../data/base_import_service.dart';
 import '../data/project_service.dart';
 import 'base_import_dialog.dart';
+import 'inline_notice.dart';
 import 'users_page.dart';
 import 'users_picker_dialog.dart';
 
@@ -33,7 +35,7 @@ class AdminPage extends ConsumerStatefulWidget {
   });
 
   final Future<XFile?> Function({required List<XTypeGroup> acceptedTypeGroups})
-      pickFile;
+  pickFile;
   final SessionKey session;
   final VoidCallback onLogout;
   final List<NavigationRoute> operationRoutes;
@@ -58,7 +60,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   void initState() {
     super.initState();
-    _users = !widget.adminPermissions.contains('PANTALLA_PROYECTOS') &&
+    _users =
+        !widget.adminPermissions.contains('PANTALLA_PROYECTOS') &&
         widget.adminPermissions.contains('PANTALLA_USUARIOS');
     _visitedUsers = _users;
     Future.microtask(() {
@@ -104,9 +107,11 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                   user: user,
                   roleDescription: access.snapshot!.membership == null
                       ? '${access.snapshot!.principalRole.getStringValue('nombre_rol')} (principal)'
-                      : access.snapshot!.membership!.getStringValue('rol').isEmpty
+                      : access.snapshot!.membership!
+                            .getStringValue('rol')
+                            .isEmpty
                       ? '${access.snapshot!.principalRole.getStringValue('nombre_rol')} (heredado)'
-                      : '${access.snapshot!.role.getStringValue('nombre_rol')} (membresía)',
+                      : '${access.snapshot!.role.getStringValue('nombre_rol')} (del proyecto)',
                   onLogout: widget.onLogout,
                   rememberUsername: widget.rememberUsername,
                   onSaved: (changed) {
@@ -136,7 +141,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             ...authorizedRoutes(adminRoutes, widget.adminPermissions),
             ...widget.operationRoutes,
           ],
-          selectedPermission: _users ? 'PANTALLA_USUARIOS' : 'PANTALLA_PROYECTOS',
+          selectedPermission: _users
+              ? 'PANTALLA_USUARIOS'
+              : 'PANTALLA_PROYECTOS',
           onSelected: (route) {
             if (route.permission == 'PANTALLA_PROYECTOS' ||
                 route.permission == 'PANTALLA_USUARIOS') {
@@ -150,122 +157,85 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           },
         ),
       ),
-        body: widget.adminPermissions.isEmpty
-            ? const Center(child: Text('No hay pantallas permitidas para este rol.'))
-            : IndexedStack(
-        index: _users ? 1 : 0,
-        children: [
-          SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1720),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        key: const Key('projects-header'),
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: colors.primary,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
+      body: widget.adminPermissions.isEmpty
+          ? const Center(
+              child: Text('No hay pantallas permitidas para este rol.'),
+            )
+          : IndexedStack(
+              index: _users ? 1 : 0,
+              children: [
+                SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1360),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const MosaicMark(size: 56),
-                            const SizedBox(width: 20),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'CONTROL / PROYECTOS',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelMedium
-                                        ?.copyWith(
-                                          color: colors.onPrimary,
-                                          letterSpacing: 2,
-                                        ),
-                                  ),
-                                  Text(
-                                    'Proyectos',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineMedium
-                                        ?.copyWith(color: colors.onPrimary),
-                                  ),
-                                ],
-                              ),
+                            const WorkspaceHeader(
+                              'Proyectos',
+                              key: Key('projects-header'),
+                            ),
+                            const SizedBox(height: 16),
+                            if (controller.loading)
+                              const Center(child: MosaicLoader()),
+                            InlineNotice(
+                              controller.error,
+                              error: true,
+                              padding: 16,
+                            ),
+                            InlineNotice(controller.message, padding: 16),
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final wide =
+                                    constraints.maxWidth >=
+                                    800 *
+                                        MediaQuery.textScalerOf(context)
+                                            .scale(16) /
+                                        16;
+                                final list = _projectList(wide);
+                                final editor = _editor();
+                                return wide
+                                    ? Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(child: list),
+                                          const SizedBox(width: 24),
+                                          Expanded(child: editor),
+                                        ],
+                                      )
+                                    : Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          list,
+                                          const SizedBox(height: 24),
+                                          editor,
+                                        ],
+                                      );
+                              },
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      if (controller.loading)
-                        const Center(child: MosaicLoader()),
-                      if (controller.error != null)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              controller.error!,
-                              style: TextStyle(color: colors.error),
-                            ),
-                          ),
-                        ),
-                      if (controller.message != null)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(controller.message!),
-                          ),
-                        ),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final list = _projectList();
-                          final editor = _editor();
-                          return constraints.maxWidth >= 800
-                              ? Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(child: list),
-                                    const SizedBox(width: 24),
-                                    Expanded(child: editor),
-                                  ],
-                                )
-                              : Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    list,
-                                    const SizedBox(height: 24),
-                                    editor,
-                                  ],
-                                );
-                        },
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+                if (_visitedUsers &&
+                    widget.adminPermissions.contains('PANTALLA_USUARIOS'))
+                  UsersPage(
+                    session: widget.session,
+                    onImportProgress: (active) =>
+                        setState(() => _uploadingUsers = active),
+                    onLogout: widget.onLogout,
+                    rememberUsername: widget.rememberUsername,
+                  )
+                else
+                  const SizedBox.shrink(),
+              ],
             ),
-          ),
-          if (_visitedUsers && widget.adminPermissions.contains('PANTALLA_USUARIOS'))
-            UsersPage(
-              session: widget.session,
-              onImportProgress: (active) =>
-                  setState(() => _uploadingUsers = active),
-              onLogout: widget.onLogout,
-              rememberUsername: widget.rememberUsername,
-            )
-          else
-            const SizedBox.shrink(),
-        ],
-      ),
     );
     return MosaicOverlay(
       active: _users ? _uploadingUsers : controller.saving,
@@ -274,7 +244,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     );
   }
 
-  Widget _projectList() => Card(
+  Widget _projectList(bool wide) => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -283,7 +253,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             spacing: 8,
-            runSpacing: 8,
+            runSpacing: 16,
             children: [
               TextButton.icon(
                 onPressed: _projectBusy ? null : _controller.reload,
@@ -291,91 +261,164 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 label: const Text('Recargar'),
               ),
               TextButton.icon(
-                onPressed: _projectBusy
-                    ? null
-                    : () => _controller.select(null),
+                onPressed: _projectBusy ? null : () => _controller.select(null),
                 icon: const Icon(Icons.add),
                 label: const Text('Nuevo proyecto'),
               ),
             ],
           ),
           const Divider(),
-          if (_controller.selectedId != null)
-            Wrap(
-              spacing: 8,
-              runSpacing: 16,
-              children: [
-                FilledButton.icon(
-                  onPressed: _projectBusy
-                      ? null
-                      : () => _importBase('cargar'),
-                  icon: const Icon(Icons.upload_file),
-                  label: const Text('Cargar BASE'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _projectBusy
-                      ? null
-                      : () => _importBase('agregar'),
-                  icon: const Icon(Icons.playlist_add),
-                  label: const Text('Agregar butacas'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _projectBusy
-                      ? null
-                      : () => _importBase('completar_recintos'),
-                  icon: const Icon(Icons.add_location_alt_outlined),
-                  label: const Text('Completar recintos'),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Theme.of(context).colorScheme.error,
-                    side: BorderSide(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                  onPressed: _projectBusy
-                      ? null
-                      : _confirmProjectReset,
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('Reiniciar proyecto'),
-                ),
-              ],
-            ),
-          if (_controller.selectedId != null) const Divider(),
+          _projectActions(),
           if (_controller.projects.isEmpty && !_controller.loading)
             const Padding(
               padding: EdgeInsets.all(16),
               child: Text('No hay proyectos disponibles. Crea el primero.'),
             ),
-          for (final project in _controller.projects)
-            ListTile(
-              key: ValueKey(project.id),
-              enabled: !_projectBusy,
-              selected: project.id == _controller.selectedId,
-              selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
-              leading: Icon(
-                project.id == _controller.selectedId
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_off,
-              ),
-              title: Text(project.getStringValue('nombre_proyecto')),
-              subtitle: Text(
-                '${project.getIntValue('cantidad_impresora')} impresoras · '
-                '${project.getIntValue('cantidad_laptops')} laptops',
-              ),
-              trailing: IconButton(
-                tooltip: 'Agregar usuarios al proyecto',
-                icon: const Icon(Icons.group_add_outlined),
-                onPressed: _projectBusy
-                    ? null
-                    : () => _addProjectUsers(project.id),
-              ),
-              onTap: () => _controller.select(project),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: (MediaQuery.sizeOf(context).height * (wide ? .55 : .3))
+                  .clamp(220, 640),
             ),
+            child: SingleChildScrollView(
+              primary: false,
+              child: Column(
+                children: [
+                  for (final project in _controller.projects)
+                    ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      key: ValueKey(project.id),
+                      enabled: !_projectBusy,
+                      selected: project.id == _controller.selectedId,
+                      selectedTileColor: Theme.of(context)
+                          .colorScheme
+                          .primaryContainer,
+                      leading: Icon(
+                        project.id == _controller.selectedId
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_off,
+                      ),
+                      title: Text(project.getStringValue('nombre_proyecto')),
+                      subtitle: Text(
+                        '${project.getIntValue('cantidad_impresora')} impresoras · '
+                        '${project.getIntValue('cantidad_laptops')} laptops',
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'Agregar usuarios al proyecto',
+                        icon: const Icon(Icons.group_add_outlined),
+                        onPressed: _projectBusy
+                            ? null
+                            : () => _addProjectUsers(project.id),
+                      ),
+                      onTap: () => _controller.select(project),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     ),
   );
+
+  Widget _projectActions() {
+    final projectId = _controller.selectedId;
+    final visible = projectId != null;
+    VoidCallback? guarded(VoidCallback action) {
+      if (_projectBusy) return null;
+      return () {
+        if (visible && _controller.selectedId == projectId) action();
+      };
+    }
+
+    final actions = Column(
+      // Drop any in-flight gesture when the target changes, not the animation.
+      key: ValueKey(('actions', projectId)),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FilledButton.icon(
+          onPressed: guarded(() => _importBase('cargar')),
+          icon: const Icon(Icons.upload_file),
+          label: const Text('Cargar BASE'),
+        ),
+        const SizedBox(height: 16),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final add = OutlinedButton.icon(
+              onPressed: guarded(() => _importBase('agregar')),
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('Agregar butacas'),
+            );
+            final complete = OutlinedButton.icon(
+              onPressed: guarded(() => _importBase('completar_recintos')),
+              icon: const Icon(Icons.add_location_alt_outlined),
+              label: const Text('Completar recintos'),
+            );
+            if (scale >= 1.5 || constraints.maxWidth < 432 * scale) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 16,
+                children: [add, complete],
+              );
+            }
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: [
+                  Expanded(child: add),
+                  Expanded(child: complete),
+                ],
+              ),
+            );
+          },
+        ),
+        const Divider(height: 32),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+            side: BorderSide(color: Theme.of(context).colorScheme.error),
+          ),
+          onPressed: guarded(_confirmProjectReset),
+          icon: const Icon(Icons.delete_outline),
+          label: const Text('Reiniciar proyecto'),
+        ),
+        const Divider(),
+      ],
+    );
+    if (MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context)) {
+      return visible ? actions : const SizedBox.shrink();
+    }
+    return AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeInOut,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: visible ? 1.0 : 0.0),
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+        child: ExcludeFocus(
+          excluding: !visible,
+          child: ExcludeSemantics(
+            excluding: !visible,
+            child: IgnorePointer(ignoring: !visible, child: actions),
+          ),
+        ),
+        builder: (context, height, child) => height == 0 && !visible
+            ? const SizedBox.shrink()
+            : ClipRect(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  heightFactor: height,
+                  child: child,
+                ),
+              ),
+      ),
+    );
+  }
 
   Future<void> _addProjectUsers(String projectId) async {
     final users = ref.read(usersProvider(widget.session).notifier);
@@ -391,7 +434,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           targetProjectId: projectId,
           canAct: () =>
               mounted &&
-              ref.read(accessProvider(widget.session)).allows(
+              ref
+                  .read(accessProvider(widget.session))
+                  .allows(
                     ref.read(platformProvider),
                     widget.session.admittedAdmin,
                   ) &&
@@ -513,7 +558,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('El archivo supera el límite permitido.'),
+            content: Text('El archivo supera el límite de 100 MB.'),
           ),
         );
       }
@@ -522,7 +567,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     if (!mounted || _controller.selectedId != projectId) return null;
     final project = _controller.projects.where((item) => item.id == projectId);
     final projectName = project.isEmpty
-        ? 'proyecto $projectId'
+        ? 'el proyecto seleccionado'
         : project.first.getStringValue('nombre_proyecto');
     final (title, content) = switch (mode) {
       'cargar' => (
@@ -589,15 +634,14 @@ class _AdminPageState extends ConsumerState<AdminPage> {
         context: context,
         builder: (_) => BaseImportDialog(
           failed: true,
-          summary: failure.message,
+          summary: baseFailureMessage(failure),
           details: details,
         ),
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No se pudo importar la BASE.')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text(baseUnconfirmed)));
       }
     } finally {
       if (mounted) setState(() => _importingBase = false);
@@ -622,9 +666,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             children: [
               Text(
                 'Se eliminarán los bloques, eventos, butacas, casos especiales, '
-                'comentarios, observaciones, membresías y mensajes de este proyecto. '
+                'comentarios, observaciones, asignaciones de usuarios y mensajes de este proyecto. '
                 'Se conservarán el proyecto y su configuración, las cuentas, los catálogos compartidos y los archivos. '
-                'Esta acción no se puede deshacer. '
+                '\n\nEsta acción no se puede deshacer. '
                 'Para confirmar, escribe exactamente: $projectName',
               ),
               const SizedBox(height: 16),

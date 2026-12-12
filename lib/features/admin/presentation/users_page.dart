@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pocketbase/pocketbase.dart';
 
-import '../../../shared/widgets/mosaic_mark.dart';
+import 'workspace_header.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
+import '../../../shared/widgets/account_field_grid.dart';
 import '../../../core/app_providers.dart';
 import '../../account/application/account_controller.dart';
 import '../../account/presentation/own_password_dialog.dart';
@@ -18,12 +19,11 @@ import '../data/users_export_service.dart';
 import '../data/users_import_service.dart';
 import '../../../core/app_platform.dart';
 import 'users_directory.dart';
+import 'inline_notice.dart';
 import 'user_memberships_summary.dart';
 import 'users_summary.dart';
 import 'create_user_dialog.dart';
 import 'import_result_dialog.dart';
-
-const _tagStyle = ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder()));
 
 class UsersPage extends ConsumerStatefulWidget {
   const UsersPage({
@@ -70,7 +70,11 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     super.dispose();
   }
 
-  Future<bool> confirm(String title, String text) async =>
+  Future<bool> confirm(
+    String title,
+    String text, {
+    bool destructive = false,
+  }) async =>
       await showConfirmationDialog(
             context: context,
             title: title,
@@ -78,6 +82,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             cancelLabel: 'Cancelar',
             confirmLabel: 'Confirmar',
             confirmEnabled: _canAct,
+            destructive: destructive,
           ) ==
           true &&
       _canAct;
@@ -104,29 +109,22 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _header(),
+                      const WorkspaceHeader(
+                        'Usuarios',
+                        key: Key('users-header'),
+                      ),
                       const SizedBox(height: 16),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: _toolbar(state),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       UsersSummary(state: state),
-                      const SizedBox(height: 16),
-                      _searchField(),
                       const SizedBox(height: 12),
-                      _toolbar(state),
-                      const SizedBox(height: 12),
-                      if (state.error != null)
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            state.error!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        ),
-                      if (state.message != null)
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(state.message!),
-                        ),
+                      InlineNotice(state.error, error: true),
+                      InlineNotice(state.message),
                       const SizedBox(height: 12),
                       SizedBox(
                         height: height,
@@ -134,6 +132,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                           state: state,
                           showLoader: !_excel.progressOpen,
                           onGroup: controller.showGroup,
+                          onSort: controller.sortBy,
                           onSelect: _selectUser,
                           onOpen: _openUser,
                         ),
@@ -225,41 +224,6 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     child: Text(title, style: Theme.of(context).textTheme.titleMedium),
   );
 
-  Widget _header() {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      key: const Key('users-header'),
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: colors.primary,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          const MosaicMark(size: 56),
-          const SizedBox(width: 20),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'CONTROL / DIRECTORIO',
-                  style: Theme.of(context).textTheme.labelMedium
-                      ?.copyWith(color: colors.onPrimary, letterSpacing: 2),
-                ),
-                Text(
-                  'Usuarios',
-                  style: Theme.of(context).textTheme.headlineMedium
-                      ?.copyWith(color: colors.onPrimary),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _searchField() => TextField(
     key: const Key('users-search'),
     controller: _search,
@@ -275,37 +239,42 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     setState(() {});
   }
 
-  Future<bool?> _askImportRetry(UsersExcelException error, bool retryable) =>
-      showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          elevation: 0,
-          shape: Theme.of(context).cardTheme.shape,
-          scrollable: true,
-          title: const Text('Importar Excel'),
-          content: Text(
-            '${importErrorMessage(error)}\n\n'
-            'Puedes recuperar el intento desde Importar Excel mientras esta pantalla siga abierta. '
-            'Al cerrar la pantalla se perderán la clave y el archivo en memoria; consulta el resultado antes de iniciar otro intento.',
+  Future<bool?> _askImportRetry(
+    UsersExcelException error,
+    bool retryable,
+  ) => showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      elevation: 0,
+      shape: Theme.of(context).cardTheme.shape,
+      scrollable: true,
+      title: const Text('Importar Excel'),
+      content: Text(
+        _excel.importUncertain
+            ? '${importErrorMessage(error)}\n\n'
+                  '${retryable ? 'Usa «Recuperar importación» para continuar con el mismo archivo. ' : ''}'
+                  'Si cierras esta pantalla, no podrás recuperar este intento. '
+                  'No inicies otra importación sin comprobar el resultado.'
+            : importErrorMessage(error),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(
+            'Cerrar',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(
-                'Cerrar',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-            if (retryable)
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Reintentar'),
-              ),
-          ],
         ),
-      );
+        if (retryable)
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reintentar'),
+          ),
+      ],
+    ),
+  );
 
   Future<void> _import() async {
     final platform = ref.read(platformProvider);
@@ -348,8 +317,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     if (!mounted) return;
     if (!await confirm(
       'Importar Excel',
-      'Se crearán cuentas reales con contraseña inicial igual al C.I. '
-          'Los usuarios son globales y no se asignan a ningún proyecto. '
+      'Se crearán cuentas con el CI como contraseña inicial. '
+          'No se asignarán a ningún proyecto automáticamente. '
           '¿Importar?',
     )) {
       return;
@@ -510,124 +479,174 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     }
   }
 
-  Widget _toolbar(UsersState state) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      SizedBox(
-        width: 260,
-        child: DropdownButtonFormField<String>(
-          key: const Key('directory-project'),
-          isExpanded: true,
-          initialValue: state.projectFilter ?? '',
-          decoration: const InputDecoration(labelText: 'Proyecto'),
-          items: [
-            const DropdownMenuItem(
-              value: allUsersFilter,
-              child: Text('Todos los usuarios'),
-            ),
-            if (state.projectFilter == null)
-              const DropdownMenuItem(
-                value: '',
-                child: Text('Elige un proyecto'),
-              ),
-            for (final p in state.projects)
-              DropdownMenuItem(
-                value: p.id,
-                child: Row(
-                  children: [
-                    if (p.id == state.projectFilter)
-                      const Icon(
-                        Icons.star,
-                        semanticLabel: 'Proyecto seleccionado',
-                        size: 18,
-                      ),
-                    if (p.id == state.projectFilter) const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        p.getStringValue('nombre_proyecto'),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-          onChanged: state.busy
-              ? null
-              : (v) {
-                  if (v == null || v.isEmpty) return;
-                  controller.filterProject(v);
-                },
+  Widget _toolbar(UsersState state) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final platform = ref.watch(platformProvider);
+    final excelEnabled =
+        !state.busy &&
+        !_excel.busy &&
+        _canAct &&
+        platform != AppPlatform.unsupported;
+    final excelStyle =
+        OutlinedButton.styleFrom(
+          foregroundColor: primary,
+          backgroundColor: Colors.white,
+        ).copyWith(
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? null
+                : BorderSide(color: primary),
+          ),
+        );
+    final selector = DropdownButtonFormField<String>(
+      key: const Key('directory-project'),
+      isExpanded: true,
+      initialValue: state.projectFilter ?? '',
+      decoration: const InputDecoration(labelText: 'Proyecto'),
+      items: [
+        const DropdownMenuItem(
+          value: allUsersFilter,
+          child: Text('Todos los usuarios'),
         ),
-      ),
-      OutlinedButton.icon(
-        style: _tagStyle,
-        onPressed: state.busy || !state.catalogsReady || !_canAct
-            ? null
-            : () => showDialog<void>(
-                context: context,
-                builder: (_) => UncontrolledProviderScope(
-                  container: ProviderScope.containerOf(context),
-                  child: CreateUserDialog(
-                    session: widget.session,
-                    canAct: () => _canAct,
+        if (state.projectFilter == null)
+          const DropdownMenuItem(value: '', child: Text('Elige un proyecto')),
+        for (final p in state.projects)
+          DropdownMenuItem(
+            value: p.id,
+            child: Row(
+              children: [
+                if (p.id == state.projectFilter)
+                  const Icon(
+                    Icons.star,
+                    semanticLabel: 'Proyecto seleccionado',
+                    size: 18,
+                  ),
+                if (p.id == state.projectFilter) const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    p.getStringValue('nombre_proyecto'),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ),
-        icon: const Icon(Icons.person_add_alt_1_outlined),
-        label: const Text('Crear usuario'),
-      ),
-      Tooltip(
-        message: ref.watch(platformProvider) == AppPlatform.unsupported
-            ? 'No disponible en esta plataforma'
-            : 'Importar usuarios desde Excel',
-        child: OutlinedButton.icon(
-          style: _tagStyle,
-          onPressed:
-              !_canAct ||
-                  state.busy ||
-                  _excel.busy ||
-                  ref.watch(platformProvider) == AppPlatform.unsupported
-              ? null
-              : _import,
-          icon: const Icon(Icons.upload_file_outlined),
-          label: Text(
-            _excel.pendingImport == null
-                ? 'Importar Excel'
-                : 'Recuperar importación',
+              ],
+            ),
           ),
+      ],
+      onChanged: state.busy
+          ? null
+          : (v) {
+              if (v == null || v.isEmpty) return;
+              controller.filterProject(v);
+            },
+    );
+    final create = FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: primary,
+        foregroundColor: Colors.white,
+      ),
+      onPressed: state.busy || !state.catalogsReady || !_canAct
+          ? null
+          : () => showDialog<void>(
+              context: context,
+              builder: (_) => UncontrolledProviderScope(
+                container: ProviderScope.containerOf(context),
+                child: CreateUserDialog(
+                  session: widget.session,
+                  canAct: () => _canAct,
+                ),
+              ),
+            ),
+      icon: const Icon(Icons.person_add_alt_1_outlined),
+      label: const Text('Crear usuario'),
+    );
+    final upload = Tooltip(
+      message: platform == AppPlatform.unsupported
+          ? 'No disponible en esta plataforma'
+          : 'Importar usuarios desde Excel',
+      child: OutlinedButton.icon(
+        style: excelStyle,
+        onPressed: excelEnabled ? _import : null,
+        icon: const Icon(Icons.upload_file_outlined),
+        label: Text(
+          _excel.pendingImport == null
+              ? 'Importar Excel'
+              : 'Recuperar importación',
         ),
       ),
-      Tooltip(
-        message: switch (ref.watch(platformProvider)) {
-          AppPlatform.unsupported => 'No disponible en esta plataforma',
-          AppPlatform.androidMobile =>
-            'Guardar Excel no está disponible en Android',
-          _ => 'Exportar Excel',
-        },
-        child: OutlinedButton.icon(
-          style: _tagStyle,
-          onPressed:
-              state.busy ||
-                  _excel.busy ||
-                  !_canAct ||
-                  ref.watch(platformProvider) == AppPlatform.androidMobile ||
-                  ref.watch(platformProvider) == AppPlatform.unsupported
-              ? null
-              : () => _export(state),
-          icon: const Icon(Icons.file_download_outlined),
-          label: const Text('Exportar Excel'),
+    );
+    final download = Tooltip(
+      message: switch (platform) {
+        AppPlatform.unsupported => 'No disponible en esta plataforma',
+        AppPlatform.androidMobile =>
+          'Guardar Excel no está disponible en Android',
+        _ => 'Exportar Excel',
+      },
+      child: OutlinedButton.icon(
+        style: excelStyle,
+        onPressed: excelEnabled && platform != AppPlatform.androidMobile
+            ? () => _export(state)
+            : null,
+        icon: const Icon(Icons.file_download_outlined),
+        label: const Text('Exportar Excel'),
+      ),
+    );
+    final search = Row(
+      spacing: 8,
+      children: [
+        Expanded(child: _searchField()),
+        IconButton(
+          tooltip: 'Recargar',
+          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+          onPressed: state.busy ? null : controller.initialize,
+          icon: const Icon(Icons.refresh),
         ),
-      ),
-      OutlinedButton.icon(
-        style: _tagStyle,
-        onPressed: state.busy ? null : controller.initialize,
-        icon: const Icon(Icons.refresh),
-        label: const Text('Recargar'),
-      ),
-    ],
-  );
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+          1.0,
+          double.infinity,
+        );
+        final wide = constraints.maxWidth >= 1024 * scale;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 16,
+          children: [
+            if (wide)
+              Row(
+                spacing: 16,
+                children: [
+                  SizedBox(width: constraints.maxWidth * .35, child: selector),
+                  Expanded(child: search),
+                ],
+              )
+            else ...[
+              selector,
+              search,
+              create,
+            ],
+            if (constraints.maxWidth >= 520 * scale)
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [
+                    if (wide) Expanded(child: create),
+                    Expanded(child: upload),
+                    Expanded(child: download),
+                  ],
+                ),
+              )
+            else ...[
+              upload,
+              download,
+            ],
+          ],
+        );
+      },
+    );
+  }
 
   /// Estados de la membresía: texto además del interruptor; nulo es «no recibido».
   List<Widget> _membershipStates(UsersController c) {
@@ -697,16 +716,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (c.error != null)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              c.error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        if (c.message != null)
-          Semantics(liveRegion: true, child: Text(c.message!)),
+        InlineNotice(c.error, error: true),
+        InlineNotice(c.message),
         _section('Datos personales'),
         if (!c.editable || c.own)
           Text(
@@ -741,7 +752,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         const SizedBox(height: 20),
         Wrap(
           spacing: 8,
-          runSpacing: 8,
+          runSpacing: 16,
           children: [
             OutlinedButton.icon(
               onPressed: c.editable && !c.busy && _canAct
@@ -770,40 +781,31 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           ],
         ),
         const SizedBox(height: 20),
-        LayoutBuilder(
-          builder: (context, constraints) => Wrap(
-            spacing: 20,
-            runSpacing: 20,
-            children: [
-              for (final f in [
-                ...identityFields,
-                if (c.editable || c.own) 'carnet_identidad',
-                'nombre_usuario',
-              ])
-                SizedBox(
-                  width: constraints.maxWidth >= 620
-                      ? (constraints.maxWidth - 20) / 2
-                      : constraints.maxWidth,
-                  child: TextFormField(
-                    key: ValueKey('${c.revision}-$f'),
-                    initialValue: c.draft[f],
-                    enabled: c.editable && !c.busy,
-                    decoration: InputDecoration(
-                      labelText: const {
-                        'primer_nombre': 'Primer nombre',
-                        'segundo_nombre': 'Segundo nombre',
-                        'primer_apellido': 'Primer apellido',
-                        'segundo_apellido': 'Segundo apellido',
-                        'carnet_identidad': 'CI',
-                        'nombre_usuario': 'Nombre de usuario',
-                      }[f],
-                      errorText: c.fieldErrors[f],
-                    ),
-                    onChanged: (v) => c.editIdentity(f, v),
-                  ),
+        AccountFieldGrid(
+          children: [
+            for (final f in [
+              ...identityFields,
+              if (c.editable || c.own) 'carnet_identidad',
+              'nombre_usuario',
+            ])
+              TextFormField(
+                key: ValueKey('${c.revision}-$f'),
+                initialValue: c.draft[f],
+                enabled: c.editable && !c.busy,
+                decoration: InputDecoration(
+                  labelText: const {
+                    'primer_nombre': 'Primer nombre',
+                    'segundo_nombre': 'Segundo nombre',
+                    'primer_apellido': 'Primer apellido',
+                    'segundo_apellido': 'Segundo apellido',
+                    'carnet_identidad': 'CI',
+                    'nombre_usuario': 'Nombre de usuario',
+                  }[f],
+                  errorText: c.fieldErrors[f],
                 ),
-            ],
-          ),
+                onChanged: (v) => c.editIdentity(f, v),
+              ),
+          ],
         ),
         const SizedBox(height: 16),
         FilledButton(
@@ -853,7 +855,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           child: const Text('Guardar identidad'),
         ),
         const Divider(height: 48),
-        _section('Membresías'),
+        _section('Proyectos asignados'),
         UserMembershipsSummary(state: ref.read(usersProvider(widget.session))),
         const SizedBox(height: 24),
         DropdownButtonFormField<String>(
@@ -861,7 +863,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           initialValue: project,
           isExpanded: true,
           decoration: const InputDecoration(
-            labelText: 'Proyecto para membresía y permisos',
+            labelText: 'Proyecto para asignación y permisos',
           ),
           items: [
             for (final p in c.projects)
@@ -880,6 +882,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                       !await confirm(
                         'Cambiar proyecto',
                         'Se descartará el borrador de permisos y estados de este proyecto.',
+                        destructive: true,
                       )) {
                     if (mounted) setState(() => c.revision++);
                     return;
@@ -890,7 +893,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 },
         ),
         if (project != null && c.membership == null)
-          const Text('Sin membresía en este proyecto.'),
+          const Text('El usuario no está asignado a este proyecto.'),
         if (project != null) ...[
           const SizedBox(height: 24),
           if (c.membership != null)
@@ -899,7 +902,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             ),
           const SizedBox(height: 12),
           if (!c.catalogsReady || !c.roleValid)
-            const Text('Catálogo o rol no disponible: guardado bloqueado.'),
+            const Text(
+              'Faltan roles o permisos. Recarga la lista antes de guardar.',
+            ),
           DropdownButtonFormField<String>(
             key: ValueKey('role-${c.revision}'),
             initialValue: c.role,
@@ -923,7 +928,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                   value: c.role,
                   enabled: false,
                   child: const Text(
-                    'Rol actual no asignable; elige herencia u otro rol',
+                    'Elige el rol principal u otro rol disponible',
                   ),
                 ),
               for (final r in c.roles.where(
@@ -986,7 +991,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 : () async {
                     if (!await confirm(
                           'Desasignar de este proyecto',
-                          'Se elimina SOLO esta membresía y su rol alternativo, permisos adicionales/revocados y estados de este proyecto. La cuenta global y otros proyectos permanecen. ¿Desasignar?',
+                          'Se quitará al usuario solo de este proyecto. Perderá aquí su rol alternativo, los permisos adicionales y revocados y sus estados. Se conservarán la cuenta y los demás proyectos. ¿Desasignar?',
+                          destructive: true,
                         ) ||
                         !_canAct) {
                       return;
@@ -1004,7 +1010,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           for (final f in ['permisos_adicionales', 'permisos_revocados'])
             if (c.fieldErrors[f] != null)
               Text(
-                '$f: ${c.fieldErrors[f]}',
+                '${f == 'permisos_adicionales' ? 'Permisos adicionales' : 'Permisos revocados'}: ${c.fieldErrors[f]}',
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
           Scrollbar(
@@ -1020,7 +1026,12 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 horizontalMargin: 12,
                 columnSpacing: 16,
                 dataRowMinHeight: 56,
-                dataRowMaxHeight: 72,
+                dataRowMaxHeight:
+                    72 *
+                    (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+                      1.0,
+                      double.infinity,
+                    ),
                 columns: const [
                   DataColumn(
                     label: SizedBox(width: 190, child: Text('Permiso')),
@@ -1037,7 +1048,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                           SizedBox(
                             width: 190,
                             child: Tooltip(
-                              message: 'ID: ${permission.id}',
+                              message: [
+                                permission.getStringValue('nombre_permiso'),
+                                permission.getStringValue('codigo_permiso'),
+                              ].where((value) => value.isNotEmpty).join(' · '),
                               child: Text(
                                 permission.getStringValue('nombre_permiso'),
                                 maxLines: 2,
@@ -1116,7 +1130,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 : () async {
                     if (await confirm(
                           'Restaurar herencia',
-                          'Se limpiarán permisos adicionales y revocados. Se aplica al guardar.',
+                          'Al guardar se quitarán los permisos adicionales y revocados. Se usarán los permisos del rol.',
+                          destructive: true,
                         ) &&
                         _canAct) {
                       c.restore();
@@ -1129,7 +1144,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 c.busy || c.own || !_canAct || !c.catalogsReady || !c.roleValid
                 ? null
                 : c.saveMembership,
-            child: const Text('Guardar permisos y estados de esta membresía'),
+            child: const Text('Guardar permisos y estados del proyecto'),
           ),
         ],
       ],
@@ -1192,6 +1207,9 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
               const SizedBox(height: 16),
               input('Confirmar contraseña', confirm),
               TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
                 onPressed: saving ? null : () => _submit(reset: true),
                 child: const Text('Restablecer al CI'),
               ),

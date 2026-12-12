@@ -71,6 +71,9 @@ void main() {
     await tester.tap(find.text('Asociar a proyecto'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Inciertos: 1'), findsOneWidget);
+    expect(find.text('• Fila 2'), findsOneWidget);
+    expect(find.textContaining('journal'), findsNothing);
+    expect(find.textContaining('u1'), findsNothing);
     expect(find.textContaining('al cambiar de sesión o cerrar la aplicación'), findsOneWidget);
     expect(posts, 1);
     await tester.tap(find.text('Cerrar'));
@@ -80,7 +83,7 @@ void main() {
     final reopened = container.listen(usersProvider(session), (_, _) {});
     addTearDown(reopened.close);
     await openAndSelect();
-    expect(find.textContaining('no se volverán a enviar'), findsOneWidget);
+    expect(find.text('Asignaciones sin confirmar: 1. No se repetirán en esta sesión.'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Asociar a proyecto')).onPressed, isNull);
     final retry = await container.read(usersProvider(session).notifier)
         .assignImportedUsers(userIds: {'u1'}, projectId: 'p');

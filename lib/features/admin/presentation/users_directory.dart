@@ -42,12 +42,14 @@ class UsersDirectory extends StatefulWidget {
     required this.state,
     this.showLoader = true,
     required this.onGroup,
+    required this.onSort,
     required this.onSelect,
     required this.onOpen,
   });
   final UsersState state;
   final bool showLoader;
   final ValueChanged<int> onGroup;
+  final void Function(UsersColumn, bool) onSort;
   final ValueChanged<RecordModel> onSelect;
   final ValueChanged<RecordModel> onOpen;
 
@@ -92,8 +94,10 @@ class _UsersDirectoryState extends State<UsersDirectory> {
             ),
             const Divider(),
             Wrap(
+              alignment: WrapAlignment.end,
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 12,
+              runSpacing: 16,
               children: [
                 Text(
                   state.groupCount == 0
@@ -153,18 +157,27 @@ class _UsersDirectoryState extends State<UsersDirectory> {
   Widget _stateCell(BuildContext context, String label, bool attention) =>
       membershipStateBadge(context, label, attention);
 
-  String _projectNames(UsersState state, String userId) {
-    final assignedIds = state.projectsFor(userId).map((p) => p.id).toSet();
-    final names = state.projects
-        .where((p) => assignedIds.contains(p.id))
-        .map((p) => p.getStringValue('nombre_proyecto'))
-        .where((name) => name.isNotEmpty)
-        .toList();
-    return names.isEmpty ? '—' : names.join(', ');
+  @override
+  void didUpdateWidget(UsersDirectory oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_vertical.hasClients &&
+        (widget.state.order != oldWidget.state.order ||
+            widget.state.group != oldWidget.state.group)) {
+      _vertical.jumpTo(0);
+    }
   }
 
   Widget _table(BuildContext context) {
     final state = widget.state;
+    final duplicates = state.duplicateDocuments;
+    void sort(int index, bool ascending) {
+      if (!state.busy) widget.onSort(UsersColumn.values[index - 1], ascending);
+    }
+
+    final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+      1.0,
+      double.infinity,
+    );
     return LayoutBuilder(
       builder: (context, constraints) => Scrollbar(
         controller: _horizontal,
@@ -182,30 +195,35 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                 controller: _vertical,
                 child: DataTable(
                   key: const Key('users-table'),
+                  sortColumnIndex: state.order == null
+                      ? null
+                      : state.order!.column.index + 1,
+                  sortAscending: state.order?.ascending ?? true,
                   showCheckboxColumn: false,
                   horizontalMargin: 12,
                   columnSpacing: 20,
-                  headingRowHeight: 44,
+                  headingRowHeight: 48 * scale,
                   dataRowMinHeight: 56,
-                  dataRowMaxHeight: 100,
+                  dataRowMaxHeight: 100 * scale,
                   headingRowColor: WidgetStatePropertyAll(
                     Theme.of(context).colorScheme.primaryContainer,
                   ),
                   columns: [
                     DataColumn(label: Text('#')),
                     DataColumn(
+                      onSort: sort,
                       label: SizedBox(
-                        width: 230,
+                        width: 190 * scale,
                         child: Text('Nombre completo'),
                       ),
                     ),
-                    DataColumn(label: SizedBox(width: 160, child: Text('CI'))),
+                    DataColumn(onSort: sort, label: const Text('CI')),
+                    DataColumn(onSort: sort, label: const Text('Usuario')),
+                    DataColumn(onSort: sort, label: const Text('Rol')),
                     DataColumn(
-                      label: SizedBox(width: 130, child: Text('Usuario')),
+                      onSort: sort,
+                      label: Text(state.allUsers ? 'Proyecto' : 'Disponible'),
                     ),
-                    DataColumn(label: SizedBox(width: 150, child: Text('Rol'))),
-                    if (state.allUsers) DataColumn(label: Text('Proyecto')),
-                    if (!state.allUsers) DataColumn(label: Text('Disponible')),
                     DataColumn(label: Text('Acción')),
                   ],
                   rows: [
@@ -234,12 +252,28 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                                   '${state.group * usersGroupSize + index + 1}',
                                 ),
                                 if (state.selected?.id == user.id)
-                                  const Padding(
+                                  Padding(
                                     padding: EdgeInsets.only(left: 6),
-                                    child: Icon(
-                                      Icons.check_circle_outline,
-                                      size: 16,
-                                      semanticLabel: 'Cuenta seleccionada',
+                                    child: TweenAnimationBuilder<double>(
+                                      tween: Tween(begin: 0, end: 1),
+                                      duration:
+                                          MediaQuery.disableAnimationsOf(
+                                                context,
+                                              ) ||
+                                              MediaQuery.accessibleNavigationOf(
+                                                context,
+                                              )
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 150),
+                                      builder: (_, opacity, child) => Opacity(
+                                        opacity: opacity,
+                                        child: child,
+                                      ),
+                                      child: const Icon(
+                                        Icons.check_circle_outline,
+                                        size: 16,
+                                        semanticLabel: 'Cuenta seleccionada',
+                                      ),
                                     ),
                                   ),
                               ],
@@ -247,13 +281,11 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                           ),
                           DataCell(
                             SizedBox(
-                              width: 230,
+                              width: 230 * scale,
                               child: Tooltip(
                                 message: fullName(user),
                                 child: Text(
-                                  fullName(user).isEmpty
-                                      ? 'No disponible'
-                                      : fullName(user),
+                                  state.directoryLabel(user, UsersColumn.name),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -262,9 +294,9 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                           ),
                           DataCell(
                             SizedBox(
-                              width: 160,
+                              width: 160 * scale,
                               child:
-                                  state.duplicateDocuments.contains(
+                                  duplicates.contains(
                                     user.getStringValue('carnet_identidad'),
                                   )
                                   ? _attentionCell(
@@ -280,7 +312,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                           ),
                           DataCell(
                             SizedBox(
-                              width: 130,
+                              width: 130 * scale,
                               child: Text(
                                 user.getStringValue('nombre_usuario'),
                                 maxLines: 1,
@@ -290,15 +322,9 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                           ),
                           DataCell(
                             SizedBox(
-                              width: 150,
+                              width: 150 * scale,
                               child: Text(
-                                state
-                                        .roleName(user.getStringValue('rol'))
-                                        .isEmpty
-                                    ? 'No disponible'
-                                    : state.roleName(
-                                        user.getStringValue('rol'),
-                                      ),
+                                state.directoryLabel(user, UsersColumn.role),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -307,9 +333,9 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                           if (state.allUsers)
                             DataCell(
                               SizedBox(
-                                width: 180,
+                                width: 180 * scale,
                                 child: Text(
-                                  _projectNames(state, user.id),
+                                  state.scopeLabel(user.id),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -319,13 +345,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                             DataCell(
                               _stateCell(
                                 context,
-                                stateLabel(
-                                  state
-                                      .assignmentFor(user.id)
-                                      ?.data['disponible'],
-                                  yes: 'LIBRE',
-                                  no: 'OCUPADO',
-                                ),
+                                state.scopeLabel(user.id),
                                 state
                                         .assignmentFor(user.id)
                                         ?.data['disponible'] ==

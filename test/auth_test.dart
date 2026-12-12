@@ -140,7 +140,7 @@ void main() {
 
     releaseUnsubscribe.complete();
     await ending;
-    expect(container.read(loginProvider).error, contains('limpieza de sesión'));
+    expect(container.read(loginProvider).error, 'No se pudo cerrar la sesión por completo. Inténtalo de nuevo.');
     expect(container.read(loginProvider).session, isNull);
     expect(accessService.client.authStore.record, isNull);
     final clear = events.indexOf('auth-clear');
@@ -309,6 +309,33 @@ void main() {
       expect(client.baseURL, original);
     },
   );
+
+  for (final width in [680.0, 800.0, 1440.0]) {
+    testWidgets('login layout at $width with large text', (tester) async {
+      tester.view.physicalSize = Size(width, 768);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(ControlApp(
+        service: AuthService(_client((_) async => _json({}, 400))),
+        platform: AppPlatform.windowsDesktop,
+        adminPageBuilder: buildAdminPage,
+      ));
+      final mark = tester.getRect(find.text('Control'));
+      final form = tester.getRect(find.byType(Form));
+      expect(form.width, lessThanOrEqualTo(440));
+      if (width >= 700) {
+        expect(mark.right, lessThan(form.left));
+      } else {
+        expect(mark.bottom, lessThan(form.top));
+      }
+      await tester.ensureVisible(find.text('Entrar'));
+      expect(find.text('Entrar').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('login form displays authentication failure', (tester) async {
     final client = _client((_) async => _json({}, 400));

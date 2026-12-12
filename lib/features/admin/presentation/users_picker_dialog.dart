@@ -28,7 +28,9 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
     final state = ref.watch(usersProvider(widget.session));
     final controller = ref.read(usersProvider(widget.session).notifier);
     final colors = Theme.of(context).colorScheme;
-    final project = state.projects.where((p) => p.id == widget.targetProjectId).firstOrNull;
+    final project = state.projects
+        .where((p) => p.id == widget.targetProjectId)
+        .firstOrNull;
     final candidates = state.eligibleUsersFor(widget.targetProjectId);
     final eligible = candidates
         .where(
@@ -59,6 +61,7 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
             children: [
               Text(
                 'Destino: ${project?.getStringValue('nombre_proyecto') ?? 'No disponible'}',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 16),
               TextField(
@@ -70,16 +73,18 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
               CheckboxListTile(
                 key: const Key('select-all-eligible'),
                 title: const Text('Seleccionar todos'),
-                subtitle: const Text('Incluye elegibles fuera de la búsqueda'),
+                subtitle: const Text(
+                  'Incluye también a quienes no aparecen en la búsqueda.',
+                ),
                 value:
                     candidates.isNotEmpty &&
-                    candidates.every(
-                      (u) => state.bulkSelection.contains(u.id),
-                    ),
+                    candidates.every((u) => state.bulkSelection.contains(u.id)),
                 onChanged: state.busy
                     ? null
                     : (value) => value == true
-                          ? controller.selectAllEligible(targetProjectId: widget.targetProjectId)
+                          ? controller.selectAllEligible(
+                              targetProjectId: widget.targetProjectId,
+                            )
                           : controller.clearBulk(),
               ),
               Text('Seleccionados: ${state.bulkSelection.length}'),
@@ -103,7 +108,10 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                       value: state.bulkSelection.contains(user.id),
                       onChanged: state.busy
                           ? null
-                           : (_) => controller.toggleBulk(user.id, targetProjectId: widget.targetProjectId),
+                          : (_) => controller.toggleBulk(
+                              user.id,
+                              targetProjectId: widget.targetProjectId,
+                            ),
                     );
                   },
                 ),
@@ -134,13 +142,15 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                     context: context,
                     title: 'Confirmar asignación',
                     content:
-                        'Revisar asignación de ${state.bulkSelection.length} seleccionados a '
-                        '${project?.getStringValue('nombre_proyecto')}; los ya asignados se omitirán.',
+                        'Usuarios seleccionados: ${state.bulkSelection.length}. '
+                        '¿Asignarlos a «${project?.getStringValue('nombre_proyecto') ?? 'Proyecto seleccionado'}»? Se omitirán quienes ya estén asignados.',
                     cancelLabel: 'Cancelar',
                     confirmLabel: 'Confirmar',
                   );
                   if (confirmed == true && widget.canAct()) {
-                    if (await controller.assignSelected(targetProjectId: widget.targetProjectId) &&
+                    if (await controller.assignSelected(
+                          targetProjectId: widget.targetProjectId,
+                        ) &&
                         context.mounted) {
                       Navigator.pop(context, true);
                     }

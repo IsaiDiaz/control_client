@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../shared/widgets/account_field_grid.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
 import '../application/users_controller.dart';
 import '../data/user_service.dart';
@@ -106,13 +107,14 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                input('primer_nombre', 'Primer nombre'),
-                const SizedBox(height: 16),
-                input('segundo_nombre', 'Segundo nombre', required: false),
-                const SizedBox(height: 16),
-                input('primer_apellido', 'Primer apellido'),
-                const SizedBox(height: 16),
-                input('segundo_apellido', 'Segundo apellido'),
+                AccountFieldGrid(
+                  children: [
+                    input('primer_nombre', 'Primer nombre'),
+                    input('segundo_nombre', 'Segundo nombre', required: false),
+                    input('primer_apellido', 'Primer apellido'),
+                    input('segundo_apellido', 'Segundo apellido'),
+                  ],
+                ),
                 const SizedBox(height: 16),
                 input('ci', 'CI'),
                 const SizedBox(height: 16),
@@ -170,7 +172,8 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
             'Cancelar',
             style: TextStyle(
               color: submitting
-                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  ? Theme.of(context).colorScheme.onSurface
+                        .withValues(alpha: .38)
                   : Theme.of(context).colorScheme.error,
             ),
           ),
@@ -199,10 +202,10 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
                 ? null
                 : () async {
                     final confirmed = await showConfirmationDialog(
+                      destructive: true,
                       context: context,
                       title: 'Nueva alta distinta',
-                      content:
-                          'El resultado anterior sigue sin verificar. No repitas ese CI: solo puedes crear otra cuenta distinta. ¿Descartar este formulario?',
+                      content: 'El resultado anterior sigue sin verificar. No repitas ese CI: solo puedes crear otra cuenta distinta. ¿Descartar este formulario?',
                       cancelLabel: 'Cancelar',
                       confirmLabel: 'Confirmar',
                     );

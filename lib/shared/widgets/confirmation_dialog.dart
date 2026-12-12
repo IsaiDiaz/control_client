@@ -7,6 +7,7 @@ Future<bool?> showConfirmationDialog({
   required String confirmLabel,
   required String cancelLabel,
   bool confirmEnabled = true,
+  bool destructive = false,
 }) => showDialog<bool>(
   context: context,
   builder: (dialogContext) => AlertDialog(
@@ -15,7 +16,7 @@ Future<bool?> showConfirmationDialog({
     shape: Theme.of(dialogContext).cardTheme.shape,
     scrollable: true,
     title: Text(title),
-    content: Text(content),
+    content: SizedBox(width: 480, child: Text(content)),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(dialogContext, false),
@@ -25,7 +26,15 @@ Future<bool?> showConfirmationDialog({
         ),
       ),
       FilledButton(
-        style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          backgroundColor: destructive
+              ? Theme.of(dialogContext).colorScheme.error
+              : null,
+          foregroundColor: destructive
+              ? Theme.of(dialogContext).colorScheme.onError
+              : null,
+        ),
         onPressed: confirmEnabled
             ? () => Navigator.pop(dialogContext, true)
             : null,

@@ -44,14 +44,14 @@ class AccountService {
     for (final field in identityFields) {
       final value = (draft[field] ?? original.getStringValue(field)).trim();
       if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
-        throw FormatException('Revisa los nombres y apellidos.');
+        throw const AccountValidation('Revisa los nombres y apellidos.');
       }
       if (value != original.getStringValue(field)) body[field] = value;
     }
     for (final field in ['carnet_identidad', 'nombre_usuario']) {
       final value = (draft[field] ?? original.getStringValue(field)).trim();
       if (value.isEmpty || value.length > 100) {
-        throw FormatException('Revisa el CI y el nombre de usuario.');
+        throw const AccountValidation('Revisa el CI y el nombre de usuario.');
       }
       if (value != original.getStringValue(field)) body[field] = value;
     }
@@ -71,10 +71,10 @@ class AccountService {
   }) => _run('Own password', () async {
     _requireAccess();
     if (current.isEmpty) {
-      throw FormatException('Introduce tu contraseña actual.');
+      throw const AccountValidation('Introduce tu contraseña actual.');
     }
     if (!validPassword(password) || password != confirm) {
-      throw FormatException('Revisa la nueva contraseña.');
+      throw const AccountValidation('Revisa la nueva contraseña.');
     }
     final id = client.authStore.record?.id;
     if (id == null) throw StateError('No authenticated user');
@@ -93,7 +93,7 @@ class AccountService {
       if (e.statusCode == 400 &&
           old is Map &&
           old['code'] == 'validation_invalid_old_password') {
-        throw const FormatException('Contraseña actual incorrecta.');
+        throw const AccountValidation('Contraseña actual incorrecta.');
       }
       rethrow;
     }

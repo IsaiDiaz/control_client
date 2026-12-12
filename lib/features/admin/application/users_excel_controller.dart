@@ -106,16 +106,16 @@ bool isImportRetryable(UsersExcelException error) {
 
 String importErrorMessage(UsersExcelException error) =>
     switch (error.statusCode) {
-      0 => error.message == 'Respuesta inválida del servidor.' ? error.message : 'No se pudo conectar con el servidor. Revisa la conexión e inténtalo de nuevo.',
+      0 => 'No se pudo confirmar la importación. Comprueba la conexión y revisa la lista de usuarios.',
       400 => 'El archivo no es válido o supera 1000 filas.',
       401 => 'La sesión venció. Vuelve a iniciar sesión.',
       403 => 'No tienes permisos de administrador.',
       409 =>
         error.message.contains('another file')
-            ? 'La clave de importación ya se usó con otro archivo.'
-            : 'La importación puede estar en curso o requerir recuperación manual; su resultado no está confirmado.',
-      429 => 'Ya hay una importación en curso. Inténtalo más tarde.',
-      >= 500 => 'La importación se interrumpió. Reintenta con la misma clave; si persiste, requiere recuperación manual.',
+            ? 'Este intento corresponde a otro archivo. Comprueba qué usuarios se crearon y consulta al administrador.'
+            : 'La importación podría seguir en curso. Espera y comprueba el resultado. Si no aparece, consulta al administrador.',
+      429 => 'Ya hay una importación en curso. Espera a que termine.',
+      >= 500 => 'No se pudo confirmar la importación. Si no puedes recuperarla, pide al administrador que revise el resultado.',
       _ => 'No se pudo importar el archivo.',
     };
 
@@ -123,11 +123,11 @@ String exportErrorMessage(
   UsersExcelException error,
 ) => switch (error.statusCode) {
   0 when error.message == 'Respuesta inválida del servidor.' =>
-    'El servidor devolvió una respuesta inválida para la exportación.',
-  400 => 'No hay usuarios para exportar o el alcance no es válido.',
+    'No se recibió un archivo válido. Vuelve a exportar la lista.',
+  400 => 'Comprueba el proyecto seleccionado y si hay usuarios para exportar.',
   401 => 'La sesión venció. Vuelve a iniciar sesión.',
   403 => 'No tienes permisos de administrador.',
   409 => 'No se pudo exportar en este momento. Reinténtalo.',
-  >= 500 => 'El servidor no pudo generar o entregar la exportación.',
+  >= 500 => 'No se pudo generar o descargar el archivo. Inténtalo más tarde.',
   _ => 'No se pudo exportar la lista. Revisa la conexión e inténtalo de nuevo.',
 };

@@ -10,9 +10,11 @@ import 'package:control_client/shared/widgets/mosaic_loader.dart';
 import 'support/provider_harness.dart';
 
 import 'package:control_client/features/admin/data/project_service.dart';
+import 'package:control_client/features/admin/application/admin_controller.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
 import 'package:control_client/features/access/presentation/session_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -47,7 +49,248 @@ PocketBase client(Future<http.Response> Function(http.Request) handler) =>
       httpClientFactory: () => MockClient(handler),
     );
 
+Future<AdminController> pumpProjects(
+  WidgetTester tester, {
+  MediaQueryData? media,
+  List<Map<String, dynamic>> projects = const [],
+}) async {
+  final panel = adminPage(
+    service: ProjectService(client((_) async => list(projects))),
+    onLogout: () {},
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: appTheme,
+      home: media == null ? panel : MediaQuery(data: media, child: panel),
+    ),
+  );
+  await tester.pumpAndSettle();
+  final page = find.byType(AdminPage);
+  return ProviderScope.containerOf(
+    tester.element(page),
+    listen: false,
+  ).read(adminProvider(tester.widget<AdminPage>(page).session).notifier);
+}
+
 void main() {
+  testWidgets('project actions expand once and become inert while closing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await pumpProjects(
+      tester,
+      projects: [project('a', 'Primero'), project('b', 'Segundo')],
+    );
+    final action = find.text('Cargar BASE');
+    final first = find.byKey(const ValueKey('a'));
+    final second = find.byKey(const ValueKey('b'));
+    double top() => tester.getTopLeft(first).dy;
+    double opacity() => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(of: action, matching: find.byType(FadeTransition))
+              .first,
+        )
+        .opacity
+        .value;
+    final initial = top();
+    expect(action, findsNothing);
+    await tester.tap(first);
+    await tester.pump();
+    expect(top(), initial);
+    expect(opacity(), 0);
+    await tester.pump(const Duration(milliseconds: 100));
+    final entering = top();
+    final anchor = tester.getTopLeft(action);
+    expect(opacity(), closeTo(.5, .01));
+    await tester.pump(const Duration(milliseconds: 200));
+    final expanded = top();
+    expect(entering, inExclusiveRange(initial, expanded));
+    expect(tester.getTopLeft(action), anchor);
+    expect(opacity(), 1);
+    expect(action.hitTestable(), findsOneWidget);
+    final oldReset = tester.widget<OutlinedButton>(
+      find.ancestor(
+        of: find.text('Reiniciar proyecto'),
+        matching: find.byWidgetPredicate((widget) => widget is OutlinedButton),
+      ),
+    ).onPressed!;
+    await tester.tap(second);
+    await tester.pump();
+    oldReset();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.widget<ListTile>(second).selected, isTrue);
+    expect(action, findsOneWidget);
+    expect(top(), expanded);
+    expect(opacity(), 1);
+
+    await tester.tap(find.text('Nuevo proyecto').first);
+    await tester.pump();
+    expect(top(), expanded);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(top(), inExclusiveRange(initial, expanded));
+    expect(opacity(), closeTo(.5, .01));
+    expect(action.hitTestable(), findsNothing);
+    expect(Focus.of(tester.element(action)).canRequestFocus, isFalse);
+    expect(find.bySemanticsLabel('Cargar BASE'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(opacity(), 0);
+    expect(top(), inExclusiveRange(initial, expanded));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(top(), initial);
+    expect(action, findsNothing);
+  });
+
+  testWidgets('project notices fade and move the panel through expiry', (
+    tester,
+  ) async {
+    final controller = await pumpProjects(tester);
+    double top() => tester.getTopLeft(find.text('Recargar')).dy;
+    const message = 'BASE cargada.';
+    double opacity() => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: find.text(message),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+    final initial = top();
+    controller.message = message;
+    await tester.pump();
+    expect(top(), initial);
+    await tester.pump(const Duration(milliseconds: 100));
+    final entering = top();
+    expect(opacity(), closeTo(.5, .01));
+    await tester.pump(const Duration(milliseconds: 200));
+    final visible = top();
+    expect(entering, inExclusiveRange(initial, visible));
+    expect(visible - initial, tester.getSize(find.text(message)).height + 32);
+    await tester.pump(const Duration(milliseconds: 3699));
+    expect(controller.message, message);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(controller.message, isNull);
+    expect(top(), visible);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(opacity(), closeTo(.5, .01));
+    expect(top(), inExclusiveRange(initial, visible));
+    expect(find.bySemanticsLabel(message), findsNothing);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(top(), inExclusiveRange(initial, visible));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(top(), initial);
+    expect(find.text(message), findsNothing);
+
+    controller.error = 'Primer error';
+    await tester.pumpAndSettle();
+    controller.error = 'Otro error';
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.bySemanticsLabel('Primer error'), findsNothing);
+    expect(find.bySemanticsLabel('Otro error'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Primer error'), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(top(), initial);
+  });
+
+  for (final accessible in [true, false]) {
+    testWidgets('project actions skip motion (accessible=$accessible)', (
+      tester,
+    ) async {
+      await pumpProjects(
+        tester,
+        media: MediaQueryData(
+          accessibleNavigation: accessible,
+          disableAnimations: !accessible,
+          size: const Size(800, 600),
+        ),
+        projects: [project('a', 'Primero')],
+      );
+      final tile = find.byKey(const ValueKey('a'));
+      final initial = tester.getTopLeft(tile);
+      await tester.tap(tile);
+      await tester.pump();
+      final expanded = tester.getTopLeft(tile);
+      expect(expanded.dy, greaterThan(initial.dy));
+      expect(find.text('Cargar BASE').hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(tester.getTopLeft(tile), expanded);
+      await tester.tap(find.text('Nuevo proyecto').first);
+      await tester.pump();
+      expect(find.text('Cargar BASE'), findsNothing);
+      expect(tester.getTopLeft(tile), initial);
+    });
+
+    testWidgets(
+      'notices skip motion with accessibleNavigation=$accessible, disableAnimations=${!accessible}',
+      (tester) async {
+        final controller = await pumpProjects(
+          tester,
+          media: MediaQueryData(
+            accessibleNavigation: accessible,
+            disableAnimations: !accessible,
+          ),
+        );
+        final initial = tester.getTopLeft(find.text('Recargar'));
+        controller.error = 'Error';
+        await tester.pump();
+        expect(
+          tester.getTopLeft(find.text('Recargar')).dy - initial.dy,
+          tester.getSize(find.text('Error')).height + 32,
+        );
+        await tester.pump(const Duration(seconds: 4));
+        expect(find.text('Error'), findsNothing);
+        expect(tester.getTopLeft(find.text('Recargar')), initial);
+      },
+    );
+  }
+
+  testWidgets('BASE and additional seats keep their own confirmation', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: adminPage(
+          service: ProjectService(
+            client((request) async {
+              expect(request.method, 'GET');
+              return list([project('a', 'Destino')]);
+            }),
+          ),
+          onLogout: () {},
+          pickFile: ({required acceptedTypeGroups}) async =>
+              XFile.fromData(Uint8List(1), name: 'base.xlsx'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Destino'));
+    await tester.pumpAndSettle();
+    for (final (label, preposition) in [
+      ('Cargar BASE', 'en'),
+      ('Agregar butacas', 'a'),
+    ]) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('$label $preposition Destino'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets('Completar recintos locks the target and shows omissions', (
     tester,
   ) async {
@@ -133,12 +376,16 @@ void main() {
     expect(find.text('Fila 4: Ya tiene recinto.'), findsOneWidget);
     await tester.tap(find.text('Cerrar'));
     await tester.pumpAndSettle();
+    expect(
+      find.text('Completar recintos: Completadas: 2. Omitidas: 1.'),
+      findsOneWidget,
+    );
     expect(tester.widget<ListTile>(other).enabled, isTrue);
     await tester.tap(action);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
-    expect(find.text('No se pudo importar la BASE'), findsOneWidget);
+    expect(find.text('Revisar importación de BASE'), findsOneWidget);
     expect(find.byType(MosaicLoader), findsNothing);
     expect(find.text('Revisa la columna P.'), findsOneWidget);
     expect(find.text('Filas 3 a 4: Falta recinto.'), findsOneWidget);
@@ -703,6 +950,83 @@ void main() {
       );
       // Dispose the login animation timer.
       await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final (size, scale, sideBySide) in [
+    (const Size(1440, 900), 1.0, true),
+    (const Size(1024, 768), 1.0, true),
+    (const Size(1024, 768), 1.6, false),
+    (const Size(800, 1280), 1.0, false),
+  ]) {
+    testWidgets('project list and editor adapt at $size, scale $scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: adminPage(
+                service: ProjectService(
+                  client((_) async => list([project('one', 'Proyecto A')])),
+                ),
+                onLogout: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Proyecto A'));
+      await tester.pumpAndSettle();
+      final tile = tester.getRect(find.byKey(const ValueKey('one')));
+      Rect button(String label) => tester.getRect(
+        find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate(
+            (w) => label == 'Cargar BASE'
+                ? w is FilledButton
+                : w is OutlinedButton,
+          ),
+        ),
+      );
+      final load = button('Cargar BASE');
+      final add = button('Agregar butacas');
+      final complete = button('Completar recintos');
+      final reset = button('Reiniciar proyecto');
+      expect(load.left, tile.left);
+      expect(load.width, tile.width);
+      expect(reset.left, load.left);
+      expect(reset.width, load.width);
+      expect(reset.top - complete.bottom, greaterThanOrEqualTo(24));
+      expect(add.top - load.bottom, greaterThanOrEqualTo(16));
+      expect(add.left, load.left);
+      expect(complete.right, load.right);
+      expect(add.width, complete.width);
+      if (scale == 1) {
+        expect(add.top, complete.top);
+        expect(add.height, complete.height);
+        expect(add.right, lessThan(complete.left));
+      } else {
+        expect(complete.top - add.bottom, greaterThanOrEqualTo(16));
+        expect(add.width, load.width);
+      }
+      final editor = tester.getRect(find.text('Editar proyecto'));
+      if (sideBySide) {
+        expect(editor.left, greaterThan(tile.right));
+      } else {
+        expect(editor.top, greaterThan(tile.bottom));
+      }
+      await tester.ensureVisible(find.text('Guardar proyecto'));
+      expect(find.text('Guardar proyecto').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   }
 

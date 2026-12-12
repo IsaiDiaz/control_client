@@ -78,27 +78,30 @@ class SessionPage extends StatelessWidget {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
+          constraints: const BoxConstraints(maxWidth: 560),
           child: Card(
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
                 children: [
                   Icon(
                     Icons.check_circle_outline,
                     color: Theme.of(context).colorScheme.primary,
                     size: 48,
                   ),
-                  const SizedBox(height: 16),
                   Text(
                     'Sesión iniciada',
+                    textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   if (projectName != null) Text('Proyecto: $projectName'),
                   if (role != null)
-                    Text('Rol: $role${roleDescription == null ? '' : ' ($roleDescription)'}'),
+                    Text(
+                      'Rol: $role${roleDescription == null ? '' : ' ($roleDescription)'}',
+                    ),
                   if (!accountOnly && permissions != null)
                     Text('Permisos efectivos: ${permissions!.length}'),
                   if (user != null) ...[
@@ -114,14 +117,13 @@ class SessionPage extends StatelessWidget {
                       ),
                     if (onSelectProject != null)
                       for (final project in assignedProjects)
-                        TextButton(
+                        OutlinedButton(
                           onPressed: () => onSelectProject!(project.id),
                           child: Text(
                             project.getStringValue('nombre_proyecto'),
                           ),
                         ),
                   ],
-                  const SizedBox(height: 16),
                 ],
               ),
             ),

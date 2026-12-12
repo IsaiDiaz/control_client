@@ -7,6 +7,9 @@ import 'package:pocketbase/pocketbase.dart';
 import '../data/user_service.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/notices.dart';
+import 'users_order.dart';
+
+export 'users_order.dart' show UsersColumn, UsersOrder;
 
 enum PermissionOverride { inherit, allow, deny }
 
@@ -24,8 +27,16 @@ final importedAssignmentLocksProvider = Provider<Map<String, Set<String>>>((
 });
 
 const _unchanged = Object();
+const _assignmentExists =
+    'La asignación ya existía. Se ha seleccionado el proyecto.';
+const _assignmentUnverified =
+    'Se guardó la asignación, pero no se pudo verificar. Recarga y comprueba el proyecto. No repitas la asignación.';
+const _directoryOutdated =
+    'La asignación se guardó, pero no se pudo actualizar el directorio. Recarga la lista. No repitas la asignación.';
+const _saveUnconfirmed =
+    'No se pudo confirmar el cambio. El borrador se conserva. Comprueba los datos antes de continuar.';
 
-/// Usuarios por grupo; cada grupo es una página de PocketBase.
+/// Usuarios por grupo del directorio.
 const usersGroupSize = 50;
 
 /// Opción del selector de proyecto que reúne a todos los usuarios.
@@ -88,6 +99,7 @@ class UsersState {
     this.disponible,
     this.search = '',
     this.group = 0,
+    this.order,
     this.error,
     this.message,
     this.revision = 0,
@@ -124,6 +136,7 @@ class UsersState {
   final bool? disponible;
   final String? error, message;
   final int group, revision;
+  final UsersOrder? order;
   final bool loading, saving, editable, catalogsReady;
 
   /// La cuenta abierta es la del administrador de esta sesión.
@@ -154,6 +167,7 @@ class UsersState {
     Object? disponible = _unchanged,
     search,
     int? group,
+    Object? order = _unchanged,
     Object? error = _unchanged,
     message = _unchanged,
     int? revision,
@@ -191,6 +205,7 @@ class UsersState {
         : disponible as bool?,
     search: search ?? this.search,
     group: group ?? this.group,
+    order: identical(order, _unchanged) ? this.order : order as UsersOrder?,
     error: identical(error, _unchanged) ? this.error : error as String?,
     message: identical(message, _unchanged) ? this.message : message as String?,
     revision: revision ?? this.revision,
@@ -232,9 +247,12 @@ class UsersState {
   };
 
   /// Usuarios del alcance del resumen: miembros del proyecto o todos.
-  List<RecordModel> get projectUsers => allUsers
-      ? census
-      : census.where((u) => memberIds.contains(u.id)).toList();
+  late final List<RecordModel> projectUsers = _projectUsers();
+  List<RecordModel> _projectUsers() {
+    if (allUsers) return census;
+    final ids = memberIds;
+    return List.unmodifiable(census.where((u) => ids.contains(u.id)));
+  }
 
   /// Candidatos a asignar: del censo, los que aún no son miembros.
   List<RecordModel> get eligibleUsers {
@@ -242,6 +260,7 @@ class UsersState {
     final ids = memberIds;
     return census.where((u) => !ids.contains(u.id)).toList();
   }
+
   List<RecordModel> eligibleUsersFor(String projectId) {
     final assigned = assignments
         .where((m) => m.getStringValue('proyecto') == projectId)
@@ -259,13 +278,21 @@ class UsersState {
     );
   }
 
+  late final _byUser = _indexAssignments();
+
+  Map<String, List<RecordModel>> _indexAssignments() {
+    final index = <String, List<RecordModel>>{};
+    for (final m in assignments) {
+      (index[m.getStringValue('usuario')] ??= []).add(m);
+    }
+    return index;
+  }
+
   RecordModel? assignmentFor(String userId) {
     final projectId = statusProject;
     if (projectId == null) return null;
-    final matches = assignments.where(
-      (m) =>
-          m.getStringValue('usuario') == userId &&
-          m.getStringValue('proyecto') == projectId,
+    final matches = (_byUser[userId] ?? const <RecordModel>[]).where(
+      (m) => m.getStringValue('proyecto') == projectId,
     );
     return matches.length == 1 ? matches.single : null;
   }
@@ -279,9 +306,47 @@ class UsersState {
     return [
       for (final id in ids)
         projects.where((p) => p.id == id).firstOrNull ??
-            RecordModel({'id': id, 'nombre_proyecto': id}),
+            RecordModel({'id': id, 'nombre_proyecto': 'No disponible'}),
     ];
   }
+
+  String scopeLabel(String id) {
+    if (!allUsers) {
+      return stateLabel(
+        assignmentFor(id)?.data['disponible'],
+        yes: 'LIBRE',
+        no: 'OCUPADO',
+      );
+    }
+    final ids = _byUser[id]?.map((m) => m.getStringValue('proyecto')).toSet();
+    if (ids == null) return '—';
+    final names = projects
+        .where((p) => ids.contains(p.id))
+        .map((p) => p.getStringValue('nombre_proyecto'))
+        .where((name) => name.isNotEmpty)
+        .join(', ');
+    return names.isEmpty ? '—' : names;
+  }
+
+  String directoryLabel(RecordModel user, UsersColumn column) {
+    final text = switch (column) {
+      UsersColumn.name => fullName(user),
+      UsersColumn.document => user.getStringValue('carnet_identidad'),
+      UsersColumn.username => user.getStringValue('nombre_usuario'),
+      UsersColumn.role => roleName(user.getStringValue('rol')),
+      UsersColumn.scope => scopeLabel(user.id),
+    };
+    return text.isEmpty &&
+            (column == UsersColumn.name || column == UsersColumn.role)
+        ? 'No disponible'
+        : text;
+  }
+
+  List<RecordModel> orderedMatches(Set<String>? matches) => orderUsers(
+    projectUsers.where((u) => matches == null || matches.contains(u.id)),
+    order!,
+    (u) => directoryLabel(u, order!.column),
+  );
 
   int _rank(RecordModel user) {
     final known = legacyRoleOrder.indexOf(
@@ -316,10 +381,9 @@ class UsersState {
   }
 
   /// Orden del original dentro de la página: por rol y luego por usuario.
-  /// shortcut: los cortes de página los fija el servidor por usuario; el orden
-  /// global por rol requiere ordenar en servidor por rol, no disponible aquí.
-  List<RecordModel> get sortedUsers => List.of(users)
-    ..sort((a, b) {
+  List<RecordModel> get sortedUsers {
+    if (order != null) return users;
+    return List.of(users)..sort((a, b) {
       final byRole = _rank(a).compareTo(_rank(b));
       return byRole != 0
           ? byRole
@@ -327,8 +391,9 @@ class UsersState {
                 .getStringValue('nombre_usuario')
                 .compareTo(b.getStringValue('nombre_usuario'));
     });
+  }
 
-  /// Grupos según el total del servidor, no según la página mostrada.
+  /// Grupos según el total filtrado, no según la página mostrada.
   int get groupCount => ((total ?? users.length) / usersGroupSize).ceil();
 
   List<RecordModel> get filteredUsers => sortedUsers;
@@ -434,9 +499,14 @@ class UsersController extends Notifier<UsersState> {
   void filterProject(String? id) {
     if (!_alive) return;
     ++_listGeneration;
+    final changesColumn =
+        state.allUsers != (id == null || id == allUsersFilter);
     _set(
       state.copyWith(
         projectFilter: id,
+        order: changesColumn && state.order?.column == UsersColumn.scope
+            ? null
+            : state.order,
         group: 0,
         users: [],
         total: null,
@@ -461,11 +531,12 @@ class UsersController extends Notifier<UsersState> {
     if (!_alive || busy) return;
     _set(
       state.copyWith(
-        bulkSelection: (targetProjectId == null
-                ? _view.eligibleUsers
-                : _view.eligibleUsersFor(targetProjectId))
-            .map((u) => u.id)
-            .toSet(),
+        bulkSelection:
+            (targetProjectId == null
+                    ? _view.eligibleUsers
+                    : _view.eligibleUsersFor(targetProjectId))
+                .map((u) => u.id)
+                .toSet(),
       ),
     );
   }
@@ -504,9 +575,7 @@ class UsersController extends Notifier<UsersState> {
       if (!_alive) return false;
       final assigned = existing.map((m) => m.getStringValue('usuario')).toSet();
       final targets = _view.census
-          .where(
-            (u) => selectedIds.contains(u.id) && !assigned.contains(u.id),
-          )
+          .where((u) => selectedIds.contains(u.id) && !assigned.contains(u.id))
           .toList();
       final createdIds = <String, String>{};
       final failed = <String, String>{};
@@ -613,21 +682,18 @@ class UsersController extends Notifier<UsersState> {
         completed = complete;
         message = complete
             ? null
-            :
-            'Asignados: ${confirmed.isEmpty ? "ninguno" : confirmed.join(", ")}. '
-            'Ya asignados: $skipped. '
-            'Fallidos: ${rejected.isEmpty ? "ninguno" : rejected.join(", ")}.'
-            '${revoked ? " Acceso revocado; resto sin procesar." : ""}';
+            : 'Asignados: ${confirmed.isEmpty ? "ninguno" : confirmed.join(", ")}. '
+                  'Ya asignados: $skipped. '
+                  'Fallidos: ${rejected.isEmpty ? "ninguno" : rejected.join(", ")}.'
+                  '${revoked ? " Acceso revocado; resto sin procesar." : ""}';
         if (rejected.isNotEmpty) {
           error = 'No se pudieron asignar: ${rejected.join(", ")}.';
         } else if (complete) {
-          ref
-              .read(noticeProvider.notifier)
-              .success('Asignación completada.');
+          ref.read(noticeProvider.notifier).success('Asignación completada.');
         }
         if (unverified.isNotEmpty) {
           error =
-              'No se pudo verificar asignación: ${unverified.map((u) => u.getStringValue('nombre_usuario')).join(", ")}. Relee las membresías antes de reintentar; no se reenviarán estas altas sin confirmación.';
+              'No se pudo verificar asignación: ${unverified.map((u) => u.getStringValue('nombre_usuario')).join(", ")}. Recarga y revisa los proyectos de cada usuario. No repitas las asignaciones sin confirmar.';
         }
       } catch (_) {
         failedIds.addAll(targets.map((u) => u.id).where(pending.contains));
@@ -635,11 +701,12 @@ class UsersController extends Notifier<UsersState> {
         error =
             'Resultado sin verificar: ${createdIds.length} asignaciones aceptadas, '
             '${failed.length} fallidas o no verificadas, $skipped ya asignadas. '
-            'No se pudieron actualizar las membresías; verifica antes de reintentar.';
+            'No se pudieron actualizar las asignaciones. Recarga y comprueba los resultados antes de continuar.';
       }
     } catch (_) {
       if (_alive) {
-        error = 'No se pudieron comprobar las membresías; no se asignó nadie.';
+        error =
+            'No se pudieron comprobar las asignaciones. No se asignó a nadie.';
       }
     } finally {
       if (_alive) saving = false;
@@ -816,14 +883,13 @@ class UsersController extends Notifier<UsersState> {
       if (_alive) {
         error = 'Resultado sin verificar. Usa Comprobar resultado; no repitas esta alta.';
       }
-    } on FormatException catch (e) {
+    } on AccountValidation catch (e) {
       if (_alive) {
         error = e.message;
       }
     } catch (_) {
       if (_alive) {
-        error =
-            'No se pudo crear la cuenta. Revisa los datos y las reglas API.';
+        error = 'No se pudo confirmar la creación. Comprueba si la cuenta ya existe antes de continuar.';
       }
     } finally {
       if (_alive) saving = false;
@@ -850,11 +916,11 @@ class UsersController extends Notifier<UsersState> {
         _unverifiedUsername = null;
         _pendingDocument = null;
         error = null;
-        message = 'Cuenta detectada en el servidor. Para verla aquí, asígnala al proyecto con Agregar usuarios.';
+        message = 'Cuenta detectada. Para verla aquí, asígnala al proyecto con Agregar usuarios.';
         await load();
         return CreationCheck.detected;
       }
-      error = 'No se detectó la cuenta. Su ausencia en esta lectura no demuestra que el alta falló; no la repitas.';
+      error = 'La cuenta aún no aparece. Es posible que se haya creado. No repitas el alta.';
       return CreationCheck.uncertain;
     } catch (_) {
       if (_alive) {
@@ -894,7 +960,14 @@ class UsersController extends Notifier<UsersState> {
     _searchTimer = Timer(searchDebounce, load);
   }
 
-  /// Cambia de grupo: cada grupo es una página del servidor.
+  Future<void> sortBy(UsersColumn column, bool ascending) async {
+    if (!_alive || busy) return;
+    _set(
+      state.copyWith(order: (column: column, ascending: ascending), group: 0),
+    );
+    await load();
+  }
+
   Future<void> showGroup(int value) async {
     if (!_alive) return;
     final next = value.clamp(0, max(0, _view.groupCount - 1)).toInt();
@@ -917,7 +990,15 @@ class UsersController extends Notifier<UsersState> {
       projects = result[0];
       if (_view.projectFilter != allUsersFilter &&
           !_view.projects.any((p) => p.id == _view.projectFilter)) {
-        _set(state.copyWith(projectFilter: allUsersFilter, group: 0));
+        _set(
+          state.copyWith(
+            projectFilter: allUsersFilter,
+            group: 0,
+            order: !state.allUsers && state.order?.column == UsersColumn.scope
+                ? null
+                : state.order,
+          ),
+        );
       }
       roles = result[1];
       permissions = result[2];
@@ -928,11 +1009,11 @@ class UsersController extends Notifier<UsersState> {
             (p) => p.getStringValue('nombre_permiso').isNotEmpty,
           );
       if (!catalogsReady) {
-        error = 'Catálogo incompleto; no se pueden editar permisos.';
+        error = 'Faltan roles o permisos. Recarga la lista antes de editar.';
       }
     } catch (_) {
       if (_alive) {
-        error = 'No se pudieron leer los catálogos. Reintenta la carga.';
+        error = 'No se pudieron cargar los roles y permisos. Pulsa Recargar.';
       }
     } finally {
       if (_alive) {
@@ -942,8 +1023,8 @@ class UsersController extends Notifier<UsersState> {
     if (_alive) await load();
   }
 
-  /// Carga la página del servidor, el censo del resumen y las membresías del
-  /// alcance; una respuesta tardía de otra carga se descarta.
+  /// Sin orden explícito conservamos los cortes de PocketBase. Con orden,
+  /// intersectamos el censo con la búsqueda y el proyecto antes de paginar.
   Future<void> load({
     List<RecordModel>? knownAssignments,
     bool preserveError = false,
@@ -951,7 +1032,8 @@ class UsersController extends Notifier<UsersState> {
     if (!_alive) return;
     final generation = ++_listGeneration;
     _searchTimer?.cancel();
-    final project = _view.projectFilter;
+    final request = _view;
+    final project = request.projectFilter;
     final scope = project == null || project == allUsersFilter ? null : project;
     loading = true;
     try {
@@ -959,34 +1041,54 @@ class UsersController extends Notifier<UsersState> {
       final memberships = knownAssignments == null
           ? service.allAssignments()
           : Future.value(knownAssignments);
-      final page = memberships.then(
-        (list) => service.pageUsers(
-          memberIds: scope == null
-              ? null
-              : {
-                  for (final m in list)
-                    if (m.getStringValue('proyecto') == scope)
-                      m.getStringValue('usuario'),
-                },
-          search: _view.search,
-          page: _view.group + 1,
-        ),
-      );
+      final page = request.order != null
+          ? null
+          : memberships.then(
+              (list) => service.pageUsers(
+                memberIds: scope == null
+                    ? null
+                    : {
+                        for (final m in list)
+                          if (m.getStringValue('proyecto') == scope)
+                            m.getStringValue('usuario'),
+                      },
+                search: request.search,
+                page: request.group + 1,
+              ),
+            );
       final results = await Future.wait<Object>([
-        page,
         service.census(),
         memberships,
+        if (page != null)
+          page
+        else if (request.search.trim().isNotEmpty)
+          service.matchingIds(request.search),
       ]);
       if (!_alive || generation != _listGeneration) return;
-      final pageResult = results[0] as ResultList<RecordModel>;
-      final censusUsers = results[1] as List<RecordModel>;
-      final assignmentList = results[2] as List<RecordModel>;
+      final fresh = state.copyWith(
+        census: results[0] as List<RecordModel>,
+        assignments: results[1] as List<RecordModel>,
+      );
+      final List<RecordModel> rows;
+      final int count;
+      if (page != null) {
+        final result = results[2] as ResultList<RecordModel>;
+        rows = result.items;
+        count = result.totalItems;
+      } else {
+        // El censo solo alimenta la tabla. select() siempre lee la ficha por ID.
+        final matches = results.length > 2 ? results[2] as Set<String> : null;
+        final ordered = fresh.orderedMatches(matches);
+        rows = ordered
+            .skip(request.group * usersGroupSize)
+            .take(usersGroupSize)
+            .toList();
+        count = ordered.length;
+      }
       _set(
-        state.copyWith(
-          users: pageResult.items,
-          total: pageResult.totalItems,
-          census: censusUsers,
-          assignments: assignmentList,
+        fresh.copyWith(
+          users: rows,
+          total: count,
           error: preserveError ? _view.error : null,
         ),
       );
@@ -1013,7 +1115,7 @@ class UsersController extends Notifier<UsersState> {
         _set(state.copyWith(users: [], total: null));
         if (!preserveError || _view.error == null) {
           error = failure is ClientException && failure.statusCode == 400
-              ? 'El servidor rechazó la búsqueda. No se pudo cargar la lista de usuarios.'
+              ? 'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.'
               : 'No se pudo cargar la lista de usuarios.';
         }
       }
@@ -1069,7 +1171,7 @@ class UsersController extends Notifier<UsersState> {
       revision++;
     } catch (_) {
       if (_alive && generation == _detailGeneration) {
-        error = 'No se pudo leer la cuenta o sus membresías.';
+        error = 'No se pudo cargar la cuenta o sus proyectos. Pulsa Recargar.';
       }
     } finally {
       if (_alive && generation == _detailGeneration) {
@@ -1159,6 +1261,7 @@ class UsersController extends Notifier<UsersState> {
           'rol_principal': saved.getStringValue('rol'),
         };
         revision++;
+        if (state.order != null) await load();
       }
     });
   }
@@ -1166,27 +1269,30 @@ class UsersController extends Notifier<UsersState> {
   void acceptOwnIdentity(RecordModel saved) {
     if (!_alive || !own || selected?.id != saved.id) return;
     selected = saved;
-    users = [for (final u in users) if (u.id == saved.id) saved else u];
-    census = [for (final u in census) if (u.id == saved.id) saved else u];
+    users = [
+      for (final u in users)
+        if (u.id == saved.id) saved else u,
+    ];
+    census = [
+      for (final u in census)
+        if (u.id == saved.id) saved else u,
+    ];
     draft = {
-      for (final f in [
-        ...identityFields,
-        'carnet_identidad',
-        'nombre_usuario',
-      ])
+      for (final f in [...identityFields, 'carnet_identidad', 'nombre_usuario'])
         f: saved.getStringValue(f),
       'rol_principal': saved.getStringValue('rol'),
     };
     error = null;
     fieldErrors = {};
     revision++;
+    if (state.order != null) unawaited(load());
   }
 
   void reportOwnIdentityFailure(Object failure) {
-    if (failure is FormatException) {
+    if (failure is AccountValidation) {
       error = failure.message;
     } else {
-      error = 'No se pudo guardar. El borrador se conserva.';
+      error = 'No se pudo confirmar el cambio. El borrador se conserva. Comprueba el perfil antes de continuar.';
     }
   }
 
@@ -1222,7 +1328,7 @@ class UsersController extends Notifier<UsersState> {
               failure.statusCode < 500 &&
               failure.statusCode != 408 &&
               failure.statusCode != 429) {
-        error = 'No se desasignó: membresía ambigua, inexistente o acceso denegado.';
+        error = 'No se desasignó al usuario. Revisa tu acceso y comprueba que solo haya una asignación a este proyecto.';
         if (_alive) saving = false;
         return false;
       }
@@ -1258,7 +1364,7 @@ class UsersController extends Notifier<UsersState> {
         // Directory and summary are loaded from the server after the modal closes.
         return true;
       }
-      error = 'No se confirmó la desasignación. No se reenviará el DELETE en esta sesión.';
+      error = 'No se confirmó la desasignación. Recarga y verifica el proyecto. No podrás repetirla en esta sesión.';
     } catch (_) {
       if (_alive) {
         error = accepted
@@ -1301,6 +1407,9 @@ class UsersController extends Notifier<UsersState> {
         for (final m in memberships)
           if (m.id == saved.id) saved else m,
       ];
+      if (state.order?.column == UsersColumn.scope && !state.allUsers) {
+        await load();
+      }
     });
   }
 
@@ -1322,8 +1431,8 @@ class UsersController extends Notifier<UsersState> {
     );
     if (pending.contains(userId)) {
       try {
-      final fresh = await service.allAssignments();
-      if (!_alive) return;
+        final fresh = await service.allAssignments();
+        if (!_alive) return;
         _set(state.copyWith(assignments: fresh));
         final matches = fresh.where(
           (m) =>
@@ -1336,14 +1445,15 @@ class UsersController extends Notifier<UsersState> {
               .toList();
           selectMembership(projectId);
           pending.remove(userId);
-          message = 'La membresía ya existía; se ha seleccionado.';
+          message = _assignmentExists;
           error = null;
+          if (state.order != null) await load(knownAssignments: fresh);
         } else {
-          error = 'La membresía se guardó, pero no se pudo verificar la asignación. Recarga antes de reintentar.';
+          error = _assignmentUnverified;
         }
       } catch (_) {
         if (_alive) {
-          error = 'La membresía se guardó, pero no se pudo actualizar el directorio. Recarga antes de reintentar.';
+          error = _directoryOutdated;
         }
       }
       return;
@@ -1374,23 +1484,22 @@ class UsersController extends Notifier<UsersState> {
                 m.getStringValue('usuario') == userId &&
                 m.getStringValue('proyecto') == projectId,
           )) {
-            error = 'La membresía se guardó, pero no se pudo verificar la asignación. Recarga antes de reintentar.';
+            error = _assignmentUnverified;
             return;
           }
           pending.remove(userId);
         }
+        if (state.order != null) await load(knownAssignments: fresh);
       } catch (_) {
         if (_alive) {
-          error = 'La membresía se guardó, pero no se pudo actualizar el directorio. Recarga antes de reintentar.';
+          error = _directoryOutdated;
         }
         return;
       }
-      message = created
-          ? 'Usuario asignado al proyecto.'
-          : 'La membresía ya existía; se ha seleccionado.';
+      message = created ? 'Usuario asignado al proyecto.' : _assignmentExists;
     });
     if (_alive && error != null && !savedRemotely) {
-      error = 'No se pudo asignar. La selección se conserva. Comprueba las reglas API y los campos requeridos del servidor.';
+      error = 'No se pudo confirmar la asignación. La selección se conserva. Revisa los campos requeridos y comprueba el proyecto antes de continuar.';
     }
   }
 
@@ -1420,7 +1529,7 @@ class UsersController extends Notifier<UsersState> {
         message ??= 'Cambios guardados.';
         ref.read(noticeProvider.notifier).success(message!);
       }
-    } on FormatException catch (e) {
+    } on AccountValidation catch (e) {
       if (_alive) error = e.message;
     } on ClientException catch (e) {
       if (!_alive) return;
@@ -1436,12 +1545,12 @@ class UsersController extends Notifier<UsersState> {
             'permisos_adicionales',
             'permisos_revocados',
           ])
-            if (data.containsKey(f)) f: 'Valor rechazado por el servidor.',
+            if (data.containsKey(f)) f: 'Revisa este valor.',
         };
       }
-      error = 'No se pudo guardar. El borrador se conserva.';
+      error = _saveUnconfirmed;
     } catch (_) {
-      if (_alive) error = 'No se pudo guardar. El borrador se conserva.';
+      if (_alive) error = _saveUnconfirmed;
     } finally {
       if (_alive) {
         saving = false;

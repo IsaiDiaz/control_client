@@ -115,7 +115,8 @@ UserService _service(
       final path = r.url.path;
       if (path.endsWith('/usuario/records')) {
         final params = r.url.queryParameters;
-        if (!params.containsKey('perPage') || params['perPage'] != '50') {
+        final idsOnly = params['fields'] == 'id';
+        if (!idsOnly && params['perPage'] != '50') {
           return _list(list);
         }
         final filter = params['filter'] ?? '';
@@ -156,6 +157,11 @@ UserService _service(
                 b['nombre_usuario'] as String,
               ),
             );
+        if (idsOnly) {
+          return _list([
+            for (final u in matches) {'id': u['id']},
+          ]);
+        }
         final number = int.parse(params['page'] ?? '1');
         final start = (number - 1) * 50;
         return _list(
@@ -170,14 +176,8 @@ UserService _service(
       }
       if (path.endsWith('/proyecto/records')) {
         return _list([
-          {
-            'id': 'project',
-            'nombre_proyecto': 'Proyecto Norte',
-          },
-          {
-            'id': 'other-project',
-            'nombre_proyecto': otherProjectName,
-          },
+          {'id': 'project', 'nombre_proyecto': 'Proyecto Norte'},
+          {'id': 'other-project', 'nombre_proyecto': otherProjectName},
         ]);
       }
       if (path.endsWith('/rol/records')) return _list(_roles);
@@ -238,6 +238,7 @@ Future<void> _mount(
   Size size,
   List<http.Request> requests, {
   double scale = 1,
+  bool disableAnimations = true,
   bool allowMembershipPatch = false,
   String membershipRole = '',
   List<Map<String, dynamic>>? users,
@@ -258,7 +259,7 @@ Future<void> _mount(
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
           textScaler: TextScaler.linear(scale),
-          disableAnimations: true,
+          disableAnimations: disableAnimations,
         ),
         child: child!,
       ),
@@ -295,7 +296,7 @@ Future<void> _open(WidgetTester tester) async {
 Future<void> _membership(WidgetTester tester) async {
   final project = find.widgetWithText(
     DropdownButtonFormField<String>,
-    'Proyecto para membresía y permisos',
+    'Proyecto para asignación y permisos',
   );
   await tester.ensureVisible(project);
   await tester.tap(project);
@@ -312,6 +313,222 @@ final _implementationText = RegExp(
 Finder _row(int index) => find.byKey(ValueKey('user-row-user$index'));
 
 void main() {
+  test('Spanish names, natural document, role labels and visible projects', () {
+    final people = [
+      for (final (id, surname, ci, role) in [
+        ('1', 'Oca', 'AB10', 'a'),
+        ('2', 'Ñu', 'AB002', 'z'),
+        ('3', 'Núñez', 'AB100000000000000000000', 'a'),
+        ('4', 'Álvarez', 'AB1', 'z'),
+      ])
+        RecordModel({
+          'id': id,
+          'primer_apellido': surname,
+          'carnet_identidad': ci,
+          'primer_nombre': 'Ana',
+          'rol': role,
+        }),
+    ];
+    final state = UsersState(
+      census: people.reversed.toList(),
+      roles: [
+        RecordModel({'id': 'z', 'nombre_rol': 'Área'}),
+        RecordModel({'id': 'a', 'nombre_rol': 'Ventas'}),
+      ],
+      projects: [
+        RecordModel({'id': 'p', 'nombre_proyecto': 'Centro'}),
+        RecordModel({'id': 'q', 'nombre_proyecto': 'Sur'}),
+      ],
+      assignments: [
+        for (final (id, project, free) in [
+          ('1', 'q', false),
+          ('1', 'p', false),
+          ('2', 'p', true),
+          ('3', 'q', true),
+        ])
+          RecordModel({'usuario': id, 'proyecto': project, 'disponible': free}),
+      ],
+    );
+    String ids(UsersColumn column, {bool asc = true, String? project}) => state
+        .copyWith(
+          order: (column: column, ascending: asc),
+          projectFilter: project,
+        )
+        .orderedMatches(null)
+        .map((u) => u.id)
+        .join();
+    expect(ids(UsersColumn.name), '4321');
+    expect(ids(UsersColumn.document), '4213');
+    expect(ids(UsersColumn.role), '2413');
+    expect(ids(UsersColumn.role, asc: false), '1324');
+    expect(state.scopeLabel('1'), 'Centro, Sur');
+    expect(ids(UsersColumn.scope), '2134');
+    expect(ids(UsersColumn.scope, project: 'p'), '21');
+    expect(ids(UsersColumn.scope, project: 'p', asc: false), '12');
+  });
+
+  for (final width in [1440.0, 800.0, 560.0]) {
+    testWidgets('adaptive toolbar and persistent summary at $width', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        Size(width, 1200),
+        [],
+        scale: width == 560 ? 1.6 : 1,
+        disableAnimations: width != 800,
+      );
+      final wide = width > 1024;
+      final project = tester.getRect(
+        find.byKey(const Key('directory-project')),
+      );
+      final search = tester.getRect(find.byKey(const Key('users-search')));
+      final reload = find.byTooltip('Recargar');
+      final create = tester.getRect(
+        find.widgetWithText(FilledButton, 'Crear usuario'),
+      );
+      final upload = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'Importar Excel'),
+      );
+      final download = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'Exportar Excel'),
+      );
+      expect(tester.getSize(reload).shortestSide, greaterThanOrEqualTo(48));
+      expect(search.right, lessThan(tester.getRect(reload).left));
+      expect(upload.width, closeTo(download.width, .01));
+      expect(upload.height, download.height);
+      if (wide) {
+        expect(project.right, lessThan(search.left));
+        expect(create.width, closeTo(upload.width, .1));
+        expect(create.height, upload.height);
+      } else {
+        expect(project.bottom, lessThan(search.top));
+        expect(create.width, project.width);
+        expect(create.bottom, lessThan(upload.top));
+      }
+      if (width == 560) {
+        expect(download.top, greaterThan(upload.bottom));
+      } else {
+        expect(download.top, upload.top);
+      }
+      await tester.tap(
+        find.byTooltip(wide ? 'Ocultar roles' : 'Mostrar roles'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(
+        find.byTooltip(wide ? 'Mostrar roles' : 'Ocultar roles'),
+        findsOneWidget,
+      );
+      expect(find.text('Total'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('global sort before grouping, search and native arrows', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      requests,
+      users: [
+        for (var i = 0; i < 55; i++)
+          {..._user(i), 'carnet_identidad': 'A00${55 - i}'},
+      ],
+      assignments: [
+        for (var i = 0; i < 20; i++)
+          {
+            'id': 'm$i',
+            'proyecto': 'project',
+            'usuario': 'user$i',
+            'disponible': i == 19,
+          },
+      ],
+    );
+    DataTable table() => tester.widget<DataTable>(find.byType(DataTable));
+    expect(table().sortColumnIndex, isNull);
+    expect(table().columns.first.onSort, isNull);
+    expect(table().columns.last.onSort, isNull);
+    final vertical = tester
+        .widgetList<Scrollbar>(find.byType(Scrollbar))
+        .map((s) => s.controller)
+        .whereType<ScrollController>()
+        .firstWhere((c) => c.hasClients && c.position.axis == Axis.vertical);
+    vertical.jumpTo(300);
+    await tester.pump();
+    table().columns[2].onSort!(2, true);
+    await tester.pumpAndSettle();
+    expect(vertical.offset, 0);
+    expect(table().sortColumnIndex, 2);
+    expect(table().sortAscending, isTrue);
+    expect(table().rows.first.key, const ValueKey('user-row-user54'));
+    await tester.ensureVisible(find.text('Siguiente'));
+    await tester.tap(find.text('Siguiente'));
+    await tester.pumpAndSettle();
+    expect(table().rows.first.key, const ValueKey('user-row-user4'));
+    await tester.tap(find.text('CI'));
+    await tester.pumpAndSettle();
+    expect(table().sortAscending, isFalse);
+    expect(table().rows.first.key, const ValueKey('user-row-user0'));
+    expect(find.text('Grupo 1 de 2'), findsOneWidget);
+    await tester.tap(find.text('Usuario'));
+    await tester.pumpAndSettle();
+    expect(table().sortAscending, isTrue);
+    await tester.enterText(find.byKey(const Key('users-search')), 'supervisor');
+    await tester.pump(searchDebounce);
+    await tester.pumpAndSettle();
+    expect(table().rows, hasLength(45));
+    expect(table().sortColumnIndex, 3);
+    expect(
+      requests
+          .lastWhere((r) => r.url.queryParameters['fields'] == 'id')
+          .url
+          .queryParameters['filter'],
+      contains('rol.nombre_rol ~'),
+    );
+    await tester.ensureVisible(find.byKey(const Key('directory-project')));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DataTable),
+        matching: find.text('Proyecto'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(table().sortColumnIndex, 5);
+    await tester.tap(find.byKey(const Key('directory-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Proyecto Norte').last);
+    await tester.pumpAndSettle();
+    expect(table().sortColumnIndex, isNull);
+    expect(find.text('Disponible'), findsOneWidget);
+    await tester.tap(find.text('Disponible'));
+    await tester.pumpAndSettle();
+    expect(table().rows, hasLength(10));
+    expect(table().rows.first.key, const ValueKey('user-row-user19'));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('users-summary')),
+        matching: find.text('20'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      requests.where((r) => r.url.path.contains('/usuario/records/')),
+      isEmpty,
+    );
+    final action = find.byKey(const ValueKey('account-user19'));
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(
+      requests.any((r) => r.url.path.endsWith('/usuario/records/user19')),
+      isTrue,
+    );
+    await _open(tester);
+  });
   testWidgets(
     'membership switches reflect unknown values and save availability',
     (tester) async {
@@ -334,7 +551,7 @@ void main() {
       final available = find.widgetWithText(SwitchListTile, 'Disponible');
       expect(tester.widget<SwitchListTile>(available).onChanged, isNotNull);
       expect(
-        find.text('Guardar permisos y estados de esta membresía'),
+        find.text('Guardar permisos y estados del proyecto'),
         findsOneWidget,
       );
       await tester.ensureVisible(available);
@@ -377,7 +594,7 @@ void main() {
           .widget<FilledButton>(
             find.widgetWithText(
               FilledButton,
-              'Guardar permisos y estados de esta membresía',
+              'Guardar permisos y estados del proyecto',
             ),
           )
           .onPressed,
@@ -481,7 +698,7 @@ void main() {
       );
       final projectPicker = find.widgetWithText(
         DropdownButtonFormField<String>,
-        'Proyecto para membresía y permisos',
+        'Proyecto para asignación y permisos',
       );
       await tester.tap(projectPicker);
       await tester.pumpAndSettle();
@@ -660,30 +877,31 @@ void main() {
     },
   );
 
-  testWidgets(
-    'user chooses a project and sees unknown membership status',
-    (tester) async {
-      await _mount(
-        tester,
-        const Size(800, 1280),
-        [],
-        users: [_user(0)],
-        assignments: [
-          {'id': 'a', 'usuario': 'user0', 'proyecto': 'project'},
-        ],
-      );
-      expect(find.byKey(const Key('users-table')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('directory-project')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Proyecto Norte').last);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('users-table')), findsOneWidget);
-      expect(find.text('Disponible'), findsOneWidget);
-      expect(find.text('—'), findsWidgets);
-    },
-  );
+  testWidgets('user chooses a project and sees unknown membership status', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(800, 1280),
+      [],
+      users: [_user(0)],
+      assignments: [
+        {'id': 'a', 'usuario': 'user0', 'proyecto': 'project'},
+      ],
+    );
+    expect(find.byKey(const Key('users-table')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('directory-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Proyecto Norte').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('users-table')), findsOneWidget);
+    expect(find.text('Disponible'), findsOneWidget);
+    expect(find.text('—'), findsWidgets);
+  });
 
-  testWidgets('export project with a long name fits and can be selected', (tester) async {
+  testWidgets('export project with a long name fits and can be selected', (
+    tester,
+  ) async {
     final requests = <http.Request>[];
     final longName = 'Proyecto ${'muy largo ' * 30}';
     await _mount(
@@ -698,7 +916,10 @@ void main() {
     await tester.pumpAndSettle();
     final dialog = find.byType(AlertDialog).last;
     final field = find.byKey(const Key('export-project'));
-    expect(tester.widget<AlertDialog>(dialog).backgroundColor, appTheme.colorScheme.surface);
+    expect(
+      tester.widget<AlertDialog>(dialog).backgroundColor,
+      appTheme.colorScheme.surface,
+    );
     await tester.tap(field);
     await tester.pumpAndSettle();
     await tester.tap(find.text(longName).last);
@@ -710,7 +931,9 @@ void main() {
     expect(requests.where((r) => r.method != 'GET'), isEmpty);
   });
 
-  testWidgets('project assignment action is not in the users directory', (tester) async {
+  testWidgets('project assignment action is not in the users directory', (
+    tester,
+  ) async {
     await _mount(
       tester,
       const Size(1024, 768),
@@ -837,7 +1060,7 @@ void main() {
       expect(find.text('Permitido'), findsNothing);
       final save = find.widgetWithText(
         FilledButton,
-        'Guardar permisos y estados de esta membresía',
+        'Guardar permisos y estados del proyecto',
       );
       expect(tester.widget<FilledButton>(save).onPressed, isNull);
       final role = find.widgetWithText(
@@ -960,7 +1183,7 @@ void main() {
         tester.widget<DropdownButton<PermissionOverride>>(permission).value,
         PermissionOverride.allow,
       );
-      final save = find.text('Guardar permisos y estados de esta membresía');
+      final save = find.text('Guardar permisos y estados del proyecto');
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pumpAndSettle();
@@ -1306,7 +1529,7 @@ void main() {
         final search = tester.getRect(find.byKey(const Key('users-search')));
         final table = tester.getRect(find.byKey(const Key('users-table')));
         expect(summary.bottom, lessThanOrEqualTo(directory.top));
-        expect(search.top, greaterThanOrEqualTo(summary.bottom));
+        expect(search.bottom, lessThanOrEqualTo(summary.top));
         expect(table.top, greaterThanOrEqualTo(search.bottom));
         final bars = tester
             .widgetList<Scrollbar>(find.byType(Scrollbar))
@@ -1388,8 +1611,8 @@ void main() {
         }
         expect(
           tester
-              .widget<OutlinedButton>(
-                find.widgetWithText(OutlinedButton, 'Crear usuario'),
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Crear usuario'),
               )
               .onPressed,
           isNotNull,
@@ -1524,16 +1747,14 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('create-role')));
       await tester.tap(find.byKey(const Key('create-role')));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find
-            .byWidgetPredicate(
-              (widget) =>
-                  widget is DropdownMenuItem<String> &&
-                  widget.value == 'laptop',
-            )
-            .last,
-      );
+      await tester.tap(find.text('LAPTOP').hitTestable().last);
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .state<FormFieldState<String>>(find.byKey(const Key('create-role')))
+            .value,
+        'laptop',
+      );
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       final post = requests.singleWhere((r) => r.method == 'POST');
@@ -1605,14 +1826,14 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('create-role')));
       await tester.tap(find.byKey(const Key('create-role')));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find
-            .byWidgetPredicate(
-              (w) => w is DropdownMenuItem<String> && w.value == 'laptop',
-            )
-            .last,
-      );
+      await tester.tap(find.text('LAPTOP').hitTestable().last);
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .state<FormFieldState<String>>(find.byKey(const Key('create-role')))
+            .value,
+        'laptop',
+      );
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(requests.where((r) => r.method == 'POST').length, 1);
@@ -1627,7 +1848,12 @@ void main() {
       expect(find.text('Comprobar resultado'), findsOneWidget);
       await tester.tap(find.text('Comprobar resultado'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('ausencia en esta lectura'), findsWidgets);
+      expect(
+        find.text(
+          'La cuenta aún no aparece. Es posible que se haya creado. No repitas el alta.',
+        ),
+        findsWidgets,
+      );
       await tester.tap(find.text('Nueva alta distinta'));
       await tester.pumpAndSettle();
       expect(find.textContaining('No repitas ese CI'), findsOneWidget);
@@ -1664,14 +1890,14 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('create-role')));
       await tester.tap(find.byKey(const Key('create-role')));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find
-            .byWidgetPredicate(
-              (w) => w is DropdownMenuItem<String> && w.value == 'laptop',
-            )
-            .last,
-      );
+      await tester.tap(find.text('LAPTOP').hitTestable().last);
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .state<FormFieldState<String>>(find.byKey(const Key('create-role')))
+            .value,
+        'laptop',
+      );
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(requests.where((r) => r.method == 'POST').length, 1);
@@ -1699,7 +1925,7 @@ void main() {
         await _select(tester);
         await _open(tester);
         await _membership(tester);
-        final save = find.text('Guardar permisos y estados de esta membresía');
+        final save = find.text('Guardar permisos y estados del proyecto');
         await tester.ensureVisible(save);
         expect(find.byType(MosaicMark), findsOneWidget);
         expect(tester.takeException(), isNull);

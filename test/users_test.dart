@@ -877,7 +877,7 @@ void main() {
       expect(find.text('Borrador'), findsOneWidget);
       final dropdown = find.widgetWithText(
         DropdownButtonFormField<String>,
-        'Proyecto para membresía y permisos',
+        'Proyecto para asignación y permisos',
       );
       await tester.ensureVisible(dropdown);
       await tester.tap(dropdown);
@@ -885,7 +885,7 @@ void main() {
       await tester.tap(find.text('Proyecto').last);
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('Sin membresía en este proyecto'),
+        find.text('El usuario no está asignado a este proyecto.'),
         findsOneWidget,
       );
       final assign = find.text('Asignar a este proyecto');

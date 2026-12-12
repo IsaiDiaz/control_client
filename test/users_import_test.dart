@@ -137,6 +137,14 @@ void main() {
     );
   });
 
+  test('unknown row diagnostics never reach the user', () {
+    expect(
+      importReason('SQL: private'),
+      'No se pudo importar esta fila. Revisa los datos.',
+    );
+    expect(importReason('CI already exists.'), 'El CI ya existe.');
+  });
+
   test('the CI password reason uses the range sent by the server', () {
     expect(
       importReason(

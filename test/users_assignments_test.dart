@@ -703,7 +703,7 @@ void main() {
     expect(posts, 1);
     expect(
       controller.error,
-      contains('La membresía se guardó, pero no se pudo actualizar'),
+      contains('La asignación se guardó, pero no se pudo actualizar'),
     );
     expect(controller.error, isNot(contains('No se pudo asignar')));
     await controller.assignMembership('p');

@@ -56,9 +56,12 @@ void main() {
     );
     await tester.pumpWidget(MaterialApp(home: HealthPage(service: service)));
     expect(find.byType(MosaicLoader), findsOneWidget);
-    response.complete(http.Response('{"message":"OK","data":{}}', 200));
+    response.complete(
+      http.Response('{"message":"API internal details","data":{}}', 200),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('OK'), findsOneWidget);
+    expect(find.text('Servidor disponible.'), findsOneWidget);
+    expect(find.textContaining('API'), findsNothing);
   });
 
   testWidgets('shows an error when the request fails', (tester) async {
@@ -69,7 +72,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: HealthPage(service: service)));
     await tester.pumpAndSettle();
     expect(
-      find.text('No se pudo consultar el estado del servidor.'),
+      find.text(
+        'No se pudo consultar el estado del servidor. Comprueba la conexión.',
+      ),
       findsOneWidget,
     );
   });

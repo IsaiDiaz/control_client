@@ -9,7 +9,6 @@ import '../data/users_import_service.dart';
 /// propio mensaje para no duplicar límites del campo.
 String importReason(String? reason) {
   final text = reason?.trim() ?? '';
-  if (text.isEmpty) return 'Error desconocido.';
   if (text.startsWith('CI cannot be used as initial password')) {
     final range = RegExp(r'\((\d+)[–-](\d+)').firstMatch(text);
     if (range == null) {
@@ -31,7 +30,7 @@ String importReason(String? reason) {
             'El nombre de usuario generado supera 100 caracteres.',
         'Username unavailable.': 'No se pudo asignar un nombre de usuario.',
       }[text] ??
-      text;
+      'No se pudo importar esta fila. Revisa los datos.';
 }
 
 /// Resumen de la importación y asociación opcional de los usuarios creados.
@@ -119,27 +118,22 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                 'Creados: $created. Errores: ${widget.result.errors}.',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              const SizedBox(height: 4),
-              Text(
-                'Importación: ${widget.result.id}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
               if (failedRows.isNotEmpty) ...[
                 const Divider(height: 24),
                 for (final row in failedRows)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: Text('Fila ${row.row}: ${importReason(row.reason)}'),
                   ),
               ],
               if (created > 0) ...[
                 const Divider(height: 24),
                 const Text(
-                  'Los usuarios creados son globales y no pertenecen a ningún proyecto hasta asociarlos.',
+                  'Las cuentas creadas no pertenecen a ningún proyecto hasta que las asignes.',
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Otros administradores pueden asociar al mismo usuario simultáneamente; no se garantiza unicidad.',
+                  'Si otro administrador asigna al mismo usuario a la vez, la asignación puede duplicarse.',
                 ),
                 if (projects.isNotEmpty &&
                     !_associated &&
@@ -168,9 +162,12 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                   ),
                   const SizedBox(height: 12),
                   if (locked.isNotEmpty)
-                    Text('${locked.length} asociación(es) incierta(s) no se volverán a enviar en esta sesión.'),
+                    Text(
+                      'Asignaciones sin confirmar: ${locked.length}. No se repetirán en esta sesión.',
+                    ),
                   FilledButton(
-                    onPressed: _projectId != null &&
+                    onPressed:
+                        _projectId != null &&
                             locked.length < createdIds.length &&
                             widget.canAct()
                         ? () => _assign(createdIds)
@@ -201,14 +198,14 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                       'Confirmados: ${_assigned.length}. Rechazados: ${_failed.length}. Inciertos: ${_uncertain.length}.',
                     ),
                     if (_uncertain.isNotEmpty) ...[
-                      const Text('Resultado incierto o relaciones duplicadas. El bloqueo solo se conserva en memoria durante esta sesión; al cambiar de sesión o cerrar la aplicación se pierde. Revisa manualmente y no reintentes mientras pueda haber operaciones en curso.'),
-                      for (final id in _uncertain)
-                        Text('• ${widget.names[id] ?? id}'),
+                      const Text(
+                        'Hay asignaciones sin confirmar o duplicadas. Revisa los proyectos de cada usuario. No repitas la asignación mientras pueda seguir en curso. Esta protección termina al cambiar de sesión o cerrar la aplicación.',
+                      ),
+                      for (final id in _uncertain) Text('• ${_userLabel(id)}'),
                     ],
                     if (_failed.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      for (final id in _failed)
-                        Text('• ${widget.names[id] ?? id}'),
+                      for (final id in _failed) Text('• ${_userLabel(id)}'),
                       const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: widget.canAct()
@@ -231,12 +228,20 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
             'Cerrar',
             style: TextStyle(
               color: _assigning
-                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .38)
+                  ? Theme.of(context).colorScheme.onSurface
+                        .withValues(alpha: .38)
                   : Theme.of(context).colorScheme.error,
             ),
           ),
         ),
       ],
     );
+  }
+
+  String _userLabel(String id) {
+    final name = widget.names[id];
+    if (name != null && name.isNotEmpty) return name;
+    final row = widget.result.rows.where((row) => row.userId == id).firstOrNull;
+    return row == null ? 'Nombre no disponible' : 'Fila ${row.row}';
   }
 }

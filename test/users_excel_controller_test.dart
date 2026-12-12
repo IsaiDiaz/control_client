@@ -8,6 +8,26 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'uncertain imports give recovery guidance without technical details',
+    () {
+      for (final code in [0, 409, 500]) {
+        final message = importErrorMessage(
+          UsersExcelException(code, 'HTTP private'),
+        );
+        expect(message, isNot(matches(RegExp('HTTP|private|clave|API'))));
+        expect(
+          message,
+          contains(code == 409 ? 'podría seguir' : 'No se pudo confirmar'),
+        );
+      }
+      expect(
+        importErrorMessage(const UsersExcelException(409, 'another file')),
+        'Este intento corresponde a otro archivo. Comprueba qué usuarios se crearon y consulta al administrador.',
+      );
+    },
+  );
+
+  test(
     'retry keeps the same import attempt and closes progress each time',
     () async {
       final controller = UsersExcelController()

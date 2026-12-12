@@ -9,7 +9,7 @@ class MosaicMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const pattern = [0, 1, 0, 2, 0, 3, 0, 1, 0];
+    const pattern = [0, 1, 0, 2, 0, 0, 0, 1, 0];
     final gap = size * .1;
     Widget square(int index, int row, int column) => Padding(
       padding: EdgeInsets.only(

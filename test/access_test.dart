@@ -203,7 +203,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AdminPage), findsOneWidget);
       expect(find.text('Conservar borrador'), findsOneWidget);
-      expect(find.textContaining('Acceso desconocido:'), findsOneWidget);
+      expect(find.text('No se pudo verificar tu acceso. Reintenta cuando tengas conexión.'), findsOneWidget);
       final blocked = tester.widget<AbsorbPointer>(
         find
             .ancestor(
@@ -1086,12 +1086,14 @@ void main() {
       expect(find.byTooltip('Cerrar sesión'), findsOneWidget);
       expect(find.byTooltip('Navegación'), findsOneWidget);
       expect(find.text('Trabajo en progreso'), findsNothing);
+      expect(find.byIcon(Icons.block), findsNothing);
       started = true;
       auth.access.callbacks['butaca/*']!();
       await tester.pumpAndSettle();
       expect(waiting, findsNothing);
       expect(find.text('Impresión'), findsOneWidget);
-      expect(find.text('Trabajo en progreso'), findsOneWidget);
+      expect(find.byIcon(Icons.block), findsOneWidget);
+      expect(find.text('Trabajo en progreso'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -1147,15 +1149,12 @@ void main() {
       expect(
         tester
             .widget<AbsorbPointer>(
-              find.ancestor(
-                of: find.text('Trabajo en progreso'),
-                matching: find.byType(AbsorbPointer),
-              ).first,
+              find.byKey(const Key('operation-content')),
             )
             .absorbing,
         isTrue,
       );
-      await tester.tap(find.text('Trabajo en progreso'));
+      await tester.tapAt(tester.getCenter(find.byKey(const Key('operation-content'))));
       expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsOneWidget);
 
       auth.access.online = true;

@@ -214,7 +214,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('B'));
     await tester.pumpAndSettle();
-    expect(find.text('Rol: SUPERVISOR (membresía)'), findsOneWidget);
+    expect(find.text('Rol: SUPERVISOR (del proyecto)'), findsOneWidget);
     expect(find.textContaining('Rol: LAPTOP'), findsNothing);
     expect(find.text('Permisos efectivos: 2'), findsOneWidget);
     expect(auth.principalAdministrator, isFalse);
