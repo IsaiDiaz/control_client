@@ -3,21 +3,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
-import '../../auth/application/access_controller.dart';
-import '../../auth/presentation/identity_dialog.dart';
+import '../../access/application/access_controller.dart';
+import '../../account/application/account_controller.dart';
+import '../../account/presentation/identity_dialog.dart';
+import '../../access/presentation/navigation_menu.dart';
+import '../../access/application/navigation_catalog.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../../../shared/widgets/mosaic_mark.dart';
+import '../../../shared/widgets/confirmation_dialog.dart';
 
 import '../application/admin_controller.dart';
+import '../application/users_controller.dart';
 import '../data/base_import_service.dart';
 import '../data/project_service.dart';
 import 'users_page.dart';
+import 'users_picker_dialog.dart';
 
 class AdminPage extends ConsumerStatefulWidget {
-  const AdminPage({super.key, required this.session, required this.onLogout});
+  const AdminPage({super.key, required this.session, required this.onLogout, this.operationRoutes = const [], this.adminPermissions = const {'PANTALLA_PROYECTOS', 'PANTALLA_USUARIOS'}, this.onNavigate, required this.rememberUsername});
 
   final SessionKey session;
   final VoidCallback onLogout;
+  final List<NavigationRoute> operationRoutes;
+  final Set<String> adminPermissions;
+  final ValueChanged<NavigationRoute>? onNavigate;
+  final Future<void> Function(String username) rememberUsername;
 
   @override
   ConsumerState<AdminPage> createState() => _AdminPageState();
@@ -34,6 +44,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   void initState() {
     super.initState();
+    _users = !widget.adminPermissions.contains('PANTALLA_PROYECTOS') &&
+        widget.adminPermissions.contains('PANTALLA_USUARIOS');
+    _visitedUsers = _users;
     Future.microtask(() {
       if (mounted) _controller.reload();
     });
@@ -46,6 +59,13 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        leading: Builder(
+          builder: (context) => IconButton(
+            tooltip: 'Navegación',
+            icon: const Icon(Icons.menu),
+            onPressed: () => Scaffold.of(context).openDrawer(),
+          ),
+        ),
         backgroundColor: colors.primary,
         foregroundColor: colors.onPrimary,
         actions: [
@@ -58,9 +78,15 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               showDialog<void>(
                 context: context,
                 builder: (_) => IdentityDialog(
-                  service: ref.read(userServiceProvider(widget.session)),
+                  controller: ref.read(accountProvider(widget.session)),
                   user: user,
+                  roleDescription: access.snapshot!.membership == null
+                      ? '${access.snapshot!.principalRole.getStringValue('nombre_rol')} (principal)'
+                      : access.snapshot!.membership!.getStringValue('rol').isEmpty
+                      ? '${access.snapshot!.principalRole.getStringValue('nombre_rol')} (heredado)'
+                      : '${access.snapshot!.role.getStringValue('nombre_rol')} (membresía)',
                   onLogout: widget.onLogout,
+                  rememberUsername: widget.rememberUsername,
                   onSaved: (changed) {
                     if (changed) {
                       widget.onLogout();
@@ -83,46 +109,28 @@ class _AdminPageState extends ConsumerState<AdminPage> {
         ],
       ),
       drawer: Drawer(
-        child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                color: Theme.of(context).colorScheme.primary,
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  'CONTROL / ADMINISTRADOR',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onPrimary,
-                  ),
-                ),
-              ),
-              ListTile(
-                selected: !_users,
-                leading: const Icon(Icons.folder_outlined),
-                title: const Text('Proyectos'),
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => _users = false);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.people_outline),
-                title: const Text('Usuarios'),
-                selected: _users,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() {
-                    _users = true;
-                    _visitedUsers = true;
-                  });
-                },
-              ),
-            ],
-          ),
+        child: NavigationMenu(
+          routes: [
+            ...authorizedRoutes(adminRoutes, widget.adminPermissions),
+            ...widget.operationRoutes,
+          ],
+          selectedPermission: _users ? 'PANTALLA_USUARIOS' : 'PANTALLA_PROYECTOS',
+          onSelected: (route) {
+            if (route.permission == 'PANTALLA_PROYECTOS' ||
+                route.permission == 'PANTALLA_USUARIOS') {
+              setState(() {
+                _users = route.permission == 'PANTALLA_USUARIOS';
+                if (_users) _visitedUsers = true;
+              });
+            } else {
+              widget.onNavigate?.call(route);
+            }
+          },
         ),
       ),
-      body: IndexedStack(
+        body: widget.adminPermissions.isEmpty
+            ? const Center(child: Text('No hay pantallas permitidas para este rol.'))
+            : IndexedStack(
         index: _users ? 1 : 0,
         children: [
           SafeArea(
@@ -223,8 +231,12 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               ),
             ),
           ),
-          if (_visitedUsers)
-            UsersPage(session: widget.session, onLogout: widget.onLogout)
+          if (_visitedUsers && widget.adminPermissions.contains('PANTALLA_USUARIOS'))
+            UsersPage(
+              session: widget.session,
+              onLogout: widget.onLogout,
+              rememberUsername: widget.rememberUsername,
+            )
           else
             const SizedBox.shrink(),
         ],
@@ -314,12 +326,45 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 '${project.getIntValue('cantidad_impresora')} impresoras · '
                 '${project.getIntValue('cantidad_laptops')} laptops',
               ),
+              trailing: IconButton(
+                tooltip: 'Agregar usuarios al proyecto',
+                icon: const Icon(Icons.group_add_outlined),
+                onPressed: () => _addProjectUsers(project.id),
+              ),
               onTap: () => _controller.select(project),
             ),
         ],
       ),
     ),
   );
+
+  Future<void> _addProjectUsers(String projectId) async {
+    final users = ref.read(usersProvider(widget.session).notifier);
+    if (users.projects.isEmpty) await users.initialize();
+    if (!mounted) return;
+    users.clearBulk();
+    final success = await showDialog<bool>(
+      context: context,
+      builder: (_) => UncontrolledProviderScope(
+        container: ProviderScope.containerOf(context),
+        child: UsersPickerDialog(
+          session: widget.session,
+          targetProjectId: projectId,
+          canAct: () =>
+              mounted &&
+              ref.read(accessProvider(widget.session)).allows(
+                    ref.read(platformProvider),
+                    widget.session.admittedAdmin,
+                  ) &&
+              (ref.read(userServiceProvider(widget.session)).canWrite?.call() ??
+                  true),
+        ),
+      ),
+    );
+    if (success == true && mounted) {
+      await _controller.reload();
+    }
+  }
 
   Widget _editor() => Card(
     child: Padding(
@@ -444,29 +489,14 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     final projectName = project.isEmpty
         ? 'proyecto seleccionado'
         : project.first.getStringValue('nombre_proyecto');
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showConfirmationDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(mode == 'cargar' ? 'Cargar BASE' : 'Agregar butacas'),
-        content: Text(
-          mode == 'cargar'
-              ? 'Cargar BASE en $projectName. Esta operación requiere que el proyecto no tenga butacas.'
-              : 'Agregar butacas a $projectName. Las butacas ya existentes se omitirán.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              'Cancelar',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Continuar'),
-          ),
-        ],
-      ),
+      title: mode == 'cargar' ? 'Cargar BASE' : 'Agregar butacas',
+      content: mode == 'cargar'
+          ? 'Cargar BASE en $projectName. Esta operación requiere que el proyecto no tenga butacas.'
+          : 'Agregar butacas a $projectName. Las butacas ya existentes se omitirán.',
+      cancelLabel: 'Cancelar',
+      confirmLabel: 'Continuar',
     );
     if (confirmed != true || !mounted || _controller.selectedId != projectId) {
       return;

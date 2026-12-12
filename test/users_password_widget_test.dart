@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
+import 'package:control_client/features/account/application/account_controller.dart';
+import 'package:control_client/features/account/data/account_service.dart';
 import 'package:control_client/features/admin/presentation/users_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,9 +74,16 @@ void main() {
           overrides: [
             currentSessionProvider.overrideWithValue(session),
             userServiceProvider(session).overrideWithValue(UserService(client)),
+            accountServiceProvider(session).overrideWithValue(
+              AccountService(client),
+            ),
           ],
           child: MaterialApp(
-            home: UsersPage(session: session, onLogout: () => logouts++),
+            home: UsersPage(
+              session: session,
+              onLogout: () => logouts++,
+              rememberUsername: (_) async {},
+            ),
           ),
         ),
       );

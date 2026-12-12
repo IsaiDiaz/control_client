@@ -4,13 +4,19 @@ import 'dart:convert';
 import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
-import 'package:control_client/features/auth/data/access_service.dart';
+import 'package:control_client/features/access/data/access_service.dart';
+import 'package:control_client/features/access/application/access_controller.dart';
+import 'package:control_client/features/auth/application/login_controller.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
-import 'package:control_client/features/auth/presentation/access_page.dart';
+import 'package:control_client/features/access/presentation/access_page.dart';
+import 'package:control_client/features/access/presentation/session_page.dart';
+import 'package:control_client/features/access/presentation/work_in_progress_page.dart';
+import 'package:control_client/features/access/application/navigation_catalog.dart';
 import 'package:control_client/core/notices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:control_client/app.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pocketbase/pocketbase.dart';
@@ -23,9 +29,13 @@ RecordModel record(String id, [Map<String, dynamic> data = const {}]) =>
     RecordModel({...data, 'id': id});
 AccessSnapshot snapshot({
   bool admin = false,
-  String roleId = 'r',
-  String projectId = 'p',
-  Set<String> denials = const {},
+    String roleId = 'r',
+    String projectId = 'p',
+    Set<String> denials = const {},
+    Set<String> permissionCodes = const {},
+    bool projectHasBase = true,
+    List<RecordModel> assignedProjects = const [],
+    List<String> projectIds = const [],
 }) => AccessSnapshot(
   user: record('self', {'rol': 'principal'}),
   principalRole: record('principal', {
@@ -42,8 +52,14 @@ AccessSnapshot snapshot({
       : record('m', {
           'permisos_adicionales': ['c'],
           'permisos_revocados': denials.toList(),
-        }),
-);
+           }),
+  permissionCodes: permissionCodes.isEmpty && admin
+      ? {'PANTALLA_PROYECTOS', 'PANTALLA_USUARIOS'}
+      : permissionCodes,
+  projectHasBase: projectHasBase,
+  assignedProjects: assignedProjects,
+  projectIds: projectIds,
+ );
 Future<void> settle() async {
   for (var i = 0; i < 15; i++) {
     await Future<void>.delayed(Duration.zero);
@@ -51,6 +67,12 @@ Future<void> settle() async {
 }
 
 void main() {
+  test('only a 403 from the optional reset subscription is classified as optional', () {
+    expect(isOptionalResetSubscriptionDenied(ClientException(statusCode: 403)), isTrue);
+    expect(isOptionalResetSubscriptionDenied(ClientException(statusCode: 500)), isFalse);
+    expect(isOptionalResetSubscriptionDenied(StateError('denied')), isFalse);
+  });
+
   test(
     'unavailable membership still supplies project and alternate role',
     () async {
@@ -64,26 +86,15 @@ void main() {
             body = {'id': 'principal', 'nombre_rol': 'LAPTOP'};
           } else if (r.url.path.endsWith('/rol/records/alternate')) {
             body = {'id': 'alternate', 'nombre_rol': 'SUPERVISOR'};
-          } else if (r.url.path.endsWith('/proyecto/records/p')) {
-            body = {'id': 'p', 'nombre_proyecto': 'Proyecto'};
           } else {
-            final membership = r.url.path.contains('/proyecto_usuario/');
+            expect(r.url.path, endsWith('/usuario_roles_permisos/records'));
             body = {
               'page': 1,
               'perPage': 500,
               'totalPages': 1,
               'totalItems': 1,
               'items': [
-                if (membership)
-                  {
-                    'id': 'm',
-                    'usuario': 'self',
-                    'proyecto': 'p',
-                    'rol': 'alternate',
-                    'disponible': false,
-                  }
-                else
-                  {'id': 'p', 'nombre_proyecto': 'Proyecto'},
+                accessRow(membership: 'alternate', roleName: 'SUPERVISOR'),
               ],
             };
           }
@@ -93,7 +104,7 @@ void main() {
       pb.authStore.save('token', record('self'));
       final result = await AccessService(pb).read(selectedProjectId: 'p');
       expect(result.project?.id, 'p');
-      expect(result.membership?.id, 'm');
+      expect(result.membership?.id, 'mp');
       expect(result.role.id, 'alternate');
     },
   );
@@ -114,6 +125,24 @@ void main() {
             body = {
               'id': admin ? 'admin-role' : 'regular-role',
               'nombre_rol': admin ? 'ADMINISTRADOR' : 'LAPTOP',
+              if (admin) 'permisos': ['projects', 'users'],
+            };
+          } else if (r.url.path.endsWith('/permiso/records')) {
+            body = {
+              'items': [
+                {
+                  'id': 'projects',
+                  'codigo_permiso': 'PANTALLA_PROYECTOS',
+                },
+                {
+                  'id': 'users',
+                  'codigo_permiso': 'PANTALLA_USUARIOS',
+                },
+              ],
+              'page': 1,
+              'perPage': 500,
+              'totalPages': 1,
+              'totalItems': 2,
             };
           } else {
             body = {
@@ -196,6 +225,8 @@ void main() {
     service.reader = () async => AccessSnapshot(
       user: record('self'),
       project: record('p'),
+      membership: record('m'),
+      projectHasBase: true,
       principalRole: principal,
       role: record('member', {
         'nombre_rol': 'ADMINISTRADOR',
@@ -257,6 +288,165 @@ void main() {
     await stream.close();
     await settle();
     expect(calls, 1);
+  });
+
+  test('optional reset subscription treats PocketBase realtime 403 as unavailable', () async {
+    final submittedTopics = <List<dynamic>>[];
+    final streams = <StreamController<List<int>>>[];
+    var postCount = 0;
+    var connectionCount = 0;
+    final transport = MockClient.streaming((request, body) async {
+      if (request.method == 'POST') {
+        final payload = jsonDecode(await utf8.decodeStream(body)) as Map;
+        submittedTopics.add(List<dynamic>.from(payload['subscriptions']));
+        postCount++;
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(postCount == 1 ? '{"message":"not authorized","data":{}}' : '{}')),
+          postCount == 1 ? 403 : 200,
+        );
+      }
+      connectionCount++;
+      final connectionId = 'connection-$connectionCount';
+      late final StreamController<List<int>> stream;
+      stream = StreamController<List<int>>(
+        onListen: () => stream.add(
+          utf8.encode(
+            'id: $connectionId\nevent: PB_CONNECT\ndata: {"clientId":"$connectionId"}\n\n',
+          ),
+        ),
+      );
+      streams.add(stream);
+      return http.StreamedResponse(
+        stream.stream,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    });
+    final service = AccessService(
+      PocketBase(
+        'http://example.test',
+        httpClientFactory: () => transport,
+      ),
+    );
+
+    expect(await service.watchProjectReset('self', (_) {}), isNull);
+    final remove = await service.watch('usuario/self', () {});
+    expect(submittedTopics.last, ['usuario/self']);
+    expect(submittedTopics.last, isNot(contains('project_reset/self')));
+    await remove();
+    expect(connectionCount, 2);
+    await Future.wait(streams.map((stream) => stream.close()));
+  });
+
+  test('desktop SDK logout isolates realtime topics across logins', () async {
+    final posts = <List<String>>[];
+    final streams = <StreamController<List<int>>>[];
+    var user = '';
+    String? denied;
+    http.StreamedResponse json(Object value, [int status = 200]) =>
+        http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(value))), status);
+    final transport = MockClient.streaming((request, body) async {
+      final path = request.url.path;
+      final account = {'id': user, 'rol': 'role-$user'};
+      if (path.endsWith('/auth-with-password')) {
+        final claims = base64Url.encode(utf8.encode(jsonEncode({
+          'exp': 4102444800, 'type': 'auth', 'id': user,
+        }))).replaceAll('=', '');
+        return json({'token': 'e30.$claims.test', 'record': account});
+      }
+      if (path == '/api/health') return json({'code': 200});
+      if (path.endsWith('/usuario/records/$user')) return json(account);
+      if (path.endsWith('/rol/records/role-$user')) {
+        return json({'id': 'role-$user', 'nombre_rol': 'LAPTOP'});
+      }
+      if (path.endsWith('/usuario_roles_permisos/records')) {
+        return json({'items': [], 'page': 1, 'perPage': 500, 'totalPages': 0});
+      }
+      if (path != '/api/realtime') throw StateError(path);
+      if (request.method == 'POST') {
+        final payload = jsonDecode(await utf8.decodeStream(body)) as Map;
+        final topics = List<String>.from(payload['subscriptions']);
+        posts.add(topics);
+        if (topics.contains(denied) ||
+            topics.any((t) => t.startsWith('project_reset/') &&
+                t != 'project_reset/$user') ||
+            !request.headers.containsKey('Authorization')) {
+          return json({'message': 'not authorized'}, 403);
+        }
+        return json({});
+      }
+      final stream = StreamController<List<int>>();
+      streams.add(stream);
+      stream.add(utf8.encode('id: c${streams.length}\nevent: PB_CONNECT\ndata: {}\n\n'));
+      return http.StreamedResponse(stream.stream, 200,
+          headers: {'content-type': 'text/event-stream'});
+    });
+    final pb = PocketBase('http://example.test', httpClientFactory: () => transport);
+    final container = ProviderContainer(overrides: [
+      authServiceProvider.overrideWithValue(AuthService(pb)),
+      platformProvider.overrideWithValue(AppPlatform.windowsDesktop),
+    ]);
+    addTearDown(container.dispose);
+    final login = container.read(loginProvider.notifier);
+    Future<void> cycle(
+      String id, {
+      String? reject,
+      bool known = true,
+      bool reconnect = false,
+    }) async {
+      user = id;
+      denied = reject;
+      posts.clear();
+      await login.login(id, 'test');
+      final session = container.read(loginProvider).session!;
+      final provider = accessProvider(session);
+      final handle = container.listen(provider, (_, _) {});
+      final access = container.read(provider.notifier);
+      await access.start().timeout(const Duration(seconds: 3));
+      expect(posts.first, ['PB_CONNECT']);
+      expect(access.known, known);
+      if (known) {
+        expect(posts.last, contains('usuario/$id'));
+        expect(posts.last.contains('project_reset/$id'), reject == null);
+      } else {
+        expect(access.error, isNotNull);
+        expect(access.allows(AppPlatform.windowsDesktop, false), isFalse);
+      }
+      if (reconnect) {
+        final rejected = Completer<void>();
+        final before = streams.length;
+        final listener = container.listen(provider, (_, state) {
+          if (streams.length > before && !streams.last.hasListener &&
+              state.error != null && !rejected.isCompleted) {
+            rejected.complete();
+          }
+        });
+        denied = 'usuario/$id';
+        await streams.last.close();
+        await rejected.future.timeout(const Duration(seconds: 3));
+        expect(access.known, isFalse);
+        listener.close();
+        denied = null;
+        await access.resync().timeout(const Duration(seconds: 3));
+        expect(access.known, isTrue);
+        expect(posts.last, containsAll(['usuario/$id', 'project_reset/$id']));
+      }
+      await login.logout();
+      expect(pb.authStore.record, isNull);
+      expect(streams.last.hasListener, isFalse);
+      handle.close();
+      await streams.last.close();
+    }
+
+    await cycle('alpha');
+    await cycle('bravo', reconnect: true);
+    for (final topics in posts) {
+      expect(Uri.decodeComponent(topics.join(',')), isNot(contains('alpha')));
+    }
+    await cycle('bravo');
+    await cycle('bravo', reject: 'project_reset/bravo');
+    await cycle('bravo', reject: 'usuario/bravo', known: false);
+    await cycle('bravo', reject: 'PB_CONNECT', known: false);
   });
 
   test('loopback health check preserves authenticated record', () async {
@@ -382,6 +572,44 @@ void main() {
     disposeController(c);
   });
 
+  test('403 reset-channel absence does not block known access; old session topics are cleaned before Laptop', () async {
+    final adminService = FakeAccessService(PocketBase('http://example.test'))
+      ..reader = (() async => snapshot(admin: true))
+      ..resetForbidden = true;
+    final admin = createAccessController(adminService);
+    await admin.start();
+    expect(admin.known, isTrue);
+    expect(adminService.callbacks.keys, containsAll(['usuario/self', 'rol/principal']));
+    disposeController(admin);
+    await settle();
+    expect(adminService.callbacks, isEmpty);
+
+    final laptopService = FakeAccessService(PocketBase('http://example.test'))
+      ..reader = (() async => snapshot(
+        permissionCodes: {'PANTALLA_MONITOR'},
+        assignedProjects: [record('p', {'nombre_proyecto': 'Proyecto'})],
+        projectIds: ['p'],
+      ))
+      ..resetForbidden = true;
+    final laptop = createAccessController(laptopService);
+    await laptop.start();
+    expect(laptop.known, isTrue);
+    expect(laptop.snapshot!.permissionCodes, {'PANTALLA_MONITOR'});
+    expect(adminService.callbacks, isEmpty);
+    expect(
+      laptopService.callbacks.keys,
+      containsAll([
+        'usuario/self',
+        'rol/principal',
+        'rol/r',
+        'proyecto/p',
+        'proyecto_usuario/*',
+        'butaca/*',
+      ]),
+    );
+    disposeController(laptop);
+  });
+
   test('late read after disconnect never enables, late events after dispose are inert', () async {
     final service = FakeAccessService(PocketBase('http://example.test'));
     service.reader = () async => snapshot();
@@ -442,8 +670,53 @@ void main() {
     });
   }
 
-  test('access service resolves optional empty role fallback and overrides via real SDK reads', () async {
-    for (final membershipRole in ['', 'override']) {
+  test('catalog read failure stays unknown and succeeds after retry', () async {
+    final service = FakeAccessService(PocketBase('http://example.test'));
+    service.reader = () async => throw StateError('Permission catalog unavailable');
+    final controller = createAccessController(service);
+    await controller.start();
+    expect(controller.known, isFalse);
+    expect(controller.snapshot, isNull);
+    expect(controller.error, isNotNull);
+    service.reader = () async => snapshot(
+      permissionCodes: {'PANTALLA_IMPRESION'},
+    );
+    await controller.resync();
+    expect(controller.known, isTrue);
+    expect(controller.snapshot!.permissionCodes, {'PANTALLA_IMPRESION'});
+    disposeController(controller);
+  });
+
+  testWidgets('selected project maps effective IDs through the catalog with or without BASE', (tester) async {
+    expect(
+      detectAppPlatform(platform: TargetPlatform.android),
+      AppPlatform.androidMobile,
+    );
+    const monitorId = 'ugjblwflwj29qfe';
+    final laptopPermissionIds = [
+      for (var i = 0; i < operationRoutes.length; i++)
+        operationRoutes[i].permission == 'PANTALLA_MONITOR'
+            ? monitorId
+            : 'p${i.toString().padLeft(14, '0')}',
+    ];
+    final permissionRecords = [
+      for (var i = 0; i < operationRoutes.length; i++)
+        {
+          'id': laptopPermissionIds[i],
+          'nombre_permiso': operationRoutes[i].permission,
+          'codigo_permiso': operationRoutes[i].permission,
+        },
+    ];
+
+    Future<AccessSnapshot> readRole({
+      required String roleName,
+      required List<String> rolePermissionIds,
+      String? selectedProjectId,
+      bool membership = true,
+      bool hasBase = true,
+      List<String> grants = const [],
+      List<String> revocations = const [],
+    }) async {
       final pb = PocketBase(
         'http://example.test',
         httpClientFactory: () => MockClient((r) async {
@@ -453,91 +726,217 @@ void main() {
           } else if (r.url.path.contains('/rol/records/')) {
             data = {
               'id': r.url.pathSegments.last,
-              'nombre_rol': 'LAPTOP',
-              'permisos': [membershipRole.isEmpty ? 'a' : 'b'],
+              'nombre_rol': roleName,
+              'permisos': rolePermissionIds,
             };
-          } else if (r.url.path.endsWith('/proyecto/records/p')) {
-            data = {'id': 'p', 'nombre_proyecto': 'Proyecto'};
+          } else if (r.url.path.endsWith('/permiso/records')) {
+            data = {
+              'items': permissionRecords,
+              'page': 1,
+              'perPage': 500,
+              'totalPages': 1,
+              'totalItems': permissionRecords.length,
+            };
           } else {
-            final items = r.url.path.contains('/proyecto_usuario/')
-                ? [
-                    {
-                      'id': 'm',
-                      'usuario': 'self',
-                      'proyecto': 'p',
-                      'rol': membershipRole,
-                      'permisos_adicionales': ['c'],
-                      'permisos_revocados': ['c'],
-                    },
-                  ]
-                : [
-                    {'id': 'p', 'nombre_proyecto': 'Proyecto'},
-                  ];
+            expect(r.url.path, endsWith('/usuario_roles_permisos/records'));
+            final items = [
+              if (membership)
+                {
+                  ...accessRow(
+                    roleName: roleName,
+                    permissions: rolePermissionIds,
+                    count: hasBase ? 1 : 0,
+                    membership: null,
+                  ),
+                  'permisos_adicionales': grants,
+                  'permisos_revocados': jsonEncode(revocations),
+                },
+            ];
             data = {
               'items': items,
               'page': 1,
               'perPage': 500,
               'totalPages': 1,
-              'totalItems': 1,
+              'totalItems': items.length,
             };
           }
           return http.Response(jsonEncode(data), 200);
         }),
       );
-      pb.authStore.save('token', record('self'));
-      final result = await AccessService(pb).read(selectedProjectId: 'p');
-      expect(result.administrator, false);
-      expect(result.role.id, membershipRole.isEmpty ? 'principal' : 'override');
-      expect(result.permissions, {membershipRole.isEmpty ? 'a' : 'b'});
+      pb.authStore.save(
+        'e30.${base64Url.encode(utf8.encode(jsonEncode({
+          'exp': 4102444800,
+          'type': 'auth',
+          'id': 'self',
+        }))).replaceAll('=', '')}.test',
+        record('self'),
+      );
+      return AccessService(pb).read(selectedProjectId: selectedProjectId);
     }
+
+    final laptop = await readRole(
+      roleName: 'LAPTOP',
+      rolePermissionIds: laptopPermissionIds,
+      selectedProjectId: 'p',
+    );
+    expect(laptop.projectHasBase, isTrue);
+    expect(laptop.role.getStringValue('nombre_rol'), 'LAPTOP');
+    expect(
+      laptop.permissionCodes,
+      operationRoutes.map((route) => route.permission).toSet(),
+    );
+    expect(laptop.permissionCodes, hasLength(14));
+
+    final ensobrador = await readRole(
+      roleName: 'ENSOBRADOR',
+      rolePermissionIds: [monitorId],
+      selectedProjectId: 'p',
+    );
+    expect(ensobrador.projectHasBase, isTrue);
+    expect(ensobrador.membership?.getStringValue('rol'), isEmpty);
+    expect(ensobrador.role.getStringValue('nombre_rol'), 'ENSOBRADOR');
+    expect(ensobrador.permissionCodes, {'PANTALLA_MONITOR'});
+
+    final adjusted = await readRole(
+      roleName: 'ENSOBRADOR',
+      rolePermissionIds: [monitorId],
+      selectedProjectId: 'p',
+      grants: [laptopPermissionIds.first, monitorId],
+      revocations: [monitorId],
+    );
+    expect(adjusted.permissionCodes, {'PANTALLA_IMPRESION'});
+
+    final accountOnly = await readRole(
+      roleName: 'LAPTOP',
+      rolePermissionIds: laptopPermissionIds,
+    );
+    expect(accountOnly.accountOnly, isTrue);
+    expect(accountOnly.project, isNull);
+    expect(accountOnly.permissionCodes, isEmpty);
+
+    final noMembership = await readRole(
+      roleName: 'LAPTOP',
+      rolePermissionIds: laptopPermissionIds,
+      selectedProjectId: 'p',
+      membership: false,
+    );
+    expect(noMembership.membership, isNull);
+    expect(noMembership.role.id, 'principal');
+    expect(noMembership.project, isNull);
+    expect(noMembership.permissionCodes, isEmpty);
+
+    final wrongProject = await readRole(
+      roleName: 'LAPTOP',
+      rolePermissionIds: laptopPermissionIds,
+      selectedProjectId: 'other',
+    );
+    expect(wrongProject.membership, isNull);
+    expect(wrongProject.permissionCodes, isEmpty);
+
+    final noBase = await readRole(
+      roleName: 'ENSOBRADOR',
+      rolePermissionIds: [monitorId],
+      selectedProjectId: 'p',
+      hasBase: false,
+    );
+    expect(noBase.membership, isNotNull);
+    expect(noBase.projectHasBase, isFalse);
+    expect(noBase.permissionCodes, {'PANTALLA_MONITOR'});
+    expect(noBase.accountOnly, isFalse);
+
+    final routes = authorizedRoutes(operationRoutes, ensobrador.permissionCodes);
+    expect(routes.map((route) => route.permission), ['PANTALLA_MONITOR']);
+    await tester.pumpWidget(MaterialApp(
+      home: SessionPage(
+        onLogout: () {},
+        role: ensobrador.role.getStringValue('nombre_rol'),
+        roleDescription: 'heredado',
+        routes: routes,
+        onNavigate: (_) {},
+      ),
+    ));
+    expect(find.text('Rol: ENSOBRADOR (heredado)'), findsOneWidget);
+    await tester.tap(find.byTooltip('Navegación'));
+    await tester.pumpAndSettle();
+    expect(find.text('Monitor'), findsOneWidget);
+    expect(find.text('Impresión'), findsNothing);
+    expect(find.byKey(const ValueKey('PANTALLA_ARCHIVOS')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   test(
     'membership ADMINISTRADOR cannot elevate a non-admin principal',
     () async {
+      var queriedMemberships = false;
+      var resolvedOverrideRole = false;
+      final requests = <String>[];
       final pb = PocketBase(
         'http://example.test',
         httpClientFactory: () => MockClient((r) async {
+          requests.add('${r.method} ${r.url.path}');
           Object data;
           if (r.url.path.endsWith('/usuario/records/self')) {
             data = {'id': 'self', 'rol': 'principal'};
           } else if (r.url.path.endsWith('/principal')) {
             data = {'id': 'principal', 'nombre_rol': 'LAPTOP'};
           } else if (r.url.path.endsWith('/override')) {
+            resolvedOverrideRole = true;
             data = {'id': 'override', 'nombre_rol': 'ADMINISTRADOR'};
-          } else if (r.url.path.endsWith('/proyecto/records/p')) {
-            data = {'id': 'p'};
+          } else if (r.url.path.endsWith(
+            '/usuario_roles_permisos/records',
+          )) {
+            queriedMemberships = true;
+            data = {
+              'page': 1,
+              'perPage': 500,
+              'totalPages': 1,
+              'totalItems': 1,
+              'items': [
+                accessRow(membership: 'override', roleName: 'ADMINISTRADOR'),
+              ],
+            };
           } else {
             data = {
               'page': 1,
               'perPage': 500,
               'totalPages': 1,
               'totalItems': 1,
-              'items': r.url.path.contains('/proyecto_usuario/')
-                  ? [
-                      {
-                        'id': 'm',
-                        'usuario': 'self',
-                        'proyecto': 'p',
-                        'rol': 'override',
-                      },
-                    ]
-                  : [
-                      {'id': 'p'},
-                    ],
+              'items': [{'id': 'p'}],
             };
           }
           return http.Response(jsonEncode(data), 200);
         }),
       );
-      pb.authStore.save('token', record('self', {'rol': 'principal'}));
+      pb.authStore.save(
+        'e30.${base64Url.encode(utf8.encode(jsonEncode({
+          'exp': 4102444800,
+          'type': 'auth',
+          'id': 'self',
+        }))).replaceAll('=', '')}.test',
+        record('self', {'rol': 'principal'}),
+      );
+      expect(pb.authStore.record?.id, 'self');
       final service = AuthService(pb);
       expect(await service.resolveProjectRole(), (null, 'LAPTOP'));
       expect(service.principalAdministrator, false);
+      expect(pb.authStore.record?.id, 'self');
+      expect(pb.authStore.record?.id, 'self');
       await expectLater(
         AccessService(pb).read(selectedProjectId: 'p'),
-        throwsStateError,
+        throwsA(isA<InvalidProjectRole>()),
       );
+      expect(
+        requests,
+        containsAllInOrder([
+          'GET /api/collections/rol/records/principal',
+          'GET /api/collections/usuario/records/self',
+          'GET /api/collections/rol/records/principal',
+          'GET /api/collections/usuario_roles_permisos/records',
+          'GET /api/collections/rol/records/override',
+        ]),
+      );
+      expect(queriedMemberships, isTrue);
+      expect(resolvedOverrideRole, isTrue);
     },
   );
 
@@ -621,9 +1020,155 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AdminPage), findsNothing);
       expect(find.text('Editor abierto'), findsNothing);
-      expect(find.text('Rol: LAPTOP'), findsOneWidget);
+      expect(find.text('Rol: LAPTOP (heredado)'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       expect(auth.access.disconnected, isNull);
+    },
+  );
+
+  testWidgets(
+    'zero BASE keeps the menu and updates the authorized screen on butaca events',
+    (tester) async {
+      final auth = RealtimeTestAuth(PocketBase('http://example.test'))
+        ..principalAdministrator = false;
+      var started = false;
+      auth.access.reader = () async => snapshot(
+        projectHasBase: started,
+        projectIds: ['p'],
+        permissionCodes: {'PANTALLA_IMPRESION'},
+      );
+      final session = SessionKey(user: 'self', admittedAdmin: false);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authServiceProvider.overrideWithValue(auth),
+            platformProvider.overrideWithValue(AppPlatform.windowsDesktop),
+            currentSessionProvider.overrideWithValue(session),
+          ],
+          child: MaterialApp(
+            home: AccessPage(
+              session: session,
+              onLogout: () {},
+              adminPageBuilder: buildAdminPage,
+              rememberUsername: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final waiting = find.text('El proyecto aún no ha iniciado.');
+      expect(waiting, findsNothing);
+      await tester.tap(find.byTooltip('Navegación'));
+      await tester.pumpAndSettle();
+      expect(find.text('Revisión'), findsNothing);
+      await tester.tap(find.text('Impresión'));
+      await tester.pumpAndSettle();
+      expect(waiting, findsOneWidget);
+      expect(find.byTooltip('Mi perfil'), findsOneWidget);
+      expect(find.byTooltip('Cerrar sesión'), findsOneWidget);
+      expect(find.byTooltip('Navegación'), findsOneWidget);
+      expect(find.text('Trabajo en progreso'), findsNothing);
+      started = true;
+      auth.access.callbacks['butaca/*']!();
+      await tester.pumpAndSettle();
+      expect(waiting, findsNothing);
+      expect(find.text('Impresión'), findsOneWidget);
+      expect(find.text('Trabajo en progreso'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'operational navigation preserves visible route when unknown and revokes only its active permission',
+    (tester) async {
+      final auth = RealtimeTestAuth(PocketBase('http://example.test'))
+        ..principalAdministrator = false;
+      var current = snapshot(
+        permissionCodes: {'PANTALLA_IMPRESION', 'PANTALLA_REVISION'},
+      );
+      auth.access.reader = () async => current;
+      final session = SessionKey(user: 'self', admittedAdmin: false);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authServiceProvider.overrideWithValue(auth),
+            platformProvider.overrideWithValue(AppPlatform.windowsDesktop),
+            currentSessionProvider.overrideWithValue(session),
+          ],
+          child: MaterialApp(
+            home: AccessPage(
+              session: session,
+              onLogout: () {},
+              adminPageBuilder: buildAdminPage,
+              rememberUsername: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Navegación'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Impresión').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Navegación'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Revisión').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Revisión'), findsOneWidget);
+      expect(find.byType(AccessPage), findsOneWidget);
+      expect(auth.access.callbacks, contains('usuario/self'));
+
+      auth.access.online = false;
+      auth.access.disconnected!();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Navegación'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsOneWidget);
+      expect(find.text('Revisión'), findsNWidgets(2));
+      expect(
+        tester
+            .widget<AbsorbPointer>(
+              find.ancestor(
+                of: find.text('Trabajo en progreso'),
+                matching: find.byType(AbsorbPointer),
+              ).first,
+            )
+            .absorbing,
+        isTrue,
+      );
+      await tester.tap(find.text('Trabajo en progreso'));
+      expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsOneWidget);
+
+      auth.access.online = true;
+      // Revoking A must not eject the currently selected B route.
+      current = snapshot(permissionCodes: {'PANTALLA_REVISION'});
+      auth.access.callbacks['PB_CONNECT']!();
+      await tester.pumpAndSettle();
+      expect(find.text('Revisión'), findsOneWidget);
+      expect(auth.access.callbacks, contains('usuario/self'));
+      await tester.tap(find.byTooltip('Navegación'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('PANTALLA_IMPRESION')), findsNothing);
+      expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is WorkInProgressPage &&
+              widget.permission == 'PANTALLA_REVISION',
+        ),
+        findsOneWidget,
+      );
+
+      // Revoking B returns to the session profile.
+      current = snapshot();
+      auth.access.callbacks['usuario/self']!();
+      await tester.pumpAndSettle();
+      expect(find.text('Revisión'), findsNothing);
+      expect(find.text('Sesión iniciada'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     },
   );
 
@@ -659,7 +1204,12 @@ void main() {
           child: ToastificationWrapper(
             child: MaterialApp(
               builder: (context, child) => NoticeHost(child: child!),
-              home: AccessPage(session: session, onLogout: () {}),
+              home: AccessPage(
+                session: session,
+                onLogout: () {},
+                adminPageBuilder: buildAdminPage,
+                rememberUsername: (_) async {},
+              ),
             ),
           ),
         ),

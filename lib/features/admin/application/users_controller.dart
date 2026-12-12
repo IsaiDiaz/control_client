@@ -242,6 +242,13 @@ class UsersState {
     final ids = memberIds;
     return census.where((u) => !ids.contains(u.id)).toList();
   }
+  List<RecordModel> eligibleUsersFor(String projectId) {
+    final assigned = assignments
+        .where((m) => m.getStringValue('proyecto') == projectId)
+        .map((m) => m.getStringValue('usuario'))
+        .toSet();
+    return census.where((u) => !assigned.contains(u.id)).toList();
+  }
 
   bool? assignedToSelectedProject(String userId) {
     if (selectedStatusProject == null) return null;
@@ -368,6 +375,7 @@ class UsersController extends Notifier<UsersState> {
   // shortcut: a missing read after POST is not proof of absence; keep local
   // uncertainty until a later read confirms it (server uniqueness is not guaranteed).
   final Map<String, Set<String>> _unverifiedAssignments = {};
+  final Map<String, Set<String>> _confirmedAssignments = {};
   final Set<String> _uncertainRemovals = {};
   String? _unverifiedUsername;
   (int, int)? _pendingDocument;
@@ -439,18 +447,25 @@ class UsersController extends Notifier<UsersState> {
     load();
   }
 
-  void toggleBulk(String id) {
-    if (!_alive || busy || !_view.eligibleUsers.any((u) => u.id == id)) return;
+  void toggleBulk(String id, {String? targetProjectId}) {
+    final eligible = targetProjectId == null
+        ? _view.eligibleUsers
+        : _view.eligibleUsersFor(targetProjectId);
+    if (!_alive || busy || !eligible.any((u) => u.id == id)) return;
     final selected = {..._view.bulkSelection};
     if (!selected.add(id)) selected.remove(id);
     _set(state.copyWith(bulkSelection: selected));
   }
 
-  void selectAllEligible() {
+  void selectAllEligible({String? targetProjectId}) {
     if (!_alive || busy) return;
     _set(
       state.copyWith(
-        bulkSelection: _view.eligibleUsers.map((u) => u.id).toSet(),
+        bulkSelection: (targetProjectId == null
+                ? _view.eligibleUsers
+                : _view.eligibleUsersFor(targetProjectId))
+            .map((u) => u.id)
+            .toSet(),
       ),
     );
   }
@@ -460,33 +475,43 @@ class UsersController extends Notifier<UsersState> {
     _set(state.copyWith(bulkSelection: <String>{}));
   }
 
-  Future<void> assignSelected() async {
+  Future<bool> assignSelected({String? targetProjectId}) async {
     if (!_alive ||
         busy ||
-        _view.projectFilter == null ||
+        (targetProjectId ?? _view.projectFilter) == null ||
         _view.bulkSelection.isEmpty ||
         service.canWrite?.call() == false) {
-      return;
+      return false;
     }
-    final projectId = _view.projectFilter!;
+    final projectId = targetProjectId ?? _view.projectFilter!;
     final locked = ref.read(importedAssignmentLocksProvider)[projectId] ?? {};
     final pending = _unverifiedAssignments.putIfAbsent(
       projectId,
       () => <String>{},
     );
-    final targets = census
-        .where((u) => _view.bulkSelection.contains(u.id))
-        .toList();
+    final confirmedAttempts = _confirmedAssignments.putIfAbsent(
+      projectId,
+      () => <String>{},
+    );
+    final selectedIds = _view.bulkSelection;
+    List<RecordModel>? latestAssignments;
+    var completed = false;
     saving = true;
     error = null;
+    message = null;
     try {
       final existing = await service.projectAssignments(projectId);
-      if (!_alive) return;
+      if (!_alive) return false;
       final assigned = existing.map((m) => m.getStringValue('usuario')).toSet();
+      final targets = _view.census
+          .where(
+            (u) => selectedIds.contains(u.id) && !assigned.contains(u.id),
+          )
+          .toList();
       final createdIds = <String, String>{};
       final failed = <String, String>{};
       final failedIds = <String>{};
-      var skipped = 0;
+      var skipped = selectedIds.intersection(assigned).length;
       var revoked = false;
       for (final user in targets) {
         if (!_alive || service.canWrite?.call() == false) {
@@ -498,11 +523,10 @@ class UsersController extends Notifier<UsersState> {
           failedIds.add(user.id);
           continue;
         }
-        if (assigned.contains(user.id)) {
-          skipped++;
-          continue;
-        }
         if (pending.contains(user.id)) continue;
+        // Only this operation's immediate readback may reconcile an uncertain
+        // POST; a later generic load cannot attribute a relation to this attempt.
+        confirmedAttempts.add(user.id);
         try {
           final (_, created) = await service.assignMembership(
             userId: user.id,
@@ -526,6 +550,8 @@ class UsersController extends Notifier<UsersState> {
               failure.statusCode == 408 ||
               failure.statusCode == 429) {
             pending.add(user.id);
+          } else {
+            confirmedAttempts.remove(user.id);
           }
           if (service.canWrite?.call() == false) {
             revoked = true;
@@ -538,20 +564,24 @@ class UsersController extends Notifier<UsersState> {
           targets.map((u) => u.id).where((id) => !assigned.contains(id)),
         );
       }
-      if (!_alive) return;
+      if (!_alive) return false;
       // Releer siempre: nunca presentar una escritura como confirmada sin
       // reflejar la fuente remota, incluso si hubo fallos parciales.
       try {
         final fresh = await service.allAssignments();
-        if (!_alive) return;
+        latestAssignments = fresh;
+        if (!_alive) return false;
         final verified = fresh
             .where((m) => m.getStringValue('proyecto') == projectId)
             .map((m) => m.getStringValue('usuario'))
             .toSet();
-        pending.removeAll(verified);
+        final confirmedReadback = verified.intersection(confirmedAttempts);
+        pending.removeAll(confirmedReadback);
+        confirmedAttempts.clear();
         final unverified = targets
             .where((u) => pending.contains(u.id))
             .toList();
+        failedIds.addAll(selectedIds.intersection(pending));
         final confirmed =
             createdIds.entries
                 .where((e) => verified.contains(e.key))
@@ -579,19 +609,21 @@ class UsersController extends Notifier<UsersState> {
             bulkSelection: failedIds,
           ),
         );
-        message =
+        final complete = rejected.isEmpty && unverified.isEmpty && !revoked;
+        completed = complete;
+        message = complete
+            ? null
+            :
             'Asignados: ${confirmed.isEmpty ? "ninguno" : confirmed.join(", ")}. '
             'Ya asignados: $skipped. '
             'Fallidos: ${rejected.isEmpty ? "ninguno" : rejected.join(", ")}.'
             '${revoked ? " Acceso revocado; resto sin procesar." : ""}';
         if (rejected.isNotEmpty) {
           error = 'No se pudieron asignar: ${rejected.join(", ")}.';
-        } else if (unverified.isEmpty && !revoked) {
+        } else if (complete) {
           ref
               .read(noticeProvider.notifier)
-              .success(
-                'Asignación completada: ${confirmed.length} asignados, $skipped ya asignados.',
-              );
+              .success('Asignación completada.');
         }
         if (unverified.isNotEmpty) {
           error =
@@ -612,6 +644,10 @@ class UsersController extends Notifier<UsersState> {
     } finally {
       if (_alive) saving = false;
     }
+    if (_alive) {
+      await load(knownAssignments: latestAssignments, preserveError: true);
+    }
+    return _alive && completed;
   }
 
   /// Asocia los usuarios recién importados al proyecto elegido. Devuelve null
@@ -908,7 +944,10 @@ class UsersController extends Notifier<UsersState> {
 
   /// Carga la página del servidor, el censo del resumen y las membresías del
   /// alcance; una respuesta tardía de otra carga se descarta.
-  Future<void> load() async {
+  Future<void> load({
+    List<RecordModel>? knownAssignments,
+    bool preserveError = false,
+  }) async {
     if (!_alive) return;
     final generation = ++_listGeneration;
     _searchTimer?.cancel();
@@ -917,7 +956,9 @@ class UsersController extends Notifier<UsersState> {
     loading = true;
     try {
       // Keep memberships of other projects to report current-project status.
-      final memberships = service.allAssignments();
+      final memberships = knownAssignments == null
+          ? service.allAssignments()
+          : Future.value(knownAssignments);
       final page = memberships.then(
         (list) => service.pageUsers(
           memberIds: scope == null
@@ -946,28 +987,35 @@ class UsersController extends Notifier<UsersState> {
           total: pageResult.totalItems,
           census: censusUsers,
           assignments: assignmentList,
-          error: null,
+          error: preserveError ? _view.error : null,
         ),
       );
-      // A read confirms existence, but absence cannot prove a POST failed.
-      for (final entry in _unverifiedAssignments.entries) {
-        entry.value.removeAll(
-          _view.assignments
-              .where((m) => m.getStringValue('proyecto') == entry.key)
-              .map((m) => m.getStringValue('usuario')),
-        );
+      // An unrelated existing relation cannot confirm an uncertain POST.
+      for (final entry in _confirmedAssignments.entries) {
+        final verified = _view.assignments
+            .where((m) => m.getStringValue('proyecto') == entry.key)
+            .map((m) => m.getStringValue('usuario'))
+            .toSet()
+            .intersection(entry.value);
+        _unverifiedAssignments[entry.key]?.removeAll(verified);
+        entry.value.removeAll(verified);
       }
       if (_view.group > 0 && _view.group >= _view.groupCount) {
         group = 0;
-        await load();
+        await load(
+          knownAssignments: knownAssignments,
+          preserveError: preserveError,
+        );
       }
     } catch (failure) {
       if (_alive && generation == _listGeneration) {
         // Un filtro rechazado es un error visible, nunca una lista vacía.
         _set(state.copyWith(users: [], total: null));
-        error = failure is ClientException && failure.statusCode == 400
-            ? 'El servidor rechazó la búsqueda. No se pudo cargar la lista de usuarios.'
-            : 'No se pudo cargar la lista de usuarios.';
+        if (!preserveError || _view.error == null) {
+          error = failure is ClientException && failure.statusCode == 400
+              ? 'El servidor rechazó la búsqueda. No se pudo cargar la lista de usuarios.'
+              : 'No se pudo cargar la lista de usuarios.';
+        }
       }
     } finally {
       if (_alive && generation == _listGeneration) {
@@ -1070,7 +1118,7 @@ class UsersController extends Notifier<UsersState> {
   }
 
   Future<void> saveIdentity({String? principalRole}) async {
-    if (!_alive || busy || selected == null || !editable) return;
+    if (!_alive || busy || selected == null || !editable || own) return;
     final errors = <String, String>{};
     for (final f in identityFields) {
       if ((draft[f]?.trim().isEmpty ?? true) && f != 'segundo_nombre') {
@@ -1113,6 +1161,33 @@ class UsersController extends Notifier<UsersState> {
         revision++;
       }
     });
+  }
+
+  void acceptOwnIdentity(RecordModel saved) {
+    if (!_alive || !own || selected?.id != saved.id) return;
+    selected = saved;
+    users = [for (final u in users) if (u.id == saved.id) saved else u];
+    census = [for (final u in census) if (u.id == saved.id) saved else u];
+    draft = {
+      for (final f in [
+        ...identityFields,
+        'carnet_identidad',
+        'nombre_usuario',
+      ])
+        f: saved.getStringValue(f),
+      'rol_principal': saved.getStringValue('rol'),
+    };
+    error = null;
+    fieldErrors = {};
+    revision++;
+  }
+
+  void reportOwnIdentityFailure(Object failure) {
+    if (failure is FormatException) {
+      error = failure.message;
+    } else {
+      error = 'No se pudo guardar. El borrador se conserva.';
+    }
   }
 
   Future<bool> unassignMembership() async {
@@ -1247,8 +1322,8 @@ class UsersController extends Notifier<UsersState> {
     );
     if (pending.contains(userId)) {
       try {
-        final fresh = await service.allAssignments();
-        if (!_alive) return;
+      final fresh = await service.allAssignments();
+      if (!_alive) return;
         _set(state.copyWith(assignments: fresh));
         final matches = fresh.where(
           (m) =>
@@ -1333,21 +1408,6 @@ class UsersController extends Notifier<UsersState> {
   Future<void> resetPassword(RecordModel user) => _save(() async {
     await service.resetPassword(user);
     if (_alive) message = 'Contraseña restablecida al CI.';
-  });
-
-  /// Contraseña propia: el servidor comprueba la actual. Tras el aviso, la
-  /// pantalla cierra la sesión, como el gestor original.
-  Future<void> changeOwnPassword({
-    required String current,
-    required String password,
-    required String confirm,
-  }) => _save(() async {
-    await service.changeOwnPassword(
-      current: current,
-      password: password,
-      confirm: confirm,
-    );
-    if (_alive) message = 'Contraseña cambiada. Inicia sesión de nuevo.';
   });
 
   Future<void> _save(Future<void> Function() action) async {

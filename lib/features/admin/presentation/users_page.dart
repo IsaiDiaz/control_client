@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,29 +5,36 @@ import 'package:pocketbase/pocketbase.dart';
 
 import '../../../shared/widgets/mosaic_mark.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
+import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../../core/app_providers.dart';
+import '../../account/application/account_controller.dart';
+import '../../account/presentation/own_password_dialog.dart';
 
 import '../application/users_controller.dart';
+import '../application/users_excel_controller.dart';
 import '../data/user_service.dart';
 import '../data/users_excel_exception.dart';
 import '../data/users_export_service.dart';
 import '../data/users_import_service.dart';
 import '../../../core/app_platform.dart';
-import '../../auth/application/login_controller.dart';
-import '../../auth/presentation/own_password_dialog.dart';
 import 'users_directory.dart';
 import 'user_memberships_summary.dart';
 import 'users_summary.dart';
-import 'users_picker_dialog.dart';
 import 'create_user_dialog.dart';
 import 'import_result_dialog.dart';
 
 const _tagStyle = ButtonStyle(shape: WidgetStatePropertyAll(StadiumBorder()));
 
 class UsersPage extends ConsumerStatefulWidget {
-  const UsersPage({super.key, required this.session, this.onLogout});
+  const UsersPage({
+    super.key,
+    required this.session,
+    this.onLogout,
+    required this.rememberUsername,
+  });
   final SessionKey session;
   final VoidCallback? onLogout;
+  final Future<void> Function(String username) rememberUsername;
   @override
   ConsumerState<UsersPage> createState() => _UsersPageState();
 }
@@ -44,11 +49,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   String? project;
   final _permissionsScroll = ScrollController();
   bool _accountOpen = false;
-  bool _exporting = false;
-  bool _importing = false;
-  bool _progressOpen = false;
-  bool _importUncertain = false;
-  ({Uint8List bytes, String filename, String key})? _pendingImport;
+  final _excel = UsersExcelController();
   late final _search = TextEditingController();
 
   @override
@@ -67,32 +68,16 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   }
 
   Future<bool> confirm(String title, String text) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          elevation: 0,
-          shape: Theme.of(context).cardTheme.shape,
-          scrollable: true,
-          title: Text(title),
-          content: Text(text),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(
-                'Cancelar',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-              onPressed: () => Navigator.pop(context, _canAct),
-              child: const Text('Confirmar'),
-            ),
-          ],
-        ),
-      ) ??
-      false;
+      await showConfirmationDialog(
+            context: context,
+            title: title,
+            content: text,
+            cancelLabel: 'Cancelar',
+            confirmLabel: 'Confirmar',
+            confirmEnabled: _canAct,
+          ) ==
+          true &&
+      _canAct;
 
   @override
   Widget build(BuildContext context) {
@@ -275,38 +260,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     onChanged: controller.query,
   );
 
-  String _importErrorMessage(UsersExcelException error) =>
-      switch (error.statusCode) {
-        0 =>
-          error.message == 'Respuesta inválida del servidor.' ? error.message : 'No se pudo conectar con el servidor. Revisa la conexión e inténtalo de nuevo.',
-        400 => 'El archivo no es válido o supera 1000 filas.',
-        401 => 'La sesión venció. Vuelve a iniciar sesión.',
-        403 => 'No tienes permisos de administrador.',
-        409 =>
-          error.message.contains('another file')
-              ? 'La clave de importación ya se usó con otro archivo.'
-              : 'La importación puede estar en curso o requerir recuperación manual; su resultado no está confirmado.',
-        429 => 'Ya hay una importación en curso. Inténtalo más tarde.',
-        >= 500 => 'La importación se interrumpió. Reintenta con la misma clave; si persiste, requiere recuperación manual.',
-        _ => 'No se pudo importar el archivo.',
-      };
-
-  String _exportErrorMessage(
-    UsersExcelException error,
-  ) => switch (error.statusCode) {
-    0 when error.message == 'Respuesta inválida del servidor.' =>
-      'El servidor devolvió una respuesta inválida para la exportación.',
-    400 => 'No hay usuarios para exportar o el alcance no es válido.',
-    401 => 'La sesión venció. Vuelve a iniciar sesión.',
-    403 => 'No tienes permisos de administrador.',
-    409 => 'No se pudo exportar en este momento. Reinténtalo.',
-    >= 500 => 'El servidor no pudo generar o entregar la exportación.',
-    _ =>
-      'No se pudo exportar la lista. Revisa la conexión e inténtalo de nuevo.',
-  };
-
   void _openProgress() {
-    _progressOpen = true;
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -331,8 +285,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   }
 
   void _closeProgress() {
-    if (!_progressOpen) return;
-    _progressOpen = false;
+    if (!_excel.progressOpen) return;
     Navigator.of(context, rootNavigator: true).pop();
   }
 
@@ -346,7 +299,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           scrollable: true,
           title: const Text('Importar Excel'),
           content: Text(
-            '${_importErrorMessage(error)}\n\n'
+            '${importErrorMessage(error)}\n\n'
             'Puedes recuperar el intento desde Importar Excel mientras esta pantalla siga abierta. '
             'Al cerrar la pantalla se perderán la clave y el archivo en memoria; consulta el resultado antes de iniciar otro intento.',
           ),
@@ -370,13 +323,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
 
   Future<void> _import() async {
     final platform = ref.read(platformProvider);
-    if (_importing ||
-        _exporting ||
-        !_canAct ||
-        platform == AppPlatform.unsupported) {
+    if (_excel.busy || !_canAct || platform == AppPlatform.unsupported) {
       return;
     }
-    if (_pendingImport != null) {
+    if (_excel.pendingImport != null) {
       await _uploadImport();
       return;
     }
@@ -419,91 +369,55 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       return;
     }
     if (!mounted || !_canAct) return;
-    _pendingImport = (
+    _excel.setPendingImport((
       bytes: bytes,
       filename: picked.name,
       key: UsersImportService.newIdempotencyKey(),
-    );
+    ));
     await _uploadImport();
   }
 
   Future<void> _uploadImport() async {
-    if (_importing || _pendingImport == null || !_canAct) return;
-    setState(() => _importing = true);
-    try {
-      while (true) {
-        final attempt = _pendingImport;
-        if (attempt == null || !mounted) return;
-        _openProgress();
-        try {
-          final result =
-              await UsersImportService(
-                ref.read(userServiceProvider(widget.session)),
-              ).upload(
+    await _excel.uploadImport(
+      isActive: () => mounted,
+      upload: (attempt) =>
+          UsersImportService(ref.read(userServiceProvider(widget.session)))
+              .upload(
                 bytes: attempt.bytes,
                 filename: attempt.filename,
                 idempotencyKey: attempt.key,
-              );
-          if (!mounted) return;
-          _closeProgress();
-          _pendingImport = null;
-          _importUncertain = false;
-          await controller.load();
-          if (!mounted) return;
-          final names = {
-            for (final user in controller.census)
-              user.id: user.getStringValue('nombre_usuario'),
-          };
-          await showDialog<void>(
-            context: context,
-            builder: (_) => UncontrolledProviderScope(
-              container: ProviderScope.containerOf(context),
-              child: ImportResultDialog(
-                session: widget.session,
-                result: result,
-                names: names,
-                canAct: () => _canAct,
               ),
+      askRetry: _askImportRetry,
+      openProgress: _openProgress,
+      closeProgress: _closeProgress,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+      onSuccess: (result) async {
+        await controller.load();
+        if (!mounted) return;
+        final names = {
+          for (final user in controller.census)
+            user.id: user.getStringValue('nombre_usuario'),
+        };
+        await showDialog<void>(
+          context: context,
+          builder: (_) => UncontrolledProviderScope(
+            container: ProviderScope.containerOf(context),
+            child: ImportResultDialog(
+              session: widget.session,
+              result: result,
+              names: names,
+              canAct: () => _canAct,
             ),
-          );
-          return;
-        } on UsersExcelException catch (error) {
-          if (!mounted) return;
-          _closeProgress();
-          final otherFile =
-              error.statusCode == 409 && error.message.contains('another file');
-          final retryable =
-              (!otherFile && error.statusCode == 409) ||
-              error.statusCode == 0 ||
-              error.statusCode == 429 ||
-              error.statusCode >= 500;
-          _importUncertain =
-              _importUncertain || retryable || error.statusCode == 409;
-          final retry = await _askImportRetry(error, retryable);
-          if (!mounted || retry != true) {
-            if (!_importUncertain) _pendingImport = null;
-            return;
-          }
-        } catch (_) {
-          if (!mounted) return;
-          _closeProgress();
-          _importUncertain = true;
-          final retry = await _askImportRetry(
-            const UsersExcelException(0, ''),
-            true,
-          );
-          if (!mounted || retry != true) {
-            return;
-          }
-        }
-      }
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _export(UsersState state) async {
-    if (_exporting || _importing || !_canAct) return;
+    if (_excel.busy || !_canAct) return;
     String? scope;
     final chosen = await showDialog<String>(
       context: context,
@@ -555,12 +469,17 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       ),
     );
     if (chosen == null || !_canAct) return;
-    setState(() => _exporting = true);
     try {
-      final saved = await UsersExportService(
-        ref.read(userServiceProvider(widget.session)),
-      ).export(projectId: chosen == allUsersFilter ? null : chosen);
-      if (mounted && saved) {
+      final saved = await _excel.export(
+        isActive: () => mounted,
+        onChanged: () {
+          if (mounted) setState(() {});
+        },
+        perform: () =>
+            UsersExportService(ref.read(userServiceProvider(widget.session)))
+                .export(projectId: chosen == allUsersFilter ? null : chosen),
+      );
+      if (mounted && saved == true) {
         await showDialog<void>(
           context: context,
           builder: (context) => AlertDialog(
@@ -590,7 +509,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     } on UsersExcelException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(_exportErrorMessage(error))));
+            .showSnackBar(SnackBar(content: Text(exportErrorMessage(error))));
       }
     } catch (_) {
       if (mounted) {
@@ -602,8 +521,6 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           ),
         );
       }
-    } finally {
-      if (mounted) setState(() => _exporting = false);
     }
   }
 
@@ -658,22 +575,6 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 },
         ),
       ),
-      FilledButton.icon(
-        onPressed: state.busy || state.allUsers || !_canAct
-            ? null
-            : () => showDialog<void>(
-                context: context,
-                builder: (_) => UncontrolledProviderScope(
-                  container: ProviderScope.containerOf(context),
-                  child: UsersPickerDialog(
-                    session: widget.session,
-                    canAct: () => _canAct,
-                  ),
-                ),
-              ).then((_) => controller.clearBulk()),
-        icon: const Icon(Icons.group_add_outlined),
-        label: const Text('Agregar usuarios'),
-      ),
       OutlinedButton.icon(
         style: _tagStyle,
         onPressed: state.busy || !state.catalogsReady || !_canAct
@@ -700,14 +601,15 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           onPressed:
               !_canAct ||
                   state.busy ||
-                  _exporting ||
-                  _importing ||
+                  _excel.busy ||
                   ref.watch(platformProvider) == AppPlatform.unsupported
               ? null
               : _import,
           icon: const Icon(Icons.upload_file_outlined),
           label: Text(
-            _pendingImport == null ? 'Importar Excel' : 'Recuperar importación',
+            _excel.pendingImport == null
+                ? 'Importar Excel'
+                : 'Recuperar importación',
           ),
         ),
       ),
@@ -722,8 +624,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           style: _tagStyle,
           onPressed:
               state.busy ||
-                  _exporting ||
-                  _importing ||
+                  _excel.busy ||
                   !_canAct ||
                   ref.watch(platformProvider) == AppPlatform.androidMobile ||
                   ref.watch(platformProvider) == AppPlatform.unsupported
@@ -864,8 +765,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                         container: ProviderScope.containerOf(context),
                         child: c.own
                             ? OwnPasswordDialog(
-                                service: ref.read(
-                                  userServiceProvider(widget.session),
+                                controller: ref.read(
+                                  accountProvider(widget.session),
                                 ),
                                 onChanged: () => widget.onLogout?.call(),
                               )
@@ -929,13 +830,34 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                       ) &&
                       _canAct) {
                     final previous = user.getStringValue('nombre_usuario');
-                    await c.saveIdentity();
+                    if (c.own) {
+                      try {
+                        final saved = await ref
+                            .read(accountProvider(widget.session))
+                            .saveIdentity(user, {
+                              for (final field in [
+                                ...identityFields,
+                                'carnet_identidad',
+                                'nombre_usuario',
+                              ])
+                                field:
+                                    c.draft[field] ??
+                                    user.getStringValue(field),
+                            });
+                        c.acceptOwnIdentity(saved);
+                      } catch (error) {
+                        c.reportOwnIdentityFailure(error);
+                        return;
+                      }
+                    } else {
+                      await c.saveIdentity();
+                    }
                     if (mounted &&
                         c.error == null &&
                         c.own &&
                         c.selected?.getStringValue('nombre_usuario') !=
                             previous) {
-                      await LoginController.rememberUsername(
+                      await widget.rememberUsername(
                         c.selected!.getStringValue('nombre_usuario'),
                       );
                       widget.onLogout?.call();

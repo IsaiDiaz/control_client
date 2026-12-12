@@ -7,11 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/app.dart';
 import '../../../core/app_platform.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
+import '../../access/presentation/access_page.dart';
 import '../application/login_controller.dart';
-import 'access_page.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
-  const LoginPage({super.key});
+  const LoginPage({super.key, required this.adminPageBuilder});
+  final AdminPageBuilder adminPageBuilder;
 
   @override
   ConsumerState<LoginPage> createState() => _LoginPageState();
@@ -63,10 +64,32 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final login = ref.watch(loginProvider);
     final unsupported = AppPlatformScope.of(context) == AppPlatform.unsupported;
     if (_controller.signedIn) {
-      return AccessPage(
-        key: ValueKey(login.session),
-        session: login.session!,
-        onLogout: _controller.logout,
+      return Stack(
+        children: [
+          AbsorbPointer(
+            absorbing: login.loggingOut,
+            child: AccessPage(
+              key: ValueKey(login.session),
+              session: login.session!,
+              onLogout: _controller.logout,
+              adminPageBuilder: widget.adminPageBuilder,
+              rememberUsername: LoginController.rememberUsername,
+            ),
+          ),
+          if (login.loggingOut)
+            Positioned.fill(
+              child: ColoredBox(
+                color: Color(0x33000000),
+                child: Center(
+                  child: Semantics(
+                    liveRegion: true,
+                    label: 'Cerrando sesión',
+                    child: CircularProgressIndicator(),
+                  ),
+                ),
+              ),
+            ),
+        ],
       );
     }
     return Scaffold(
@@ -120,7 +143,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           TextFormField(
                             controller: _identity,
                             onChanged: (_) => _usernameEdited = true,
-                            enabled: !_controller.loading && !unsupported,
+                            enabled: !_controller.loading &&
+                                !login.loggingOut &&
+                                !unsupported,
                             autofillHints: const [AutofillHints.username],
                             decoration: const InputDecoration(
                               labelText: 'Usuario',
@@ -133,7 +158,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           const SizedBox(height: 16),
                           TextFormField(
                             controller: _password,
-                            enabled: !_controller.loading && !unsupported,
+                            enabled: !_controller.loading &&
+                                !login.loggingOut &&
+                                !unsupported,
                             obscureText: true,
                             autofillHints: const [AutofillHints.password],
                             decoration: const InputDecoration(
@@ -156,11 +183,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           ],
                           const SizedBox(height: 24),
                           FilledButton(
-                            onPressed: _controller.loading || unsupported
+                            onPressed: _controller.loading ||
+                                    login.loggingOut ||
+                                    unsupported
                                 ? null
                                 : _login,
                             child: Text(
-                              _controller.loading
+                              login.loggingOut
+                                  ? 'Cerrando sesión…'
+                                  : _controller.loading
                                   ? 'Iniciando sesión…'
                                   : 'Entrar',
                             ),

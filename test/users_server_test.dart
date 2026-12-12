@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:control_client/core/app_providers.dart';
-import 'package:control_client/core/notices.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
+import 'package:control_client/features/account/data/account_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -140,7 +140,7 @@ void main() {
         }),
       );
       client.authStore.save('token', RecordModel({'id': 'self'}));
-      await UserService(client).changeOwnPassword(
+      await AccountService(client).changeOwnPassword(
         current: 'previous123',
         password: 'newsecret123',
         confirm: 'newsecret123',
@@ -195,7 +195,7 @@ void main() {
       );
       client.authStore.save('token', RecordModel({'id': 'self'}));
       await expectLater(
-        UserService(client).changeOwnPassword(
+        AccountService(client).changeOwnPassword(
           current: 'privateOld123',
           password: 'privateNew123',
           confirm: 'privateNew123',
@@ -211,41 +211,4 @@ void main() {
     },
   );
 
-  test(
-    'failed own password update emits no success notice or secret state',
-    () async {
-      final client = PocketBase(
-        'http://example.test',
-        httpClientFactory: () => MockClient(
-          (_) async => response({
-            'data': {
-              'oldPassword': {'code': 'validation_invalid_old_password'},
-            },
-          }, 400),
-        ),
-      );
-      client.authStore.save('token', RecordModel({'id': 'self'}));
-      final session = SessionKey(user: 'self', admittedAdmin: true);
-      final container = ProviderContainer(
-        overrides: [
-          currentSessionProvider.overrideWithValue(session),
-          userServiceProvider(session).overrideWithValue(UserService(client)),
-        ],
-      );
-      addTearDown(container.dispose);
-      container.listen(usersProvider(session), (_, _) {});
-      await container
-          .read(usersProvider(session).notifier)
-          .changeOwnPassword(
-            current: 'privateOld123',
-            password: 'privateNew123',
-            confirm: 'privateNew123',
-          );
-      final state = container.read(usersProvider(session));
-      expect(state.error, contains('incorrecta'));
-      expect(state.message, isNull);
-      expect(state.draft.toString(), isNot(contains('privateOld123')));
-      expect(container.read(noticeProvider), isNull);
-    },
-  );
 }

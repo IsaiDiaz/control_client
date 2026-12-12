@@ -1,4 +1,5 @@
 import 'package:control_client/core/app_platform.dart';
+import 'package:control_client/core/notices.dart';
 import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/features/admin/application/admin_controller.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
@@ -6,17 +7,22 @@ import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
 import 'package:control_client/features/admin/presentation/users_page.dart';
-import 'package:control_client/features/auth/application/access_controller.dart';
+import 'package:control_client/features/account/application/account_controller.dart';
+import 'package:control_client/features/account/data/account_service.dart';
+import 'package:control_client/features/access/application/access_controller.dart';
 import 'package:control_client/features/auth/application/login_controller.dart';
-import 'package:control_client/features/auth/data/access_service.dart';
+import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
-import 'package:control_client/features/auth/presentation/access_page.dart';
+import 'package:control_client/features/access/presentation/access_page.dart';
+import 'package:control_client/app.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _containers = Expando<ProviderContainer>();
 void disposeController(Object controller) => _containers[controller]?.dispose();
+Notice? noticeFor(Object controller) =>
+    _containers[controller]?.read(noticeProvider);
 
 AdminController createAdminController(ProjectService service) {
   final session = SessionKey(user: 'self', admittedAdmin: true);
@@ -39,6 +45,9 @@ UsersController createUsersController(UserService service) {
     overrides: [
       currentSessionProvider.overrideWithValue(session),
       userServiceProvider(session).overrideWithValue(service),
+      accountServiceProvider(session).overrideWithValue(
+        AccountService(service.client, canWrite: service.canWrite),
+      ),
     ],
   );
   container.listen(usersProvider(session), (_, _) {});
@@ -92,8 +101,15 @@ Widget adminPage({
       userServiceProvider(session).overrideWithValue(
         UserService(service.client, canWrite: service.canWrite),
       ),
+      accountServiceProvider(session).overrideWithValue(
+        AccountService(service.client, canWrite: service.canWrite),
+      ),
     ],
-    child: AdminPage(session: session, onLogout: onLogout),
+    child: AdminPage(
+      session: session,
+      onLogout: onLogout,
+      rememberUsername: (_) async {},
+    ),
   );
 }
 
@@ -106,9 +122,12 @@ Widget usersPage({
     overrides: [
       currentSessionProvider.overrideWithValue(session),
       userServiceProvider(session).overrideWithValue(service),
+      accountServiceProvider(session).overrideWithValue(
+        AccountService(service.client, canWrite: service.canWrite),
+      ),
       platformProvider.overrideWithValue(platform),
     ],
-    child: UsersPage(session: session),
+    child: UsersPage(session: session, rememberUsername: (_) async {}),
   );
 }
 
@@ -127,6 +146,11 @@ Widget accessPage({
       platformProvider.overrideWithValue(platform),
       currentSessionProvider.overrideWithValue(session),
     ],
-    child: AccessPage(session: session, onLogout: onLogout),
+      child: AccessPage(
+        session: session,
+        onLogout: onLogout,
+        adminPageBuilder: buildAdminPage,
+        rememberUsername: (_) async {},
+      ),
   );
 }

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:control_client/core/app.dart';
+import 'package:control_client/app.dart';
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/core/theme/app_theme.dart';
 
@@ -9,7 +9,7 @@ import 'support/provider_harness.dart';
 
 import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
-import 'package:control_client/features/auth/presentation/session_page.dart';
+import 'package:control_client/features/access/presentation/session_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -502,14 +502,24 @@ void main() {
           });
         }
         if (request.url.path.contains('/rol/')) {
-          return json({'id': 'role', 'nombre_rol': role});
+          return json({
+            'id': 'role',
+            'nombre_rol': role,
+            if (role == 'ADMINISTRADOR') 'permisos': ['projects', 'users'],
+          });
         }
         if (request.url.path.endsWith('/usuario/records/user')) {
           expect(request.method, 'GET');
           return json({'id': 'user', 'rol': 'role'});
         }
         if (request.url.path == '/api/health') return json({'code': 200});
-        if (request.url.path.contains('/proyecto_usuario/')) return list([]);
+        if (request.url.path.contains('/usuario_roles_permisos/')) return list([]);
+        if (request.url.path.contains('/permiso/')) {
+          return list([
+            {'id': 'projects', 'codigo_permiso': 'PANTALLA_PROYECTOS'},
+            {'id': 'users', 'codigo_permiso': 'PANTALLA_USUARIOS'},
+          ]);
+        }
         if (request.url.path.contains('/proyecto/')) {
           return list(
             role == 'ADMINISTRADOR' ? [] : [project('one', 'Proyecto uno')],
@@ -520,7 +530,11 @@ void main() {
       final auth = RealtimeTestAuth(pb);
       expect(identical(auth.access.client, pb), true);
       await tester.pumpWidget(
-        ControlApp(service: auth, platform: AppPlatform.windowsDesktop),
+        ControlApp(
+          service: auth,
+          platform: AppPlatform.windowsDesktop,
+          adminPageBuilder: buildAdminPage,
+        ),
       );
       await tester.enterText(find.byType(TextFormField).first, 'user');
       await tester.enterText(find.byType(TextFormField).last, 'secret');
@@ -534,17 +548,22 @@ void main() {
           reason: requests.map((r) => r.url.path).join('\n'),
         );
         // Deliberado: protege contra un filtro por la antigua marca global.
-        await tester.tap(find.byTooltip('Open navigation menu'));
+        await tester.tap(find.byTooltip('Navegación'));
         await tester.pumpAndSettle();
-        final menu = find.descendant(
+        final projectsTile = find.descendant(
           of: find.byType(Drawer),
-          matching: find.byType(ListTile),
+          matching: find.byKey(const ValueKey('PANTALLA_PROYECTOS')),
         );
-        expect(menu, findsNWidgets(2));
+        final usersTile = find.descendant(
+          of: find.byType(Drawer),
+          matching: find.byKey(const ValueKey('PANTALLA_USUARIOS')),
+        );
+        expect(projectsTile, findsOneWidget);
+        expect(usersTile, findsOneWidget);
         expect(find.text('Usuarios'), findsOneWidget);
         expect(find.textContaining('EXCEL'), findsNothing);
         expect(find.textContaining('Eliminar'), findsNothing);
-        await tester.tap(menu.first);
+        await tester.tap(projectsTile);
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Cerrar sesión'));
       } else {
@@ -552,7 +571,7 @@ void main() {
         expect(find.byType(SessionPage), findsOneWidget);
         expect(find.byType(Drawer), findsNothing);
         expect(find.textContaining('Solo perfil personal'), findsOneWidget);
-        await tester.tap(find.text('Cerrar sesión'));
+        await tester.tap(find.byTooltip('Cerrar sesión'));
       }
       await tester.pumpAndSettle();
       expect(pb.authStore.record, isNull);

@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../shared/widgets/confirmation_dialog.dart';
 import '../application/users_controller.dart';
 
 class UsersPickerDialog extends ConsumerStatefulWidget {
   const UsersPickerDialog({
     super.key,
     required this.session,
+    required this.targetProjectId,
     required this.canAct,
   });
   final SessionKey session;
+  final String targetProjectId;
   final bool Function() canAct;
 
   @override
@@ -25,10 +28,9 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
     final state = ref.watch(usersProvider(widget.session));
     final controller = ref.read(usersProvider(widget.session).notifier);
     final colors = Theme.of(context).colorScheme;
-    final project = state.projects
-        .where((p) => p.id == state.projectFilter)
-        .firstOrNull;
-    final eligible = state.eligibleUsers
+    final project = state.projects.where((p) => p.id == widget.targetProjectId).firstOrNull;
+    final candidates = state.eligibleUsersFor(widget.targetProjectId);
+    final eligible = candidates
         .where(
           (u) =>
               [
@@ -70,14 +72,14 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                 title: const Text('Seleccionar todos'),
                 subtitle: const Text('Incluye elegibles fuera de la búsqueda'),
                 value:
-                    state.eligibleUsers.isNotEmpty &&
-                    state.eligibleUsers.every(
+                    candidates.isNotEmpty &&
+                    candidates.every(
                       (u) => state.bulkSelection.contains(u.id),
                     ),
                 onChanged: state.busy
                     ? null
                     : (value) => value == true
-                          ? controller.selectAllEligible()
+                          ? controller.selectAllEligible(targetProjectId: widget.targetProjectId)
                           : controller.clearBulk(),
               ),
               Text('Seleccionados: ${state.bulkSelection.length}'),
@@ -101,7 +103,7 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                       value: state.bulkSelection.contains(user.id),
                       onChanged: state.busy
                           ? null
-                          : (_) => controller.toggleBulk(user.id),
+                           : (_) => controller.toggleBulk(user.id, targetProjectId: widget.targetProjectId),
                     );
                   },
                 ),
@@ -128,38 +130,20 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
               state.busy || state.bulkSelection.isEmpty || !widget.canAct()
               ? null
               : () async {
-                  final confirmed = await showDialog<bool>(
+                  final confirmed = await showConfirmationDialog(
                     context: context,
-                    builder: (dialogContext) => AlertDialog(
-                      backgroundColor: colors.surface,
-                      elevation: 0,
-                      shape: Theme.of(dialogContext).cardTheme.shape,
-                      scrollable: true,
-                      title: const Text('Confirmar asignación'),
-                      content: Text(
+                    title: 'Confirmar asignación',
+                    content:
                         'Revisar asignación de ${state.bulkSelection.length} seleccionados a '
                         '${project?.getStringValue('nombre_proyecto')}; los ya asignados se omitirán.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(dialogContext, false),
-                          child: Text(
-                            'Cancelar',
-                            style: TextStyle(color: colors.error),
-                          ),
-                        ),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 48),
-                          ),
-                          onPressed: () => Navigator.pop(dialogContext, true),
-                          child: const Text('Confirmar'),
-                        ),
-                      ],
-                    ),
+                    cancelLabel: 'Cancelar',
+                    confirmLabel: 'Confirmar',
                   );
                   if (confirmed == true && widget.canAct()) {
-                    await controller.assignSelected();
+                    if (await controller.assignSelected(targetProjectId: widget.targetProjectId) &&
+                        context.mounted) {
+                      Navigator.pop(context, true);
+                    }
                   }
                 },
           child: Text('Confirmar (${state.bulkSelection.length})'),

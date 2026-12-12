@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
-import 'package:control_client/features/auth/data/access_service.dart';
+import 'package:control_client/features/account/data/account_service.dart';
+import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -45,33 +46,17 @@ void main() {
             'permisos': ['privileged'],
           });
         }
-        if (path.endsWith('/proyecto/records')) {
+        if (path.endsWith('/usuario_roles_permisos/records')) {
           return list([
-            {'id': 'p1'},
+            accessRow(
+              project: 'p1',
+              membership: 'alternate',
+              roleName: alternateAdmin ? 'ADMINISTRADOR' : 'SUPERVISOR',
+              permissions: ['privileged'],
+            ),
           ]);
         }
-        if (path.endsWith('/proyecto/records/p1')) {
-          return json({'id': 'p1'});
-        }
-        if (path.endsWith('/proyecto_usuario/records')) {
-          return list([
-            {
-              'id': 'm1',
-              'usuario': 'self',
-              'proyecto': 'p1',
-              'rol': 'alternate',
-            },
-          ]);
-        }
-        if (path.endsWith('/butaca/records')) {
-          return json({
-            'items': [],
-            'page': 1,
-            'perPage': 1,
-            'totalItems': 1,
-            'totalPages': 1,
-          });
-        }
+        if (path.endsWith('/permiso/records')) return list([]);
         throw StateError(path);
       }),
     );
@@ -94,12 +79,12 @@ void main() {
     disposeController(c);
   });
 
-  test('p2-only membership never grants p1; empty BASE and denied BASE reads fail closed', () async {
+  test('membership scopes permissions; zero BASE is distinct from missing count', () async {
     for (final mode in [
       'p2',
       'zero',
       'noBase',
-      'baseDenied',
+      'missingCount',
       'denied',
       'duplicate',
       'member',
@@ -129,48 +114,33 @@ void main() {
               'permisos': ['alternative'],
             });
           }
-          if (path.endsWith('/proyecto_usuario/records')) {
+          if (path.endsWith('/usuario_roles_permisos/records')) {
             if (mode == 'denied') return json({'message': 'denied'}, 403);
-            return list(
-              mode == 'p2'
-                  ? [
-                      {'id': 'm2', 'usuario': 'self', 'proyecto': 'p2'},
-                    ]
-                  : mode == 'duplicate'
-                  ? [
-                      {'id': 'm1', 'usuario': 'self', 'proyecto': 'p1'},
-                      {'id': 'm2', 'usuario': 'self', 'proyecto': 'p1'},
-                    ]
-                  : mode == 'member' || mode == 'noBase' || mode == 'baseDenied'
-                  ? [
-                      {
-                        'id': 'm1',
-                        'usuario': 'self',
-                        'proyecto': 'p1',
-                        'rol': 'alternate',
-                        'permisos_adicionales': ['grant'],
-                      },
-                    ]
-                  : [],
-            );
-          }
-          if (path.endsWith('/proyecto/records/p1')) {
-            return json({'id': 'p1', 'nombre_proyecto': 'Proyecto 1'});
-          }
-          if (path.endsWith('/proyecto/records/p2')) {
-            return json({'id': 'p2', 'nombre_proyecto': 'Proyecto 2'});
-          }
-          if (path.endsWith('/butaca/records')) {
-            if (mode == 'baseDenied') {
-              return json({'message': 'denied'}, 403);
+            if (mode == 'zero') return list([]);
+            if (mode == 'p2') {
+              return list([accessRow(project: 'p2', permissions: ['protected'])]);
             }
-            final count = mode == 'noBase' ? 0 : 1;
+            final row = accessRow(
+              project: 'p1',
+              membership: 'alternate',
+              roleName: 'SUPERVISOR',
+              permissions: ['alternative'],
+              count: mode == 'noBase' ? 0 : 1,
+            );
+            row['permisos_adicionales'] = ['grant'];
+            if (mode == 'missingCount') row.remove('cantidad_butacas');
+            return list([
+              row,
+              if (mode == 'duplicate') {...row, 'id': 'm2'},
+            ]);
+          }
+          if (path.endsWith('/permiso/records')) {
             return json({
               'items': [],
               'page': 1,
-              'perPage': 1,
-              'totalItems': count,
-              'totalPages': count,
+              'perPage': 500,
+              'totalItems': 0,
+              'totalPages': 0,
             });
           }
           throw StateError(path);
@@ -186,22 +156,23 @@ void main() {
         expect(project, isNull);
         expect(role, 'LAPTOP');
         final service = AccessService(pb);
-        if (mode == 'baseDenied') {
+        if (mode == 'missingCount') {
           await expectLater(
             service.read(selectedProjectId: 'p1'),
-            throwsA(isA<ClientException>()),
+            throwsStateError,
           );
           continue;
         }
         final access = await service.read(
           selectedProjectId:
-              mode == 'member' || mode == 'noBase' || mode == 'baseDenied'
+              mode == 'member' || mode == 'noBase'
               ? 'p1'
               : mode == 'p2'
               ? 'p2'
               : null,
         );
-        expect(access.accountOnly, mode == 'zero' || mode == 'noBase');
+        expect(access.accountOnly, mode == 'zero');
+        expect(access.projectHasBase, mode == 'member' || mode == 'p2');
         expect(
           access.project?.id,
           mode == 'member' || mode == 'noBase'
@@ -212,7 +183,7 @@ void main() {
         );
         expect(
           access.permissions,
-          mode == 'member'
+          mode == 'member' || mode == 'noBase'
               ? {'alternative', 'grant'}
               : mode == 'p2'
               ? {'protected'}
@@ -222,7 +193,7 @@ void main() {
           access.assignedProjects.map((p) => p.id),
           mode == 'p2'
               ? ['p2']
-              : mode == 'member'
+              : mode == 'member' || mode == 'noBase'
               ? ['p1']
               : <String>[],
         );
@@ -277,7 +248,7 @@ void main() {
       }),
     );
     client.authStore.save(token, RecordModel({'id': 'self', 'rol': 'regular'}));
-    final service = UserService(client);
+    final service = AccountService(client);
     await service.saveIdentity(
       RecordModel({
         'id': 'self',
@@ -308,7 +279,6 @@ void main() {
           'nombre_usuario': 'OLD',
         }),
         {'nombre_usuario': 'NEW'},
-        principalRole: 'admin',
       ),
       throwsStateError,
     );

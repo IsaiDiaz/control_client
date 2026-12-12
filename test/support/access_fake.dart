@@ -1,7 +1,29 @@
-import 'package:control_client/features/auth/data/access_service.dart';
+import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
+
+Map<String, Object?> accessRow({
+  String project = 'p',
+  String principal = 'principal',
+  String? membership = '',
+  String roleName = 'LAPTOP',
+  List<String> permissions = const [],
+  int count = 1,
+}) => {
+  'id': 'm$project',
+  'usuario_id': 'self',
+  'proyecto': project,
+  'nombre_proyecto': project.toUpperCase(),
+  'rol_principal': principal,
+  'membresia': membership,
+  'rol_efectivo': membership == null || membership.isEmpty ? principal : membership,
+  'nombre_rol': roleName,
+  'permisos_rol': permissions,
+  'permisos_adicionales': [],
+  'permisos_revocados': [],
+  'cantidad_butacas': count,
+};
 
 class FakeAccessService extends AccessService {
   FakeAccessService(super.client);
@@ -10,17 +32,18 @@ class FakeAccessService extends AccessService {
   final removed = <String>[];
   VoidCallback? disconnected;
   void Function(String projectId)? resetCallback;
-  bool online = true, failWatch = false, failRead = false;
+  bool online = true, failWatch = false, failRead = false, resetForbidden = false;
   Future<AccessSnapshot> Function()? reader;
   int reads = 0;
   @override
   bool get connected => online;
   @override
-  Future<UnsubscribeFunc> watchProjectReset(
+  Future<UnsubscribeFunc?> watchProjectReset(
     String userId,
     void Function(String projectId) callback,
   ) async {
     resetCallback = callback;
+    if (resetForbidden) return null;
     return () async => resetCallback = null;
   }
 

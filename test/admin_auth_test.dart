@@ -5,7 +5,7 @@ import 'package:control_client/core/app_platform.dart';
 import 'support/provider_harness.dart';
 
 import 'package:control_client/features/auth/data/auth_service.dart';
-import 'package:control_client/features/auth/presentation/session_page.dart';
+import 'package:control_client/features/access/presentation/session_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;

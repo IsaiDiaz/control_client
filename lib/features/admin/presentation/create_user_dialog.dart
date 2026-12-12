@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../shared/widgets/confirmation_dialog.dart';
 import '../application/users_controller.dart';
 import '../data/user_service.dart';
 
@@ -197,40 +198,13 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
             onPressed: submitting
                 ? null
                 : () async {
-                    final confirmed = await showDialog<bool>(
+                    final confirmed = await showConfirmationDialog(
                       context: context,
-                      builder: (dialogContext) => AlertDialog(
-                        backgroundColor:
-                            Theme.of(dialogContext).colorScheme.surface,
-                        elevation: 0,
-                        shape: Theme.of(dialogContext).cardTheme.shape,
-                        scrollable: true,
-                        title: const Text('Nueva alta distinta'),
-                        content: const Text(
+                      title: 'Nueva alta distinta',
+                      content:
                           'El resultado anterior sigue sin verificar. No repitas ese CI: solo puedes crear otra cuenta distinta. ¿Descartar este formulario?',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () =>
-                                Navigator.pop(dialogContext, false),
-                            child: Text(
-                              'Cancelar',
-                              style: TextStyle(
-                                color: Theme.of(dialogContext)
-                                    .colorScheme
-                                    .error,
-                              ),
-                            ),
-                          ),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, 48),
-                            ),
-                            onPressed: () => Navigator.pop(dialogContext, true),
-                            child: const Text('Confirmar'),
-                          ),
-                        ],
-                      ),
+                      cancelLabel: 'Cancelar',
+                      confirmLabel: 'Confirmar',
                     );
                     if (!mounted || confirmed != true) return;
                     controller.startDifferentCreation();

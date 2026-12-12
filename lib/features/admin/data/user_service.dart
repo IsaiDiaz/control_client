@@ -1,15 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
-const minPasswordLength = 6;
-const maxPasswordLength = 71;
+import '../../../shared/account_fields.dart';
 
-const identityFields = [
-  'primer_nombre',
-  'segundo_nombre',
-  'primer_apellido',
-  'segundo_apellido',
-];
+export '../../../shared/permission_relations.dart';
+export '../../../shared/account_fields.dart';
 
 class UnverifiedUserCreation implements Exception {
   UnverifiedUserCreation(this.username);
@@ -28,15 +23,6 @@ String initialUsername(Map<String, String> names, Set<String> taken) {
   }
   return '$base$suffix';
 }
-
-Set<String> relationIds(RecordModel? record, String field) =>
-    record == null ? {} : record.getListValue<String>(field).toSet();
-
-Set<String> effectivePermissions(
-  Set<String> inherited,
-  Set<String> grants,
-  Set<String> denials,
-) => {...inherited, ...grants}.difference(denials);
 
 /// Resultado confirmado de una asociación masiva a un proyecto.
 class ProjectAssignmentOutcome {
@@ -332,56 +318,17 @@ class UserService {
         return client.collection('usuario').update(userId, body: body);
       });
 
-  /// Contraseña propia: el servidor comprueba la actual mediante `oldPassword`
-  /// en la misma actualización, sin iniciar sesión (no cuenta como intento
-  /// fallido de inicio de sesión).
-  Future<void> changeOwnPassword({
-    required String current,
-    required String password,
-    required String confirm,
-  }) => _run('Own password', () async {
-    _requireAccess();
-    if (current.isEmpty) {
-      throw FormatException('Introduce tu contraseña actual.');
-    }
-    if (!validPassword(password) || password != confirm) {
-      throw FormatException('Revisa la nueva contraseña.');
-    }
-    final id = client.authStore.record?.id;
-    if (id == null) throw StateError('No authenticated user');
-    try {
-      await client
-          .collection('usuario')
-          .update(
-            id,
-            body: {
-              'oldPassword': current,
-              'password': password,
-              'passwordConfirm': confirm,
-            },
-          );
-    } on ClientException catch (e) {
-      final data = e.response['data'];
-      final old = data is Map ? data['oldPassword'] : null;
-      if (e.statusCode == 400 &&
-          old is Map &&
-          old['code'] == 'validation_invalid_old_password') {
-        throw const FormatException('Contraseña actual incorrecta.');
-      }
-      rethrow;
-    }
-  });
-
   Future<RecordModel> saveIdentity(
     RecordModel original,
     Map<String, String> draft, {
     String? principalRole,
   }) => _run('Identity update', () async {
-    final own = original.id == client.authStore.record?.id;
-    _requireAccess();
-    if (!own) await _requireAdministrator();
+    await _requireAdministrator();
     final latest = await user(original.id);
-    if (!own && !await canEdit(latest)) throw StateError('Protected account');
+    if (latest.id == client.authStore.record?.id ||
+        !await canEdit(latest)) {
+      throw StateError('Protected account');
+    }
     final body = <String, dynamic>{};
     for (final field in identityFields) {
       final value = (draft[field] ?? original.getStringValue(field)).trim();
@@ -399,7 +346,6 @@ class UserService {
     }
     if (principalRole != null &&
         principalRole != latest.getStringValue('rol')) {
-      if (own) throw StateError('No puedes cambiar tu rol principal.');
       final selected = await client.collection('rol').getOne(principalRole);
       if (selected.getStringValue('nombre_rol').isEmpty ||
           selected.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
@@ -412,9 +358,6 @@ class UserService {
     final saved = await client
         .collection('usuario')
         .update(original.id, body: body);
-    if (own && client.authStore.token.isNotEmpty) {
-      client.authStore.save(client.authStore.token, saved);
-    }
     return saved;
   });
 

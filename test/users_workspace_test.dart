@@ -710,7 +710,7 @@ void main() {
     expect(requests.where((r) => r.method != 'GET'), isEmpty);
   });
 
-  testWidgets('picker remains usable on tablet with enlarged text', (tester) async {
+  testWidgets('project assignment action is not in the users directory', (tester) async {
     await _mount(
       tester,
       const Size(1024, 768),
@@ -719,19 +719,12 @@ void main() {
       users: [_user(0), _user(1)],
       assignments: [],
     );
-    await tester.tap(find.byKey(const Key('directory-project')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Proyecto Sur').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Agregar usuarios'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('users-picker')), findsOneWidget);
-    expect(find.text('Cancelar').last, findsOneWidget);
+    expect(find.text('Agregar usuarios'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-    'picker selects all eligible beyond search; cancel writes nothing',
+    'users directory leaves project assignment to project management',
     (tester) async {
       final requests = <http.Request>[];
       final assignments = <Map<String, dynamic>>[];
@@ -743,58 +736,8 @@ void main() {
         assignments: assignments,
         allowAssignmentCreate: true,
       );
-      await tester.tap(find.byKey(const Key('directory-project')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Proyecto Sur').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Agregar usuarios'));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Buscar usuarios elegibles'),
-        'USER01',
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('eligible-user1')), findsNothing);
-      await tester.tap(find.byKey(const Key('select-all-eligible')));
-      await tester.pumpAndSettle();
-      expect(find.text('Seleccionados: 2'), findsOneWidget);
-      await tester.tap(find.text('Cancelar').last);
-      await tester.pumpAndSettle();
       expect(requests.where((r) => r.method == 'POST'), isEmpty);
-      await tester.tap(find.text('Agregar usuarios'));
-      await tester.pumpAndSettle();
-      expect(find.text('Seleccionados: 0'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('select-all-eligible')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Confirmar (2)'));
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining(
-          'Revisar asignación de 2 seleccionados a Proyecto Sur; los ya asignados se omitirán',
-        ),
-        findsOneWidget,
-      );
-      final confirmation = find.byType(AlertDialog).last;
-      final cancel = find.descendant(
-        of: confirmation,
-        matching: find.text('Cancelar'),
-      );
-      final confirm = find.descendant(
-        of: confirmation,
-        matching: find.text('Confirmar'),
-      );
-      final cancelRect = tester.getRect(cancel);
-      final confirmRect = tester.getRect(confirm);
-      expect(cancelRect.center.dy, confirmRect.center.dy);
-      expect(cancelRect.right, lessThanOrEqualTo(confirmRect.left));
-      expect(
-        tester.widget<Text>(cancel).style?.color,
-        appTheme.colorScheme.error,
-      );
-      await tester.tap(find.text('Confirmar').last);
-      await tester.pumpAndSettle();
-      expect(requests.where((r) => r.method == 'POST').length, 2);
-      expect(find.textContaining('Asignados: USER01, USER02'), findsWidgets);
+      expect(find.text('Agregar usuarios'), findsNothing);
     },
   );
 
@@ -828,10 +771,7 @@ void main() {
       await tester.tap(find.text('Proyecto Sur').last);
       await tester.pumpAndSettle();
       expect(find.text('Sin resultados.'), findsOneWidget);
-      await tester.tap(find.text('Agregar usuarios'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('eligible-user0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('eligible-user1')), findsOneWidget);
+      expect(find.text('Agregar usuarios'), findsNothing);
     },
   );
 

@@ -7,7 +7,7 @@ import 'package:pocketbase/pocketbase.dart';
 import '../data/access_service.dart';
 import '../../../core/app_platform.dart';
 import '../../../core/app_providers.dart';
-import 'login_controller.dart';
+import '../../auth/application/login_controller.dart';
 
 final accessProvider = NotifierProvider.autoDispose
     .family<AccessController, AccessState, SessionKey>(AccessController.new);
@@ -26,14 +26,13 @@ class AccessState {
   final String? error;
   bool get administrator =>
       principalAdministrator != false && snapshot?.administrator == true;
-  bool allows(AppPlatform platform, bool admittedAdmin) {
+  bool allows(AppPlatform platform, bool admittedAdmin) =>
+      canNavigate(platform, admittedAdmin) &&
+      (administrator || (!snapshot!.accountOnly && snapshot!.projectHasBase));
+
+  bool canNavigate(AppPlatform platform, bool admittedAdmin) {
     final current = snapshot;
     if (!known || current == null) return false;
-    if (current.project != null &&
-        current.membership != null &&
-        !current.projectHasBase) {
-      return false;
-    }
     if (current.administrator && !administrator) return false;
     if (current.administrator && !admittedAdmin) return false;
     final role = current.principalRole.getStringValue('nombre_rol');
@@ -51,11 +50,15 @@ class AccessController extends Notifier<AccessState> {
   UnsubscribeFunc? _connect;
   UnsubscribeFunc? _resetSubscription;
   bool _resetSignaled = false;
+  bool _resetAttempted = false;
+  bool _reconnecting = false;
   String? _lastMembershipProjectId;
   bool _disposed = false, _running = false, _pending = false;
   int _generation = 0;
   bool _started = false;
   bool _selectionRejected = false;
+  Future<void>? _shutdown;
+  Completer<void>? _resyncFinished;
 
   @override
   AccessState build() {
@@ -104,6 +107,7 @@ class AccessController extends Notifier<AccessState> {
     service.onDisconnect(() {
       if (!_alive) return;
       ++_generation;
+      _pending = false;
       state = AccessState(
         snapshot: snapshot,
         principalAdministrator: principalAdministrator,
@@ -164,7 +168,7 @@ class AccessController extends Notifier<AccessState> {
     onPrincipalVerified: (user, principal) async {
       if (!_current(generation)) return;
       if (user.id != session.user) throw StateError('Session identity changed');
-      if (_resetSubscription == null) {
+      if (!_resetAttempted) {
         final unsubscribe = await service.watchProjectReset(user.id, (
           projectId,
         ) {
@@ -181,9 +185,10 @@ class AccessController extends Notifier<AccessState> {
           invalidate();
         });
         if (!_current(generation)) {
-          await _unsubscribe(unsubscribe);
+          if (unsubscribe != null) await _unsubscribe(unsubscribe);
           return;
         }
+        _resetAttempted = true;
         _resetSubscription = unsubscribe;
       }
       final admin = principal.getStringValue('nombre_rol') == 'ADMINISTRADOR';
@@ -217,6 +222,7 @@ class AccessController extends Notifier<AccessState> {
     _pending = true;
     if (_running) return;
     _running = true;
+    _resyncFinished = Completer<void>();
     var attemptGeneration = _generation;
     state = AccessState(
       snapshot: snapshot,
@@ -224,8 +230,21 @@ class AccessController extends Notifier<AccessState> {
       refreshing: true,
     );
     try {
+      if (service.subscriptionsLost) {
+        _reconnecting = false;
+        _connect = null;
+        _authoritySubscriptions = null;
+        _subscriptions.clear();
+        _resetSubscription = null;
+        _resetAttempted = false;
+      }
       if (_connect == null) {
-        final unsubscribe = await service.watch('PB_CONNECT', invalidate);
+        final unsubscribe = await service.watch('PB_CONNECT', () {
+          // Initial sync already awaits this POST; invalidate only on reconnect.
+          if (_connect == null || !_alive) return;
+          _reconnecting = true;
+          invalidate();
+        });
         if (!_alive) {
           await _unsubscribe(unsubscribe);
           return;
@@ -236,6 +255,13 @@ class AccessController extends Notifier<AccessState> {
         _pending = false;
         final generation = _generation;
         attemptGeneration = generation;
+        if (_reconnecting) {
+          _reconnecting = false;
+          _resetAttempted = false;
+          _resetSubscription = null;
+          await service.resumeRequiredTopics();
+          if (!_current(generation)) continue;
+        }
         var next = await _read(generation);
         if (!_alive) return;
         if (!_current(generation)) continue;
@@ -263,8 +289,7 @@ class AccessController extends Notifier<AccessState> {
         }
         if (!next.administrator && session.candidateProjectId != null) {
           if (next.project?.id == session.candidateProjectId &&
-              next.membership != null &&
-              next.projectHasBase) {
+              next.membership != null) {
             session.selectedProjectId = session.candidateProjectId;
             session.projectChosen = true;
           } else {
@@ -311,22 +336,42 @@ class AccessController extends Notifier<AccessState> {
       }
     } finally {
       _running = false;
+      _resyncFinished?.complete();
+      _resyncFinished = null;
       if (_alive && _pending) unawaited(resync());
     }
   }
 
-  void _dispose() {
-    if (_disposed) return;
+  Future<void> shutdown() {
+    return _shutdown ??= _shutdownSubscriptions();
+  }
+
+  Future<void> _shutdownSubscriptions() async {
     _disposed = true;
     ++_generation;
-    service.close();
-    if (_connect != null) unawaited(_unsubscribe(_connect!));
-    if (_resetSubscription != null) {
-      unawaited(_unsubscribe(_resetSubscription!));
-    }
-    for (final entry in _subscriptions.values) {
-      unawaited(_unsubscribe(entry.$2));
-    }
+    _pending = false;
+    final running = _resyncFinished?.future;
+    if (running != null) await running;
+    final callbacks = [
+      ?_connect,
+      ?_resetSubscription,
+      ..._subscriptions.values.map((subscription) => subscription.$2),
+    ];
+    _connect = null;
+    _resetSubscription = null;
     _subscriptions.clear();
+    await Future.wait(callbacks.map(_unsubscribe));
+    try {
+      service.close();
+    } catch (_) {
+      if (kDebugMode) debugPrint('[access] Failed to close access service');
+      rethrow;
+    }
+  }
+
+  void _dispose() {
+    unawaited(shutdown().catchError((_) {
+      if (kDebugMode) debugPrint('[access] Failed to dispose access service');
+    }));
   }
 }

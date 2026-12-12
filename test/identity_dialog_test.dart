@@ -1,7 +1,8 @@
 import 'dart:convert';
 
-import 'package:control_client/features/admin/data/user_service.dart';
-import 'package:control_client/features/auth/presentation/identity_dialog.dart';
+import 'package:control_client/features/account/application/account_controller.dart';
+import 'package:control_client/features/account/data/account_service.dart';
+import 'package:control_client/features/account/presentation/identity_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -42,10 +43,11 @@ void main() {
                   onPressed: () => showDialog<void>(
                     context: context,
                     builder: (_) => IdentityDialog(
-                      service: UserService(pb),
+                      controller: AccountController(AccountService(pb)),
                       user: user,
                       onSaved: (_) {},
                       onLogout: () {},
+                      rememberUsername: (_) async {},
                     ),
                   ),
                   child: const Text('Abrir'),
@@ -109,10 +111,13 @@ void main() {
                 onPressed: () => showDialog<void>(
                   context: context,
                   builder: (_) => IdentityDialog(
-                    service: UserService(pb, canWrite: () => allowed),
-                    user: user,
-                    onSaved: (_) {},
-                    onLogout: () => logouts++,
+                      controller: AccountController(
+                        AccountService(pb, canWrite: () => allowed),
+                      ),
+                      user: user,
+                      onSaved: (_) {},
+                      onLogout: () => logouts++,
+                      rememberUsername: (_) async {},
                   ),
                 ),
                 child: const Text('Abrir'),

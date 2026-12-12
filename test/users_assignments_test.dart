@@ -15,6 +15,111 @@ http.Response list(List<Map<String, dynamic>> values) => http.Response(
 );
 
 void main() {
+  test('bulk assignment uses explicit project without changing directory filter', () async {
+    final records = <Map<String, dynamic>>[];
+    final users = [{'id': 'u', 'nombre_usuario': 'usuario'}];
+    final posts = <String>[];
+    final client = PocketBase(
+      'http://example.test',
+      httpClientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          if (request.url.path.contains('/usuario/records')) return list(users);
+          if (request.url.queryParameters.containsKey('filter')) return list([]);
+          return list(records);
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        posts.add(body['proyecto'] as String);
+        final created = {'id': 'membership', ...body};
+        records.add(created);
+        return http.Response(jsonEncode(created), 200);
+      }),
+    );
+    final controller = createUsersController(UserService(client));
+    controller.census = [
+      RecordModel({'id': 'u', 'nombre_usuario': 'usuario'}),
+    ];
+    controller.projects = [
+      RecordModel({'id': 'project-a', 'nombre_proyecto': 'A'}),
+      RecordModel({'id': 'project-b', 'nombre_proyecto': 'B'}),
+    ];
+    controller.filterProject('project-a');
+    await Future<void>.delayed(Duration.zero);
+    controller.toggleBulk('u', targetProjectId: 'project-b');
+    expect(controller.state.projectFilter, 'project-a');
+    expect(controller.state.eligibleUsersFor('project-b').map((u) => u.id), [
+      'u',
+    ]);
+    expect(await controller.assignSelected(targetProjectId: 'project-b'), isTrue);
+    expect(controller.message, isNull);
+    expect(noticeFor(controller)?.text, 'Asignación completada.');
+    expect(posts, ['project-b']);
+    expect(controller.state.projectFilter, 'project-a');
+    disposeController(controller);
+  });
+
+  test('bulk confirmation assigns only users eligible in its destination project', () async {
+    final existing = {'id': 'membership-b', 'usuario': 'already-b', 'proyecto': 'project-b'};
+    final records = <Map<String, dynamic>>[existing];
+    final users = [
+      {'id': 'eligible-b', 'nombre_usuario': 'Elegible'},
+      {'id': 'already-b', 'nombre_usuario': 'Ya asignado'},
+    ];
+    final posts = <String>[];
+    final client = PocketBase(
+      'http://example.test',
+      httpClientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          if (request.url.path.contains('/usuario/records')) return list(users);
+          final filter = request.url.queryParameters['filter'] ?? '';
+          if (filter.contains('proyecto')) {
+            return list(
+              filter.contains('project-b')
+                  ? records.where((r) => r['proyecto'] == 'project-b').toList()
+                  : [],
+            );
+          }
+          if (filter.contains('usuario')) {
+            return list(
+              records.where((r) => filter.contains('"${r['usuario']}"')).toList(),
+            );
+          }
+          return list(records);
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        posts.add(body['usuario'] as String);
+        records.add({'id': 'created', ...body});
+        return http.Response(
+          jsonEncode({'id': 'created', ...body}),
+          200,
+        );
+      }),
+    );
+    final controller = createUsersController(UserService(client));
+    controller.census = [
+      RecordModel({'id': 'eligible-b', 'nombre_usuario': 'Elegible'}),
+      RecordModel({'id': 'already-b', 'nombre_usuario': 'Ya asignado'}),
+    ];
+    controller.filterProject('project-a');
+    await Future<void>.delayed(Duration.zero);
+    await controller.load();
+    expect(controller.state.assignments, contains(
+      isA<RecordModel>().having((m) => m.getStringValue('usuario'), 'user', 'already-b'),
+    ));
+    expect(controller.state.eligibleUsersFor('project-a').map((u) => u.id), [
+      'eligible-b',
+      'already-b',
+    ]);
+    controller.toggleBulk('eligible-b', targetProjectId: 'project-a');
+    controller.toggleBulk('already-b', targetProjectId: 'project-a');
+    expect(controller.bulkSelection, {'eligible-b', 'already-b'});
+
+    expect(await controller.assignSelected(targetProjectId: 'project-b'), isTrue);
+    expect(posts, ['eligible-b']);
+    expect(controller.state.projectFilter, 'project-a');
+    expect(controller.bulkSelection, isEmpty);
+    disposeController(controller);
+  });
+
   test('individual retry reconciles confirmed membership into inspector without another POST', () async {
     var posts = 0, refreshes = 0;
     final saved = {
@@ -152,8 +257,8 @@ void main() {
     await controller.assignSelected();
     expect(posts, ['b']);
     expect(controller.bulkSelection, isEmpty);
-    expect(controller.message, contains('Ya asignados: 1'));
-    expect(controller.message, contains('Asignados: B'));
+    expect(controller.message, isNull);
+    expect(noticeFor(controller)?.text, 'Asignación completada.');
     disposeController(controller);
   });
 
@@ -250,12 +355,16 @@ void main() {
 
   test('bulk assignment skips existing, reports partial failures and retries only failures', () async {
     final records = <Map<String, dynamic>>[];
+    final users = [
+      for (final id in ['a', 'b', 'c']) {'id': id, 'nombre_usuario': id},
+    ];
     final posted = <String>[];
     var failB = true;
     final client = PocketBase(
       'http://example.test',
       httpClientFactory: () => MockClient((request) async {
         if (request.method == 'GET') {
+          if (request.url.path.contains('/usuario/records')) return list(users);
           final filter = request.url.queryParameters['filter'] ?? '';
           if (filter.contains('usuario')) {
             return list(
@@ -299,14 +408,18 @@ void main() {
     records.add({'id': 'old', 'usuario': 'a', 'proyecto': 'p'});
     await controller.assignSelected();
     expect(posted, ['b', 'c']);
+    expect(controller.message, contains('Asignados: c'));
     expect(controller.message, contains('Ya asignados: 1'));
     expect(controller.message, contains('Fallidos: b'));
-    expect(controller.message, contains('Asignados: c'));
+    expect(noticeFor(controller), isNull);
+    expect(controller.error, contains('No se pudieron asignar: b'));
+    expect(controller.error, isNot(contains('c')));
     expect(controller.census.length, 3);
     failB = false;
     await controller.assignSelected();
     expect(posted, ['b', 'c', 'b']);
-    expect(controller.message, contains('Asignados: b'));
+    expect(controller.message, isNull);
+    expect(noticeFor(controller)?.text, 'Asignación completada.');
     disposeController(controller);
   });
 
@@ -426,10 +539,14 @@ void main() {
 
   test('bulk success omitted from successful refresh stays unverified and never reposts on retry', () async {
     var posts = 0;
+    final users = [{'id': 'a', 'nombre_usuario': 'A'}];
     final client = PocketBase(
       'http://example.test',
       httpClientFactory: () => MockClient((request) async {
-        if (request.method == 'GET') return list([]);
+        if (request.method == 'GET') {
+          if (request.url.path.contains('/usuario/records')) return list(users);
+          return list([]);
+        }
         posts++;
         return http.Response(
           jsonEncode({
@@ -447,6 +564,7 @@ void main() {
     final candidates = controller.users;
     controller.filterProject('p');
     await Future<void>.delayed(Duration.zero);
+    await controller.load();
     controller.census = candidates;
     controller.toggleBulk('a');
     await controller.assignSelected();
@@ -458,6 +576,49 @@ void main() {
     expect(posts, 1);
     expect(controller.bulkSelection, {'a'});
     expect(controller.error, contains('No se pudo verificar asignación'));
+    disposeController(controller);
+  });
+
+  test('uncertain POST stays locked when load sees an unrelated membership', () async {
+    var posts = 0;
+    var postAttempted = false, immediateReadback = false;
+    final users = [{'id': 'a', 'nombre_usuario': 'A'}];
+    final client = PocketBase(
+      'http://example.test',
+      httpClientFactory: () => MockClient((request) async {
+        if (request.method == 'POST') {
+          posts++;
+          postAttempted = true;
+          return http.Response('server error', 500);
+        }
+        if (request.url.path.contains('/usuario/records')) return list(users);
+        if (request.url.path.endsWith('/proyecto_usuario/records')) {
+          final filtered = request.url.queryParameters.containsKey('filter');
+          if (!filtered && postAttempted && !immediateReadback) {
+            immediateReadback = true;
+            return list([]);
+          }
+          // A later generic load sees a relation but cannot attribute it to the POST.
+          return list(!filtered && immediateReadback
+              ? [{'id': 'preexisting', 'usuario': 'a', 'proyecto': 'p'}]
+              : []);
+        }
+        return list([]);
+      }),
+    );
+    final controller = createUsersController(UserService(client));
+    controller.users = [RecordModel({'id': 'a', 'nombre_usuario': 'A'})];
+    controller.filterProject('p');
+    await Future<void>.delayed(Duration.zero);
+    await controller.load();
+    controller.toggleBulk('a');
+
+    await controller.assignSelected();
+    expect(posts, 1);
+    expect(controller.bulkSelection, {'a'});
+    await controller.assignSelected();
+    expect(posts, 1);
+    expect(controller.bulkSelection, {'a'});
     disposeController(controller);
   });
 

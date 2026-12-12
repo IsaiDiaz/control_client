@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import 'package:control_client/features/auth/data/access_service.dart';
+import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/core/app_platform.dart';
-import 'package:control_client/features/auth/presentation/session_page.dart';
+import 'package:control_client/features/access/presentation/session_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -13,6 +13,37 @@ import 'support/access_fake.dart';
 import 'support/provider_harness.dart';
 
 void main() {
+  test('principal administrator permissions map from role without membership', () async {
+    final client = PocketBase(
+      'http://example.test',
+      httpClientFactory: () => MockClient((request) async {
+        final path = request.url.path;
+        final Object body = path.endsWith('/usuario/records/self')
+            ? {'id': 'self', 'rol': 'admin'}
+            : path.endsWith('/rol/records/admin')
+            ? {'id': 'admin', 'nombre_rol': 'ADMINISTRADOR', 'permisos': ['projects', 'print']}
+            : {
+                'items': [
+                  {'id': 'projects', 'codigo_permiso': 'PANTALLA_PROYECTOS'},
+                  {'id': 'print', 'codigo_permiso': 'PANTALLA_IMPRESION'},
+                  {'id': 'unassigned', 'codigo_permiso': 'PANTALLA_USUARIOS'},
+                ],
+                'page': 1,
+                'perPage': 500,
+                'totalItems': 3,
+                'totalPages': 1,
+              };
+        return http.Response(jsonEncode(body), 200);
+      }),
+    );
+    final token =
+        'e30.${base64Url.encode(utf8.encode(jsonEncode({'exp': 4102444800, 'type': 'auth', 'id': 'self'}))).replaceAll('=', '')}.test';
+    client.authStore.save(token, RecordModel({'id': 'self'}));
+    final result = await AccessService(client).read();
+    expect(result.permissionCodes, {'PANTALLA_PROYECTOS', 'PANTALLA_IMPRESION'});
+    expect(result.membership, isNull);
+  });
+
   test('automatic selection waits for the subscribed reread', () async {
     final service = FakeAccessService(PocketBase('http://example.test'));
     var reads = 0;
@@ -65,7 +96,7 @@ void main() {
   for (final count in [0, 1, 2]) {
     test('$count memberships give profile, automatic project or selector', () async {
       var projects = List.generate(count, (i) => 'p$i');
-      var baseCount = 1;
+      var baseCount = 0;
       final client = PocketBase(
         'http://example.test',
         httpClientFactory: () => MockClient((request) async {
@@ -79,15 +110,15 @@ void main() {
               'nombre_rol': 'LAPTOP',
               'permisos': ['x'],
             };
-          } else if (path.endsWith('/proyecto_usuario/records')) {
+          } else if (path.endsWith('/usuario_roles_permisos/records')) {
             final items = [
               for (final id in projects)
-                {
-                  'id': 'm$id',
-                  'usuario': 'self',
-                  'proyecto': id,
-                  'disponible': false,
-                },
+                accessRow(
+                  project: id,
+                  principal: 'r',
+                  permissions: ['x'],
+                  count: baseCount,
+                ),
             ];
             body = {
               'items': items,
@@ -96,18 +127,13 @@ void main() {
               'totalItems': items.length,
               'totalPages': 1,
             };
-          } else if (path.contains('/proyecto/records/')) {
-            body = {
-              'id': path.split('/').last,
-              'nombre_proyecto': path.split('/').last,
-            };
-          } else if (path.endsWith('/butaca/records')) {
+          } else if (path.endsWith('/permiso/records')) {
             body = {
               'items': [],
               'page': 1,
-              'perPage': 1,
-              'totalItems': baseCount,
-              'totalPages': 1,
+              'perPage': 500,
+              'totalItems': 0,
+              'totalPages': 0,
             };
           } else {
             throw StateError('Unexpected $path ${request.method}');
@@ -128,7 +154,8 @@ void main() {
       expect(controller.snapshot!.assignedProjects.length, count);
       expect(controller.snapshot!.project?.id, count == 1 ? 'p0' : null);
       if (count == 1) {
-        baseCount = 0;
+        expect(controller.session.selectedProjectId, 'p0');
+        expect(controller.snapshot!.projectHasBase, isFalse);
         service.callbacks['proyecto/p0']!();
         for (var i = 0; i < 30; i++) {
           await Future<void>.delayed(Duration.zero);
@@ -141,6 +168,7 @@ void main() {
           await Future<void>.delayed(Duration.zero);
         }
         expect(controller.snapshot!.projectHasBase, isTrue);
+        expect(controller.allows(AppPlatform.windowsDesktop, false), isTrue);
       }
       if (count == 2) {
         controller.selectProject('p1');
@@ -177,7 +205,7 @@ void main() {
             ? {'id': 'r', 'nombre_rol': 'LAPTOP'}
             : {
                 'items': [
-                  {'id': 'm', 'usuario': 'other', 'proyecto': 'p'},
+                  {...accessRow(principal: 'r'), 'usuario_id': 'other'},
                 ],
                 'page': 1,
                 'perPage': 500,

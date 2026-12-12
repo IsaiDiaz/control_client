@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 
-import '../../admin/data/user_service.dart';
+import '../../../shared/account_fields.dart';
+import '../application/account_controller.dart';
 
 class OwnPasswordDialog extends StatefulWidget {
   const OwnPasswordDialog({
     super.key,
-    required this.service,
+    required this.controller,
     required this.onChanged,
   });
 
-  final UserService service;
+  final AccountController controller;
   final VoidCallback onChanged;
 
   @override
@@ -100,7 +101,7 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
       error = null;
     });
     try {
-      await widget.service.changeOwnPassword(
+      await widget.controller.changeOwnPassword(
         current: current.text,
         password: password.text,
         confirm: confirm.text,

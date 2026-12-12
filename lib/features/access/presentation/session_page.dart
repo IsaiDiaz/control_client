@@ -1,37 +1,79 @@
 import 'package:flutter/material.dart';
 import 'package:pocketbase/pocketbase.dart';
 
+import '../application/navigation_catalog.dart';
+import 'navigation_menu.dart';
+
 class SessionPage extends StatelessWidget {
   const SessionPage({
     super.key,
     required this.onLogout,
     this.projectName,
     this.role,
+    this.roleDescription,
     this.permissions,
     this.user,
     this.accountOnly = false,
     this.onProfile,
     this.assignedProjects = const [],
     this.onSelectProject,
+    this.routes = const [],
+    this.onNavigate,
+    this.selectedPermission,
   });
 
   final VoidCallback onLogout;
   final String? projectName;
   final String? role;
+  final String? roleDescription;
   final Set<String>? permissions;
   final RecordModel? user;
   final bool accountOnly;
   final VoidCallback? onProfile;
   final List<RecordModel> assignedProjects;
   final ValueChanged<String>? onSelectProject;
+  final List<NavigationRoute> routes;
+  final ValueChanged<NavigationRoute>? onNavigate;
+  final String? selectedPermission;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
+      leading: onNavigate != null
+          ? Builder(
+              builder: (context) => IconButton(
+                tooltip: 'Navegación',
+                icon: const Icon(Icons.menu),
+                onPressed: () => Scaffold.of(context).openDrawer(),
+              ),
+            )
+          : null,
       title: const Text('Control'),
       backgroundColor: Theme.of(context).colorScheme.primary,
       foregroundColor: Colors.white,
+      actions: [
+        if (onProfile != null)
+          IconButton(
+            tooltip: 'Mi perfil',
+            onPressed: onProfile,
+            icon: const Icon(Icons.account_circle_outlined),
+          ),
+        IconButton(
+          tooltip: 'Cerrar sesión',
+          onPressed: onLogout,
+          icon: const Icon(Icons.logout),
+        ),
+      ],
     ),
+    drawer: onNavigate != null
+        ? Drawer(
+            child: NavigationMenu(
+              routes: routes,
+              selectedPermission: selectedPermission,
+              onSelected: onNavigate!,
+            ),
+          )
+        : null,
     body: Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -55,7 +97,8 @@ class SessionPage extends StatelessWidget {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   if (projectName != null) Text('Proyecto: $projectName'),
-                  if (!accountOnly && role != null) Text('Rol: $role'),
+                  if (role != null)
+                    Text('Rol: $role${roleDescription == null ? '' : ' ($roleDescription)'}'),
                   if (!accountOnly && permissions != null)
                     Text('Permisos efectivos: ${permissions!.length}'),
                   if (user != null) ...[
@@ -77,17 +120,8 @@ class SessionPage extends StatelessWidget {
                             project.getStringValue('nombre_proyecto'),
                           ),
                         ),
-                    if (onProfile != null)
-                      TextButton(
-                        onPressed: onProfile,
-                        child: const Text('Editar mi perfil'),
-                      ),
                   ],
                   const SizedBox(height: 16),
-                  TextButton(
-                    onPressed: onLogout,
-                    child: const Text('Cerrar sesión'),
-                  ),
                 ],
               ),
             ),

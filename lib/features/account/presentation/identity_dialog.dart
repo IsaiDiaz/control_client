@@ -1,23 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:pocketbase/pocketbase.dart';
 
-import '../../admin/data/user_service.dart';
-import '../application/login_controller.dart';
+import '../../../shared/account_fields.dart';
+import '../application/account_controller.dart';
 import 'own_password_dialog.dart';
 
 /// Edits only the authenticated record; the server's update rule is authoritative.
 class IdentityDialog extends StatefulWidget {
   const IdentityDialog({
     super.key,
-    required this.service,
+    required this.controller,
     required this.user,
+    this.roleDescription,
     required this.onSaved,
     required this.onLogout,
+    required this.rememberUsername,
   });
-  final UserService service;
+  final AccountController controller;
   final RecordModel user;
+  final String? roleDescription;
   final void Function(bool usernameChanged) onSaved;
   final VoidCallback onLogout;
+  final Future<void> Function(String username) rememberUsername;
 
   @override
   State<IdentityDialog> createState() => _IdentityDialogState();
@@ -36,6 +40,12 @@ class _IdentityDialogState extends State<IdentityDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (widget.roleDescription != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Rol'),
+              subtitle: Text(widget.roleDescription!),
+            ),
           for (final (field, label) in [
             ('primer_nombre', 'Primer nombre'),
             ('segundo_nombre', 'Segundo nombre'),
@@ -67,7 +77,7 @@ class _IdentityDialogState extends State<IdentityDialog> {
             : () => showDialog<void>(
                 context: context,
                 builder: (_) => OwnPasswordDialog(
-                  service: widget.service,
+                  controller: widget.controller,
                   onChanged: () {
                     if (!mounted) return;
                     Navigator.pop(context);
@@ -97,7 +107,7 @@ class _IdentityDialogState extends State<IdentityDialog> {
       error = null;
     });
     try {
-      final saved = await widget.service.saveIdentity(widget.user, {
+      final saved = await widget.controller.saveIdentity(widget.user, {
         for (final field in [
           ...identityFields,
           'carnet_identidad',
@@ -110,9 +120,7 @@ class _IdentityDialogState extends State<IdentityDialog> {
           saved.getStringValue('nombre_usuario') !=
           widget.user.getStringValue('nombre_usuario');
       if (changed) {
-        await LoginController.rememberUsername(
-          saved.getStringValue('nombre_usuario'),
-        );
+        await widget.rememberUsername(saved.getStringValue('nombre_usuario'));
       }
       if (!mounted) return;
       Navigator.pop(context);

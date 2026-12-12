@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/app_platform.dart';
 import '../../../core/app_providers.dart';
 import '../data/auth_service.dart';
+import '../../access/application/access_controller.dart';
 
 final loginProvider = NotifierProvider<LoginController, LoginState>(
   LoginController.new,
@@ -12,12 +14,14 @@ final loginProvider = NotifierProvider<LoginController, LoginState>(
 class LoginState {
   const LoginState({
     this.loading = false,
+    this.loggingOut = false,
     this.session,
     this.error,
     this.activeProjectName,
     this.activeRole,
   });
   final bool loading;
+  final bool loggingOut;
   final SessionKey? session;
   final String? error, activeProjectName, activeRole;
   bool get signedIn => session != null;
@@ -43,6 +47,7 @@ class LoginController extends Notifier<LoginState> {
   static final _queues = Expando<Future<void>>();
   bool _disposed = false;
   int _generation = 0;
+  Future<void>? _logoutOperation;
 
   @override
   LoginState build() {
@@ -55,7 +60,7 @@ class LoginController extends Notifier<LoginState> {
     return const LoginState();
   }
 
-  bool get loading => state.loading;
+  bool get loading => state.loading || state.loggingOut;
   bool get signedIn => state.signedIn;
   String? get error => state.error;
   String? get activeProjectName => state.activeProjectName;
@@ -80,6 +85,7 @@ class LoginController extends Notifier<LoginState> {
   Future<void> login(String username, String password) async {
     if (_disposed ||
         loading ||
+        state.loggingOut ||
         signedIn ||
         platform == AppPlatform.unsupported) {
       return;
@@ -177,11 +183,60 @@ class LoginController extends Notifier<LoginState> {
 
   void abandonLogin() => logout();
 
-  void logout() {
-    if (_disposed) return;
+  Future<void> logout() {
+    if (_disposed) return Future<void>.value();
+    final current = _logoutOperation;
+    if (current != null) return current;
     ++_generation;
-    state = const LoginState();
-    service.logout();
+    final session = state.session;
+    state = LoginState(
+      session: session,
+      activeProjectName: state.activeProjectName,
+      activeRole: state.activeRole,
+      loggingOut: true,
+    );
+    final previous = _queues[service.client] ?? Future<void>.value();
+    late final Future<void> operation;
+    operation = _logoutAfter(previous, session).whenComplete(() {
+      if (identical(_logoutOperation, operation)) _logoutOperation = null;
+    });
+    _logoutOperation = operation;
+    _queues[service.client] = operation;
+    return operation;
+  }
+
+  Future<void> _logoutAfter(
+    Future<void> previous,
+    SessionKey? session,
+  ) async {
+    try {
+      await previous;
+    } catch (_) {
+      // A failed login still completes its authStore cleanup before the queue advances.
+    }
+    var teardownFailed = false;
+    if (session != null) {
+      try {
+        await ref.read(accessProvider(session).notifier).shutdown();
+      } catch (_) {
+        teardownFailed = true;
+        if (kDebugMode) debugPrint('[auth] Access teardown failed during logout');
+      }
+    }
+    try {
+      service.logout();
+    } catch (_) {
+      teardownFailed = true;
+      if (kDebugMode) debugPrint('[auth] AuthStore clear failed during logout');
+    } finally {
+      if (!_disposed) {
+        state = LoginState(
+          error: teardownFailed
+              ? 'No se pudo completar la limpieza de sesión. Inténtalo de nuevo.'
+              : null,
+        );
+      }
+    }
   }
 }
 

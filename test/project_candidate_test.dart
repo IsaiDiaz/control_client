@@ -14,7 +14,7 @@ import 'support/provider_harness.dart';
 class Fixture {
   String roleA = 'ADMINISTRADOR';
   int statusA = 200;
-  int statusProjectB = 200;
+  int viewStatus = 200;
   Completer<void>? waitA;
   bool revokeB = false;
   late final PocketBase client =
@@ -42,21 +42,17 @@ class Fixture {
                 'nombre_rol': 'SUPERVISOR',
                 'permisos': ['b1', 'b2'],
               };
-            } else if (path.endsWith('/proyecto_usuario/records')) {
+            } else if (path.endsWith('/usuario_roles_permisos/records')) {
+              status = viewStatus;
               final items = [
-                {
-                  'id': 'ma',
-                  'usuario': 'self',
-                  'proyecto': 'a',
-                  'rol': 'role-a',
-                },
+                accessRow(project: 'a', membership: 'role-a', roleName: roleA),
                 if (!revokeB)
-                  {
-                    'id': 'mb',
-                    'usuario': 'self',
-                    'proyecto': 'b',
-                    'rol': 'role-b',
-                  },
+                  accessRow(
+                    project: 'b',
+                    membership: 'role-b',
+                    roleName: 'SUPERVISOR',
+                    permissions: ['b1', 'b2'],
+                  ),
               ];
               data = {
                 'items': items,
@@ -65,19 +61,13 @@ class Fixture {
                 'totalItems': items.length,
                 'totalPages': 1,
               };
-            } else if (path.contains('/proyecto/records/')) {
-              if (path.endsWith('/b')) status = statusProjectB;
-              data = {
-                'id': path.split('/').last,
-                'nombre_proyecto': path.split('/').last.toUpperCase(),
-              };
-            } else if (path.endsWith('/butaca/records')) {
+            } else if (path.endsWith('/permiso/records')) {
               data = {
                 'items': [],
                 'page': 1,
-                'perPage': 1,
-                'totalItems': 1,
-                'totalPages': 1,
+                'perPage': 500,
+                'totalItems': 0,
+                'totalPages': 0,
               };
             } else {
               throw StateError('Unexpected request $path');
@@ -100,9 +90,9 @@ Future<void> settle() async {
 void main() {
   for (final status in [403, 404, 500]) {
     test(
-      'unreadable assigned project $status blocks the whole selector',
+      'unreadable membership view $status blocks the whole selector',
       () async {
-        final fixture = Fixture()..statusProjectB = status;
+        final fixture = Fixture()..viewStatus = status;
         final service = FakeAccessService(fixture.client);
         final controller = createAccessController(service);
         await controller.start();
@@ -111,7 +101,7 @@ void main() {
         expect(controller.session.candidateProjectId, isNull);
         expect(controller.session.selectedProjectId, isNull);
         expect(controller.error, contains('Reintenta'));
-        fixture.statusProjectB = 200;
+        fixture.viewStatus = 200;
         await controller.resync();
         expect(controller.known, isTrue);
         expect(controller.snapshot!.assignedProjects.length, 2);
@@ -224,8 +214,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('B'));
     await tester.pumpAndSettle();
-    expect(find.text('Rol: SUPERVISOR'), findsOneWidget);
-    expect(find.text('Rol: LAPTOP'), findsNothing);
+    expect(find.text('Rol: SUPERVISOR (membresía)'), findsOneWidget);
+    expect(find.textContaining('Rol: LAPTOP'), findsNothing);
     expect(find.text('Permisos efectivos: 2'), findsOneWidget);
     expect(auth.principalAdministrator, isFalse);
   });

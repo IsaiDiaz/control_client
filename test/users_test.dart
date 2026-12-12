@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
+import 'package:control_client/features/account/data/account_service.dart';
 
 import 'support/provider_harness.dart';
 
@@ -369,7 +370,7 @@ void main() {
         find.widgetWithText(TextFormField, 'Nombre del proyecto'),
         'Proyecto borrador',
       );
-      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.tap(find.byTooltip('Navegación'));
       await tester.pumpAndSettle();
       expect(
         find.descendant(
@@ -390,7 +391,7 @@ void main() {
       expect(find.byKey(const Key('directory-project')), findsOneWidget);
       expect(userQueries, isNotEmpty);
       expect(userQueries.every((filter) => (filter ?? '').isEmpty), true);
-      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.tap(find.byTooltip('Navegación'));
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
@@ -534,8 +535,29 @@ void main() {
     },
   );
 
-  test('identity allows own account but protects other administrators and role read failure', () async {
-    for (final mode in ['own', 'admin', 'error']) {
+  test('account identity updates only the current user and refreshes authStore', () async {
+    var patches = 0;
+    final client = pb((r) async {
+      if (r.method == 'PATCH') {
+        patches++;
+        return json({...identity, 'id': 'self', 'primer_nombre': 'Nuevo'});
+      }
+      return json({...identity, 'id': 'self'});
+    });
+    final token =
+        'e30.${base64Url.encode(utf8.encode(jsonEncode({'exp': 4102444800, 'type': 'auth', 'id': 'self'}))).replaceAll('=', '')}.test';
+    client.authStore.save(token, record('self'));
+    final saved = await AccountService(client).saveIdentity(
+      record('self', identity),
+      {'primer_nombre': 'Nuevo'},
+    );
+    expect(saved.getStringValue('primer_nombre'), 'Nuevo');
+    expect(client.authStore.record?.getStringValue('primer_nombre'), 'Nuevo');
+    expect(patches, 1);
+  });
+
+  test('admin identity protects other administrators and role read failure', () async {
+    for (final mode in ['admin', 'error']) {
       var patches = 0;
       final service = UserService(
         pb((r) async {
@@ -546,18 +568,14 @@ void main() {
               'nombre_rol': 'ADMINISTRADOR',
             }, mode == 'error' ? 403 : 200);
           }
-          return json({...identity, 'id': mode == 'own' ? 'self' : 'other'});
-        }),
+          return json({...identity, 'id': 'other'});
+        }, actorAdmin: true),
       );
       final operation = service.saveIdentity(
-        record(mode == 'own' ? 'self' : 'other', identity),
+        record('other', identity),
         {for (final f in identityFields) f: identity[f]},
       );
-      if (mode == 'own') {
-        expect((await operation).id, 'self');
-      } else {
-        await expectLater(operation, throwsA(anything));
-      }
+      await expectLater(operation, throwsA(anything));
       expect(patches, 0);
     }
   });

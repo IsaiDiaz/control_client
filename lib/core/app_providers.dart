@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/admin/data/project_service.dart';
 import '../features/admin/data/user_service.dart';
-import '../features/auth/application/access_controller.dart';
+import '../features/access/application/access_controller.dart';
 import '../features/auth/application/login_controller.dart';
 import '../features/auth/data/auth_service.dart';
 import 'app_platform.dart';

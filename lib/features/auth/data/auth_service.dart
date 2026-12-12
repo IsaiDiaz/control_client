@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
-import 'access_service.dart';
+import '../../access/data/access_service.dart';
 
 enum AuthFailure {
   credentials,
