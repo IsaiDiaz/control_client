@@ -303,7 +303,9 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (access.refreshing)
+                          // Admin shows its own progress below this recovery panel.
+                          if (access.refreshing &&
+                              (adminPage == null || _activePermission != null))
                             const Padding(
                               padding: EdgeInsets.only(right: 8),
                               child: MosaicLoader(),

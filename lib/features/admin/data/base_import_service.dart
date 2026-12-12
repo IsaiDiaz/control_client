@@ -14,10 +14,13 @@ class BaseImportRow {
 class BaseImportResult {
   const BaseImportResult({
     required this.created,
+    this.updated = 0,
     required this.omitted,
     required this.rows,
+    this.message,
   });
-  final int created, omitted;
+  final int created, updated, omitted;
+  final String? message;
   final List<BaseImportRow> rows;
 }
 
@@ -32,7 +35,7 @@ class BaseImportService {
     this.client, {
     this.canWrite,
     http.Client Function()? newClient,
-  }) : _newClient = newClient ?? (() => http.Client());
+  }) : _newClient = newClient ?? client.httpClientFactory;
 
   final PocketBase client;
   final bool Function()? canWrite;
@@ -64,18 +67,28 @@ class BaseImportService {
         await requestClient.send(request),
       );
       final decoded = _decode(response);
+      final rawMessage = decoded['message'];
+      final message = rawMessage is String && rawMessage.trim().isNotEmpty
+          ? rawMessage
+          : null;
+      if (kDebugMode) {
+        debugPrint(
+          '[base] Import HTTP ${response.statusCode} '
+          'bytes=${response.bodyBytes.length} hasMessage=${message != null}',
+        );
+      }
       if (response.statusCode != 200) {
         throw BaseImportException(
-          decoded['message'] is String
-              ? decoded['message'] as String
-              : 'No se pudo importar la BASE (${response.statusCode}).',
+          message ?? 'No se pudo importar la BASE (HTTP ${response.statusCode}).',
           _rows(decoded['rows']),
         );
       }
       final result = BaseImportResult(
+        message: message,
         created: decoded['created'] is num
             ? (decoded['created'] as num).toInt()
             : 0,
+        updated: decoded['updated'] is int ? decoded['updated'] as int : 0,
         omitted: decoded['omitted'] is num
             ? (decoded['omitted'] as num).toInt()
             : 0,
@@ -83,7 +96,7 @@ class BaseImportService {
       );
       if (kDebugMode) {
         debugPrint(
-          '[base] Import success created=${result.created} omitted=${result.omitted}',
+          '[base] Import success created=${result.created} updated=${result.updated} omitted=${result.omitted}',
         );
       }
       return result;

@@ -16,12 +16,24 @@ import '../application/admin_controller.dart';
 import '../application/users_controller.dart';
 import '../data/base_import_service.dart';
 import '../data/project_service.dart';
+import 'base_import_dialog.dart';
 import 'users_page.dart';
 import 'users_picker_dialog.dart';
 
 class AdminPage extends ConsumerStatefulWidget {
-  const AdminPage({super.key, required this.session, required this.onLogout, this.operationRoutes = const [], this.adminPermissions = const {'PANTALLA_PROYECTOS', 'PANTALLA_USUARIOS'}, this.onNavigate, required this.rememberUsername});
+  const AdminPage({
+    super.key,
+    required this.session,
+    required this.onLogout,
+    this.operationRoutes = const [],
+    this.adminPermissions = const {'PANTALLA_PROYECTOS', 'PANTALLA_USUARIOS'},
+    this.onNavigate,
+    required this.rememberUsername,
+    this.pickFile = openFile,
+  });
 
+  final Future<XFile?> Function({required List<XTypeGroup> acceptedTypeGroups})
+      pickFile;
   final SessionKey session;
   final VoidCallback onLogout;
   final List<NavigationRoute> operationRoutes;
@@ -40,6 +52,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   bool _users = false;
   bool _visitedUsers = false;
   bool _importingBase = false;
+  bool _uploadingUsers = false;
+  bool get _projectBusy => _importingBase || _controller.busy;
 
   @override
   void initState() {
@@ -53,11 +67,19 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   }
 
   @override
+  void didUpdateWidget(AdminPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.adminPermissions.contains('PANTALLA_USUARIOS')) {
+      _uploadingUsers = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     ref.watch(adminProvider(widget.session));
     final controller = _controller;
     final colors = Theme.of(context).colorScheme;
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
         leading: Builder(
           builder: (context) => IconButton(
@@ -181,7 +203,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      if (controller.busy) const Center(child: MosaicLoader()),
+                      if (controller.loading)
+                        const Center(child: MosaicLoader()),
                       if (controller.error != null)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -234,6 +257,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           if (_visitedUsers && widget.adminPermissions.contains('PANTALLA_USUARIOS'))
             UsersPage(
               session: widget.session,
+              onImportProgress: (active) =>
+                  setState(() => _uploadingUsers = active),
               onLogout: widget.onLogout,
               rememberUsername: widget.rememberUsername,
             )
@@ -241,6 +266,11 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             const SizedBox.shrink(),
         ],
       ),
+    );
+    return MosaicOverlay(
+      active: _users ? _uploadingUsers : controller.saving,
+      message: _users ? UsersPage.importMessage : null,
+      child: page,
     );
   }
 
@@ -256,12 +286,12 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             runSpacing: 8,
             children: [
               TextButton.icon(
-                onPressed: _controller.busy ? null : _controller.reload,
+                onPressed: _projectBusy ? null : _controller.reload,
                 icon: const Icon(Icons.refresh),
                 label: const Text('Recargar'),
               ),
               TextButton.icon(
-                onPressed: _controller.busy
+                onPressed: _projectBusy
                     ? null
                     : () => _controller.select(null),
                 icon: const Icon(Icons.add),
@@ -276,18 +306,25 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               runSpacing: 16,
               children: [
                 FilledButton.icon(
-                  onPressed: _controller.busy || _importingBase
+                  onPressed: _projectBusy
                       ? null
                       : () => _importBase('cargar'),
                   icon: const Icon(Icons.upload_file),
                   label: const Text('Cargar BASE'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _controller.busy || _importingBase
+                  onPressed: _projectBusy
                       ? null
                       : () => _importBase('agregar'),
                   icon: const Icon(Icons.playlist_add),
                   label: const Text('Agregar butacas'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _projectBusy
+                      ? null
+                      : () => _importBase('completar_recintos'),
+                  icon: const Icon(Icons.add_location_alt_outlined),
+                  label: const Text('Completar recintos'),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
@@ -296,7 +333,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                  onPressed: _controller.busy || _importingBase
+                  onPressed: _projectBusy
                       ? null
                       : _confirmProjectReset,
                   icon: const Icon(Icons.delete_outline),
@@ -313,7 +350,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           for (final project in _controller.projects)
             ListTile(
               key: ValueKey(project.id),
-              enabled: !_controller.busy,
+              enabled: !_projectBusy,
               selected: project.id == _controller.selectedId,
               selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
               leading: Icon(
@@ -329,7 +366,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               trailing: IconButton(
                 tooltip: 'Agregar usuarios al proyecto',
                 icon: const Icon(Icons.group_add_outlined),
-                onPressed: () => _addProjectUsers(project.id),
+                onPressed: _projectBusy
+                    ? null
+                    : () => _addProjectUsers(project.id),
               ),
               onTap: () => _controller.select(project),
             ),
@@ -433,7 +472,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
-              onPressed: _controller.busy
+              onPressed: _projectBusy
                   ? null
                   : () {
                       if (_form.currentState!.validate()) {
@@ -451,14 +490,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     ),
   );
 
-  Future<void> _importBase(String mode) async {
-    final projectId = _controller.selectedId;
-    if (projectId == null || _importingBase || _controller.busy) {
-      return;
-    }
+  Future<XFile?> _pickBase(String mode, String projectId) async {
     final XFile? file;
     try {
-      file = await openFile(
+      file = await widget.pickFile(
         acceptedTypeGroups: [
           const XTypeGroup(label: 'Excel', extensions: ['xlsx']),
         ],
@@ -471,9 +506,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           ),
         );
       }
-      return;
+      return null;
     }
-    if (file == null || !mounted) return;
+    if (file == null || !mounted) return null;
     if (await file.length() > (100 << 20)) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -482,93 +517,80 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           ),
         );
       }
-      return;
+      return null;
     }
-    if (!mounted) return;
+    if (!mounted || _controller.selectedId != projectId) return null;
     final project = _controller.projects.where((item) => item.id == projectId);
     final projectName = project.isEmpty
-        ? 'proyecto seleccionado'
+        ? 'proyecto $projectId'
         : project.first.getStringValue('nombre_proyecto');
+    final (title, content) = switch (mode) {
+      'cargar' => (
+        'Cargar BASE',
+        'Cargar BASE en $projectName. Esta operación requiere que el proyecto no tenga butacas.',
+      ),
+      'completar_recintos' => (
+        'Completar recintos',
+        'En «$projectName» solo se completarán los recintos vacíos con la '
+            'columna P del Excel, por número de butaca. No se crearán butacas '
+            'ni se reemplazarán recintos existentes.',
+      ),
+      _ => (
+        'Agregar butacas',
+        'Agregar butacas a $projectName. Las butacas ya existentes se omitirán.',
+      ),
+    };
     final confirmed = await showConfirmationDialog(
       context: context,
-      title: mode == 'cargar' ? 'Cargar BASE' : 'Agregar butacas',
-      content: mode == 'cargar'
-          ? 'Cargar BASE en $projectName. Esta operación requiere que el proyecto no tenga butacas.'
-          : 'Agregar butacas a $projectName. Las butacas ya existentes se omitirán.',
+      title: title,
+      content: content,
       cancelLabel: 'Cancelar',
       confirmLabel: 'Continuar',
     );
-    if (confirmed != true || !mounted || _controller.selectedId != projectId) {
-      return;
-    }
+    return confirmed == true ? file : null;
+  }
+
+  Future<void> _importBase(String mode) async {
+    final controller = _controller;
+    final projectId = controller.selectedId;
+    if (projectId == null || _projectBusy) return;
     setState(() => _importingBase = true);
     try {
-      final result = await _controller.importBase(
+      final file = await _pickBase(mode, projectId);
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted ||
+          controller != _controller ||
+          controller.selectedId != projectId) {
+        return;
+      }
+      final result = await controller.importBase(
         mode: mode,
-        bytes: await file.readAsBytes(),
+        bytes: bytes,
         filename: file.name,
       );
       if (!mounted) return;
+      final details = AdminController.importDetails(
+        result.rows,
+        successMode: mode,
+        message: result.message,
+      );
       await showDialog<void>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Resultado de importación'),
-          content: SizedBox(
-            width: 560,
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                Text(
-                  'Creadas: ${result.created}. Omitidas: ${result.omitted}.',
-                ),
-                for (final row in result.rows.where(
-                  (row) => row.status == 'error',
-                ))
-                  Text(
-                    'Fila ${row.row}: ${row.reason ?? 'Error de validación.'}',
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'Cerrar',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-          ],
+        builder: (_) => BaseImportDialog(
+          summary: AdminController.importSummary(mode, result),
+          details: details,
         ),
       );
     } on BaseImportException catch (failure) {
       if (!mounted) return;
+      final details = AdminController.importDetails(failure.rows);
       await showDialog<void>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('No se pudo importar la BASE'),
-          content: SizedBox(
-            width: 560,
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                Text(failure.message),
-                for (final row in failure.rows)
-                  Text(
-                    'Fila ${row.row}: ${row.reason ?? 'Error de validación.'}',
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'Cerrar',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-          ],
+        builder: (_) => BaseImportDialog(
+          failed: true,
+          summary: failure.message,
+          details: details,
         ),
       );
     } catch (_) {

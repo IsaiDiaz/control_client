@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/core/app_platform.dart';
+import 'package:control_client/features/admin/application/admin_controller.dart';
+import 'package:control_client/shared/widgets/mosaic_loader.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
 import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/access/application/access_controller.dart';
@@ -114,10 +116,14 @@ void main() {
     (tester) async {
       var admin = true;
       var offline = false;
+      final verification = Completer<void>();
       final pb = PocketBase(
         'http://example.test',
         httpClientFactory: () => MockClient((r) async {
-          if (offline) throw http.ClientException('offline');
+          if (offline) {
+            await verification.future;
+            throw http.ClientException('offline');
+          }
           final Object body;
           if (r.url.path.endsWith('/usuario/records/self')) {
             body = {'id': 'self', 'rol': admin ? 'admin-role' : 'regular-role'};
@@ -182,8 +188,18 @@ void main() {
         find.widgetWithText(TextFormField, 'Nombre del proyecto'),
         'Conservar borrador',
       );
+      final page = tester.widget<AdminPage>(find.byType(AdminPage));
+      final controller = ProviderScope.containerOf(
+        tester.element(find.byType(AdminPage)),
+        listen: false,
+      ).read(adminProvider(page.session).notifier);
+      controller.saving = true;
       offline = true;
       auth.access.callbacks['usuario/self']!();
+      await tester.pump();
+      expect(find.text('Verificando acceso…'), findsOneWidget);
+      expect(find.byType(MosaicLoader), findsOneWidget);
+      verification.complete();
       await tester.pumpAndSettle();
       expect(find.byType(AdminPage), findsOneWidget);
       expect(find.text('Conservar borrador'), findsOneWidget);
@@ -198,7 +214,9 @@ void main() {
       );
       expect(blocked.absorbing, true);
       expect(find.text('Reintentar'), findsOneWidget);
-      expect(find.text('Cerrar sesión'), findsWidgets);
+      expect(find.text('Reintentar').hitTestable(), findsOneWidget);
+      expect(find.text('Cerrar sesión').hitTestable(), findsOneWidget);
+      controller.saving = false;
       offline = false;
       admin = false;
       auth.access.callbacks['usuario/self']!();

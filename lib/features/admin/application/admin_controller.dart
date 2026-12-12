@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,16 +64,24 @@ class AdminState {
 }
 
 class AdminController extends Notifier<AdminState> {
+  static const _statusDuration = Duration(seconds: 4);
+
   AdminController(this.session);
   final SessionKey session;
   late ProjectService service;
   bool _disposed = false;
+  Timer? _errorTimer, _messageTimer;
+  int _errorRevision = 0, _messageRevision = 0;
   bool get _alive => !_disposed && ref.read(currentSessionProvider) == session;
 
   @override
   AdminState build() {
     service = ref.watch(projectServiceProvider(session));
-    ref.onDispose(() => _disposed = true);
+    ref.onDispose(() {
+      _disposed = true;
+      _errorTimer?.cancel();
+      _messageTimer?.cancel();
+    });
     return AdminState();
   }
 
@@ -91,11 +100,27 @@ class AdminController extends Notifier<AdminState> {
   String get laptops => state.laptops;
   set laptops(String value) => state = state.copyWith(laptops: value);
   String? get error => state.error;
-  set error(String? value) =>
-      state = state.copyWith(error: value, clearError: value == null);
+  set error(String? value) {
+    _errorTimer?.cancel();
+    final revision = ++_errorRevision;
+    if (value != null) {
+      _errorTimer = Timer(_statusDuration, () {
+        if (_alive && revision == _errorRevision) error = null;
+      });
+    }
+    state = state.copyWith(error: value, clearError: value == null);
+  }
   String? get message => state.message;
-  set message(String? value) =>
-      state = state.copyWith(message: value, clearMessage: value == null);
+  set message(String? value) {
+    _messageTimer?.cancel();
+    final revision = ++_messageRevision;
+    if (value != null) {
+      _messageTimer = Timer(_statusDuration, () {
+        if (_alive && revision == _messageRevision) message = null;
+      });
+    }
+    state = state.copyWith(message: value, clearMessage: value == null);
+  }
   bool get loading => state.loading;
   set loading(bool value) => state = state.copyWith(loading: value);
   bool get saving => state.saving;
@@ -188,6 +213,46 @@ class AdminController extends Notifier<AdminState> {
     }
   }
 
+  static String importSummary(String mode, BaseImportResult result) =>
+      mode == 'completar_recintos'
+      ? 'Completadas: ${result.updated}. Omitidas: ${result.omitted}.'
+      : 'Creadas: ${result.created}. Omitidas: ${result.omitted}.';
+
+  static List<String> importDetails(
+    List<BaseImportRow> rows, {
+    String? successMode,
+    String? message,
+  }) {
+    final details = <String>[?message];
+    for (var i = 0; i < rows.length; i++) {
+      final first = rows[i];
+      final omitted = first.status == 'omitted';
+      if (successMode != null &&
+          first.status != 'error' &&
+          !(successMode == 'completar_recintos' && omitted)) {
+        continue;
+      }
+      while (i + 1 < rows.length) {
+        final next = rows[i + 1];
+        if (next.row != rows[i].row + 1 ||
+            next.status != first.status ||
+            next.reason != first.reason) {
+          break;
+        }
+        i++;
+      }
+      final last = rows[i].row;
+      final label = first.row == last
+          ? 'Fila $last'
+          : 'Filas ${first.row} a $last';
+      final fallback = omitted ? 'Omitida.' : 'Error de validación.';
+      final reason = first.reason;
+      final text = reason == null || reason.trim().isEmpty ? fallback : reason;
+      details.add('$label: $text');
+    }
+    return details;
+  }
+
   Future<BaseImportResult> importBase({
     required String mode,
     required Uint8List bytes,
@@ -212,8 +277,10 @@ class AdminController extends Notifier<AdminState> {
             filename: filename,
           );
       if (_alive) {
-        message =
-            'BASE cargada. Creadas: ${result.created}. Omitidas: ${result.omitted}.';
+        final summary = importSummary(mode, result);
+        message = mode == 'completar_recintos'
+            ? 'Completar recintos: $summary'
+            : 'BASE cargada. $summary';
       }
       return result;
     } finally {

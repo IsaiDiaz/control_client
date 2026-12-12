@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:control_client/app.dart';
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/core/theme/app_theme.dart';
+import 'package:control_client/shared/widgets/mosaic_loader.dart';
 
 import 'support/provider_harness.dart';
 
@@ -11,6 +13,7 @@ import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
 import 'package:control_client/features/access/presentation/session_page.dart';
 import 'package:flutter/material.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -45,7 +48,108 @@ PocketBase client(Future<http.Response> Function(http.Request) handler) =>
     );
 
 void main() {
+  testWidgets('Completar recintos locks the target and shows omissions', (
+    tester,
+  ) async {
+    final selection = Completer<XFile?>();
+    final upload = Completer<void>();
+    var uploads = 0;
+    final service = ProjectService(
+      client((request) async {
+        if (request.method == 'GET') {
+          return list([project('a', 'Otro'), project('b', 'Destino')]);
+        }
+        uploads++;
+        await upload.future;
+        expect(request.url.path, '/api/control/proyectos/b/base');
+        expect(request.body, contains('completar_recintos'));
+        if (uploads == 2) {
+          return json({
+            'message': 'Revisa la columna P.',
+            'rows': [
+              for (final row in [3, 4])
+                {'row': row, 'status': 'error', 'reason': 'Falta recinto.'},
+            ],
+          }, 400);
+        }
+        final result = {
+          'created': 0,
+          'updated': 2,
+          'message': 'Importación procesada.',
+          'omitted': 1,
+          'rows': [
+            {'row': 4, 'status': 'omitted', 'reason': 'Ya tiene recinto.'},
+          ],
+        };
+        return http.Response.bytes(utf8.encode(jsonEncode(result)), 200);
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: adminPage(
+          service: service,
+          onLogout: () {},
+          pickFile: ({required acceptedTypeGroups}) {
+            expect(acceptedTypeGroups.single.extensions, ['xlsx']);
+            return selection.future;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final action = find.text('Completar recintos');
+    expect(action, findsNothing);
+    await tester.tap(find.text('Destino'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final other = find.byKey(const ValueKey('a'));
+    expect(find.byType(MosaicLoader), findsNothing);
+    expect(tester.widget<ListTile>(other).enabled, isFalse);
+    selection.complete(XFile.fromData(Uint8List(1), name: 'base.xlsx'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('«Destino»'), findsOneWidget);
+    expect(find.byType(MosaicLoader), findsNothing);
+    expect(find.textContaining('por número de butaca'), findsOneWidget);
+    expect(uploads, 0);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(uploads, 0);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continuar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(MosaicLoader), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    upload.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(MosaicLoader), findsNothing);
+    expect(uploads, 1);
+    expect(find.text('Completadas: 2. Omitidas: 1.'), findsOneWidget);
+    expect(find.text('Importación procesada.'), findsOneWidget);
+    expect(find.text('Fila 4: Ya tiene recinto.'), findsOneWidget);
+    await tester.tap(find.text('Cerrar'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(other).enabled, isTrue);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continuar'));
+    await tester.pumpAndSettle();
+    expect(find.text('No se pudo importar la BASE'), findsOneWidget);
+    expect(find.byType(MosaicLoader), findsNothing);
+    expect(find.text('Revisa la columna P.'), findsOneWidget);
+    expect(find.text('Filas 3 a 4: Falta recinto.'), findsOneWidget);
+    await tester.tap(find.text('Cerrar'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(other).enabled, isTrue);
+  });
+
   testWidgets('editing a project sends only editable fields', (tester) async {
+    final loading = Completer<void>();
+    final saving = Completer<void>();
     var records = [project('a', 'Anterior'), project('b', 'Destino')];
     var writes = 0;
     var reads = 0;
@@ -53,9 +157,11 @@ void main() {
       client((request) async {
         if (request.method == 'GET') {
           reads++;
+          await loading.future;
           return list(records);
         }
         writes++;
+        await saving.future;
         expect(request.method, 'PATCH');
         expect(request.url.path, endsWith('/b'));
         // Deliberado: evita reintroducir el campo legado en escrituras.
@@ -73,6 +179,11 @@ void main() {
         home: adminPage(service: service, onLogout: () {}),
       ),
     );
+    await tester.pump();
+    expect(find.byType(MosaicLoader), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byTooltip('Cerrar sesión').hitTestable(), findsOneWidget);
+    loading.complete();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Destino'));
     await tester.pumpAndSettle();
@@ -80,7 +191,13 @@ void main() {
     expect(find.byType(SwitchListTile), findsNothing);
     await tester.ensureVisible(find.text('Guardar proyecto'));
     await tester.tap(find.text('Guardar proyecto'));
+    await tester.pump();
+    expect(find.byType(MosaicLoader), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.byTooltip('Cerrar sesión').hitTestable(), findsNothing);
+    saving.complete();
     await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsNothing);
     expect(writes, 1);
     expect(reads, 2);
     expect(find.text('Proyecto guardado.'), findsOneWidget);
@@ -484,6 +601,8 @@ void main() {
       await tester.tap(find.text('Guardar proyecto'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Tus cambios se conservan'), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byTooltip('Cerrar sesión').hitTestable(), findsOneWidget);
       expect(find.text('Conservar'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

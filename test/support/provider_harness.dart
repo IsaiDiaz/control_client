@@ -15,6 +15,7 @@ import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:control_client/features/access/presentation/access_page.dart';
 import 'package:control_client/app.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -92,6 +93,8 @@ AccessController createAccessController(AccessService service) {
 Widget adminPage({
   required ProjectService service,
   required VoidCallback onLogout,
+  Future<XFile?> Function({required List<XTypeGroup> acceptedTypeGroups})
+      pickFile = openFile,
 }) {
   final session = SessionKey(user: 'self', admittedAdmin: true);
   return ProviderScope(
@@ -106,6 +109,7 @@ Widget adminPage({
       ),
     ],
     child: AdminPage(
+      pickFile: pickFile,
       session: session,
       onLogout: onLogout,
       rememberUsername: (_) async {},

@@ -29,10 +29,13 @@ class UsersPage extends ConsumerStatefulWidget {
   const UsersPage({
     super.key,
     required this.session,
+    this.onImportProgress,
     this.onLogout,
     required this.rememberUsername,
   });
   final SessionKey session;
+  final ValueChanged<bool>? onImportProgress;
+  static const importMessage = 'Importando usuarios… No cierres la aplicación.';
   final VoidCallback? onLogout;
   final Future<void> Function(String username) rememberUsername;
   @override
@@ -82,7 +85,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(usersProvider(widget.session));
-    return Material(
+    final page = Material(
       color: Theme.of(context).scaffoldBackgroundColor,
       child: SafeArea(
         child: LayoutBuilder(
@@ -129,6 +132,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                         height: height,
                         child: UsersDirectory(
                           state: state,
+                          showLoader: !_excel.progressOpen,
                           onGroup: controller.showGroup,
                           onSelect: _selectUser,
                           onOpen: _openUser,
@@ -142,6 +146,12 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           },
         ),
       ),
+    );
+    if (widget.onImportProgress != null) return page;
+    return MosaicOverlay(
+      active: _excel.progressOpen,
+      message: UsersPage.importMessage,
+      child: page,
     );
   }
 
@@ -260,33 +270,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     onChanged: controller.query,
   );
 
-  void _openProgress() {
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          elevation: 0,
-          shape: Theme.of(context).cardTheme.shape,
-          content: const Row(
-            children: [
-              MosaicLoader(),
-              SizedBox(width: 20),
-              Expanded(
-                child: Text('Importando usuarios… No cierres la aplicación.'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _closeProgress() {
-    if (!_excel.progressOpen) return;
-    Navigator.of(context, rootNavigator: true).pop();
+  void _progress(bool active) {
+    widget.onImportProgress?.call(active);
+    setState(() {});
   }
 
   Future<bool?> _askImportRetry(UsersExcelException error, bool retryable) =>
@@ -388,8 +374,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 idempotencyKey: attempt.key,
               ),
       askRetry: _askImportRetry,
-      openProgress: _openProgress,
-      closeProgress: _closeProgress,
+      openProgress: () => _progress(true),
+      closeProgress: () => _progress(false),
       onChanged: () {
         if (mounted) setState(() {});
       },

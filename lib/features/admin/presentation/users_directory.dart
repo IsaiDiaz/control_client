@@ -40,11 +40,13 @@ class UsersDirectory extends StatefulWidget {
   const UsersDirectory({
     super.key,
     required this.state,
+    this.showLoader = true,
     required this.onGroup,
     required this.onSelect,
     required this.onOpen,
   });
   final UsersState state;
+  final bool showLoader;
   final ValueChanged<int> onGroup;
   final ValueChanged<RecordModel> onSelect;
   final ValueChanged<RecordModel> onOpen;
@@ -73,7 +75,8 @@ class _UsersDirectoryState extends State<UsersDirectory> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (state.busy) const Center(child: MosaicLoader()),
+            if (state.busy && widget.showLoader)
+              const Center(child: MosaicLoader()),
             Expanded(
               child: state.filteredUsers.isEmpty
                   ? Center(
