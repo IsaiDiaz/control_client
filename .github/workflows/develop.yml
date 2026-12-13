@@ -1,0 +1,147 @@
+name: Develop checks and prerelease
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+permissions:
+  contents: read
+concurrency:
+  group: develop-${{ github.event_name == 'push' && 'release' || github.run_id }}
+  cancel-in-progress: false
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - run: printf 'API_BASE_URL=http://127.0.0.1:8090\n' > .env
+      - run: flutter pub get --enforce-lockfile
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - run: flutter analyze
+      - run: flutter test
+  version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      number: ${{ steps.version.outputs.number }}
+      base: ${{ steps.version.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        shell: bash
+        run: |
+          python3 scripts/release_version.py "$GITHUB_SHA" > version.txt
+          mapfile -t result < version.txt
+          [[ ${result[0]} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ${result[1]} =~ ^[0-9]+$ ]]
+          echo "version=${result[0]}" >> "$GITHUB_OUTPUT"
+          echo "number=${result[1]}" >> "$GITHUB_OUTPUT"
+          echo "base=${result[2]}" >> "$GITHUB_OUTPUT"
+  build:
+    if: github.event_name == 'push'
+    needs: [checks, version]
+    environment: develop_environments
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: android
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create public runtime configuration
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: |
+          python scripts/write_env.py
+      - run: flutter pub get --enforce-lockfile
+      - if: matrix.platform == 'android'
+        run: |
+          flutter build apk --release --build-name '${{ needs.version.outputs.version }}' --build-number '${{ needs.version.outputs.number }}'
+          cp build/app/outputs/flutter-apk/app-release.apk 'control-client-${{ needs.version.outputs.version }}-develop.apk'
+      - if: matrix.platform == 'windows'
+        run: |
+          flutter build windows --release --build-name '${{ needs.version.outputs.version }}' --build-number '${{ needs.version.outputs.number }}'
+          7z a 'control-client-${{ needs.version.outputs.version }}-develop-windows.zip' ./build/windows/x64/runner/Release/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: control-client-*
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'push'
+    needs: [checks, version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish without overwriting existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BASE: ${{ needs.version.outputs.base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="develop-v$VERSION"
+          apk="control-client-$VERSION-develop.apk"
+          zip="control-client-$VERSION-develop-windows.zip"
+          test -f "artifacts/$apk" && test -f "artifacts/$zip"
+          git fetch origin develop --tags
+          # A stale run must not publish after a newer develop push.
+          test "$(git rev-parse origin/develop)" = "$GITHUB_SHA" || { echo 'develop moved; refusing to publish'; exit 1; }
+          remote_tag=$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)
+          if [[ -n "$remote_tag" ]]; then
+            test "$(git rev-list -n 1 "$tag")" = "$GITHUB_SHA" || { echo 'tag conflict'; exit 1; }
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          # A complete existing release is an idempotent rerun; never modify one.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > releases.txt
+          if grep -Fxq "$tag" releases.txt; then
+            gh release view "$tag" --json isPrerelease,assets --jq '.isPrerelease, (.assets[].name)' > release-assets.txt
+            grep -Fxq true release-assets.txt && grep -Fxq "$apk" release-assets.txt && grep -Fxq "$zip" release-assets.txt || { echo 'existing release incomplete or conflicting'; exit 1; }
+            exit 0
+          fi
+          if [[ -n "$BASE" && "$BASE" != "$tag" ]]; then
+            git log --format='- %s (%h)' "$BASE..$GITHUB_SHA" > notes.txt
+          else
+            git log --format='- %s (%h)' "$GITHUB_SHA" > notes.txt
+          fi
+          gh release create "$tag" "artifacts/$apk" "artifacts/$zip" --verify-tag --prerelease --title "$tag" --notes-file notes.txt

@@ -68,3 +68,13 @@ Estas instrucciones describen comandos disponibles; no se afirma que hayan sido 
 - Desde Android, sustituye `<IP_LOCAL>` por la IP de la máquina donde corre el backend; no uses `localhost`.
 - Confirma que ambos dispositivos están en una red accesible y que el firewall no bloquea el puerto `8090`.
 - Si falta `API_BASE_URL`, la aplicación no puede iniciar su cliente PocketBase.
+
+## CI y prereleases de develop
+
+Los PR hacia `develop` ejecutan análisis y pruebas sin acceso al environment. Los push a `develop` intentan compilar Android y Windows y publicar una prerelease; las ejecuciones se agrupan y **no se garantiza una prerelease por cada push exitoso**. No se publica desde `main`. En GitHub configura el environment `develop_environments` y su variable no vacía `API_BASE_URL`. La URL se incluye públicamente en ambos ejecutables: nunca incluyas secretos. Si el environment requiere aprobación, las compilaciones esperan esa aprobación.
+
+Las etiquetas son `develop-vX.Y.Z`: la primera es `0.0.1`, después cambios breaking incrementan major, `feat` minor y los demás patch. El número de build es el número de commits alcanzables y ambos artefactos comparten versión. GitHub Actions puede reemplazar ejecuciones pendientes y una ejecución cuyo SHA ya no es la punta de `develop` se detiene: los commits pueden agruparse en la siguiente prerelease, en lugar de publicar una por cada push. Un conflicto de etiqueta/release también se detiene sin sobrescribir; revisa y resuelve manualmente cualquier release incompleta.
+
+El APK release usa la firma debug predeterminada de Gradle, generada en cada runner: es solo para pruebas, no para distribución estable ni actualizaciones confiables entre builds. El ZIP de Windows contiene todo el directorio release y debe extraerse completo. Flutter está fijado a 3.47.9.
+
+La generación de `.env` escapa comillas simples y convierte saltos de línea en texto literal para impedir que creen variables adicionales. Por limitaciones del parser `flutter_dotenv`, valores con saltos de línea o que terminan en barra invertida no conservan necesariamente su valor original.
