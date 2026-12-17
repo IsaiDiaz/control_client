@@ -232,7 +232,7 @@ class AdminController extends Notifier<AdminState> {
       final omitted = first.status == 'omitted';
       if (successMode != null &&
           first.status != 'error' &&
-          !(successMode == 'completar_recintos' && omitted)) {
+          !omitted) {
         continue;
       }
       while (i + 1 < rows.length) {

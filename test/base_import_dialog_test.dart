@@ -58,7 +58,10 @@ void main() {
       'Fila 5: Recinto vacío.',
       'Fila 6: Fila vacía.',
     ];
-    expect(AdminController.importDetails(rows, successMode: 'agregar'), errors);
+    expect(AdminController.importDetails(rows, successMode: 'agregar'), [
+      ...errors,
+      'Filas 7 a 8: Fila vacía.',
+    ]);
     expect(
       AdminController.importDetails(rows, successMode: 'completar_recintos'),
       [...errors, 'Filas 7 a 8: Fila vacía.'],
