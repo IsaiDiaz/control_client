@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:pocketbase/pocketbase.dart';
 
+import '../../../core/app_error.dart';
+
 class BaseImportRow {
   const BaseImportRow(this.row, this.status, this.reason);
   final int row;
@@ -51,7 +53,7 @@ class BaseImportService {
     final requestClient = _newClient();
     try {
       if (canWrite != null && !canWrite!()) {
-        throw StateError('Access unknown or revoked');
+        throw const ForbiddenError();
       }
       final request = http.MultipartRequest(
         'POST',

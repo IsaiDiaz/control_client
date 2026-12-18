@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:pocketbase/pocketbase.dart';
 
 import '../../../core/app_providers.dart';
 import '../../access/application/access_controller.dart';
@@ -35,8 +34,8 @@ class AccountController {
 
   final AccountService service;
 
-  Future<RecordModel> saveIdentity(
-    RecordModel original,
+  Future<User> saveIdentity(
+    User original,
     Map<String, String> draft,
   ) => service.saveIdentity(original, draft);
 

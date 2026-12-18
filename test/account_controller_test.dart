@@ -6,19 +6,19 @@ import 'package:pocketbase/pocketbase.dart';
 class _FakeAccountService extends AccountService {
   _FakeAccountService() : super(PocketBase('http://example.test'));
 
-  RecordModel? savedUser;
+  User? savedUser;
   Map<String, String>? identityDraft;
   String? currentPassword;
   String? newPassword;
   String? confirmation;
 
   @override
-  Future<RecordModel> saveIdentity(
-    RecordModel original,
+  Future<User> saveIdentity(
+    User original,
     Map<String, String> draft,
   ) async {
     identityDraft = Map.of(draft);
-    return savedUser = RecordModel({'id': original.id, ...draft});
+    return savedUser = User.fromRecord(RecordModel({'id': original.id, ...draft}));
   }
 
   @override
@@ -37,10 +37,10 @@ void main() {
   test('account controller delegates own identity and password operations', () async {
     final service = _FakeAccountService();
     final controller = AccountController(service);
-    final original = RecordModel({
+    final original = User.fromRecord(RecordModel({
       'id': 'self',
       'nombre_usuario': 'OLD',
-    });
+    }));
     final draft = {'nombre_usuario': 'NEW'};
 
     final saved = await controller.saveIdentity(original, draft);

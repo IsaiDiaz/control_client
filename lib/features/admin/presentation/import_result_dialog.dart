@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/app_providers.dart';
+import '../../../shared/widgets/feedback_band.dart';
 import '../application/users_controller.dart';
 import '../data/users_import_service.dart';
 
@@ -153,7 +155,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                         DropdownMenuItem<String?>(
                           value: project.id,
                           child: Text(
-                            project.getStringValue('nombre_proyecto'),
+                            project.name,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -180,12 +182,7 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
                   if (_assigning)
                     const Text('Asociando usuarios…')
                   else if (_assignmentError != null) ...[
-                    Text(
-                      _assignmentError!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
+                    FeedbackBand(AppFeedback.error(_assignmentError!)),
                     const SizedBox(height: 12),
                     OutlinedButton(
                       onPressed: widget.canAct() && _lastAttempt != null
@@ -223,16 +220,9 @@ class _ImportResultDialogState extends ConsumerState<ImportResultDialog> {
       ),
       actions: [
         TextButton(
+          style: ActionStyles.cancel,
           onPressed: _assigning ? null : () => Navigator.pop(context),
-          child: Text(
-            'Cerrar',
-            style: TextStyle(
-              color: _assigning
-                  ? Theme.of(context).colorScheme.onSurface
-                        .withValues(alpha: .38)
-                  : Theme.of(context).colorScheme.error,
-            ),
-          ),
+          child: const Text('Cerrar'),
         ),
       ],
     );

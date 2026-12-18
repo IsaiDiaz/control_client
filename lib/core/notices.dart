@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:toastification/toastification.dart';
 
-/// Aviso corto pendiente; nunca transporta contraseñas ni CI.
+import 'theme/app_theme.dart';
+
+/// Aviso de éxito pendiente; nunca transporta contraseñas ni CI. Los
+/// problemas no van aquí: se muestran en línea con `FeedbackBand`.
 class Notice {
   const Notice(this.id, this.text);
   final int id;
@@ -42,9 +45,16 @@ class _NoticeHostState extends ConsumerState<NoticeHost> {
         alignment: Alignment.topRight,
         type: ToastificationType.success,
         style: ToastificationStyle.flat,
-        primaryColor: Theme.of(context).colorScheme.primary,
-        title: Text(next.text),
-        autoCloseDuration: const Duration(seconds: 3),
+        primaryColor: FeedbackColors.success,
+        // The package cuts the title at two lines; the description is whole.
+        description: Semantics(
+          liveRegion: true,
+          child: Text(
+            next.text,
+            style: const TextStyle(color: FeedbackColors.onContainer),
+          ),
+        ),
+        autoCloseDuration: const Duration(seconds: 4),
         showProgressBar: false,
       );
     });

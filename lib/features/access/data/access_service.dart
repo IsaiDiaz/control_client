@@ -5,7 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import '../../auth/data/auth_service.dart';
+import '../../../shared/data/models.dart';
 import '../../../shared/permission_relations.dart';
+
+export '../../../shared/data/models.dart';
 
 class InvalidProjectRole extends StateError {
   InvalidProjectRole() : super('Invalid project role');
@@ -36,23 +39,24 @@ class AccessSnapshot {
     this.projectHasBase = false,
     this.permissionCodes = const {},
   });
-  final RecordModel user, principalRole, role;
-  final RecordModel? project, membership;
-  final List<RecordModel> assignedProjects;
+  final User user;
+  final Role principalRole, role;
+  final Project? project;
+  final Membership? membership;
+  final List<Project> assignedProjects;
   final List<String> projectIds;
   final bool projectHasBase;
   final Set<String> permissionCodes;
-  bool get administrator =>
-      principalRole.getStringValue('nombre_rol') == 'ADMINISTRADOR';
+  bool get administrator => principalRole.name == 'ADMINISTRADOR';
   bool get accountOnly =>
       !administrator && (membership == null || project == null);
   Set<String> get permissions {
-    if (administrator) return relationIds(principalRole, 'permisos');
+    if (administrator) return principalRole.permissionIds;
     if (accountOnly) return const {};
     return effectivePermissions(
-      relationIds(role, 'permisos'),
-      relationIds(membership, 'permisos_adicionales'),
-      relationIds(membership, 'permisos_revocados'),
+      role.permissionIds,
+      membership!.grants,
+      membership!.denials,
     );
   }
 }
@@ -195,7 +199,7 @@ class AccessService {
 
   Future<AccessSnapshot> read({
     String? selectedProjectId,
-    Future<void> Function(RecordModel user, RecordModel principal)?
+    Future<void> Function(User user, Role principal)?
     onPrincipalVerified,
   }) async {
     if (kDebugMode) debugPrint('[access] Read start');
@@ -203,25 +207,31 @@ class AccessService {
     try {
       final id = client.authStore.record?.id;
       if (id == null) throw StateError('No session');
-      final user = await client.collection('usuario').getOne(id);
-      final principalId = user.data['rol'] as String? ?? '';
+      final userRecord = await client.collection('usuario').getOne(id);
+      final principalId = userRecord.data['rol'] as String? ?? '';
+      final user = User.fromRecord(userRecord);
       stage = 'principal role';
-      final principal = principalId.isEmpty
-          ? RecordModel()
+      final principalRecord = principalId.isEmpty
+          ? null
           : await client.collection('rol').getOne(principalId);
-      if (principalId.isNotEmpty &&
-          (principal.id != principalId ||
-              principal.data['nombre_rol'] is! String ||
-              principal.getStringValue('nombre_rol').isEmpty)) {
+      if (principalRecord != null &&
+          (principalRecord.id != principalId ||
+              principalRecord.data['nombre_rol'] is! String ||
+              principalRecord.getStringValue('nombre_rol').isEmpty)) {
         throw StateError('Missing principal role name');
       }
+      final principal = principalRecord == null
+          ? Role.none
+          : Role.fromRecord(principalRecord);
       // Publish verified authority before project context can fail.
       await onPrincipalVerified?.call(user, principal);
-      RecordModel? project, membership, selectedRow;
-      final assignedProjects = <RecordModel>[];
+      Project? project;
+      Membership? membership;
+      RecordModel? selectedRow;
+      final assignedProjects = <Project>[];
       final projectIds = <String>[];
       var projectHasBase = false;
-      if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR') {
+      if (principal.name != 'ADMINISTRADOR') {
         stage = 'project membership/base';
         final own = await client.collection('usuario_roles_permisos').getFullList(
           filter: client.filter('usuario_id = {:user}', {'user': id}),
@@ -244,10 +254,7 @@ class AccessService {
             throw StateError('Invalid or ambiguous membership');
           }
           projectIds.add(projectId);
-          final assigned = RecordModel({
-            'id': projectId,
-            'nombre_proyecto': name,
-          });
+          final assigned = Project(id: projectId, name: name);
           assignedProjects.add(assigned);
           if (projectId == selectedProjectId) {
             selectedRow = row;
@@ -257,25 +264,29 @@ class AccessService {
                 (override != null && override is! String)) {
               throw InvalidProjectRole();
             }
-            membership = RecordModel({
-              'id': row.id,
-              'usuario': id,
-              'proyecto': projectId,
-              'rol': override ?? '',
-              'permisos_adicionales': _permissionIds(row.data['permisos_adicionales']),
-              'permisos_revocados': _permissionIds(row.data['permisos_revocados']),
-            });
+            membership = Membership(
+              id: row.id,
+              userId: id,
+              projectId: projectId,
+              roleId: override ?? '',
+              grants: Set.unmodifiable(
+                _permissionIds(row.data['permisos_adicionales']),
+              ),
+              denials: Set.unmodifiable(
+                _permissionIds(row.data['permisos_revocados']),
+              ),
+            );
             projectHasBase = count > 0;
           }
         }
       }
       final roleId = resolveRoleId(user, [?membership]);
       stage = 'effective role';
-      if (roleId == null || roleId.isEmpty) throw StateError('Missing role');
-      RecordModel role;
+      if (roleId.isEmpty) throw StateError('Missing role');
+      RecordModel? roleRecord;
       try {
-        role = roleId == principalId
-            ? principal
+        roleRecord = roleId == principalId
+            ? principalRecord
             : await client.collection('rol').getOne(roleId);
       } on ClientException catch (error) {
         if (membership != null &&
@@ -284,37 +295,37 @@ class AccessService {
         }
         rethrow;
       }
-      if (role.id != roleId ||
-          role.data['nombre_rol'] is! String ||
-          role.getStringValue('nombre_rol').isEmpty) {
+      if (roleRecord == null ||
+          roleRecord.id != roleId ||
+          roleRecord.data['nombre_rol'] is! String ||
+          roleRecord.getStringValue('nombre_rol').isEmpty) {
         if (membership != null && roleId != principalId) {
           throw InvalidProjectRole();
         }
         throw StateError('Missing role name');
       }
-      if (principal.getStringValue('nombre_rol') != 'ADMINISTRADOR' &&
-          role.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
+      final role = Role.fromRecord(roleRecord);
+      if (principal.name != 'ADMINISTRADOR' && role.name == 'ADMINISTRADOR') {
         throw InvalidProjectRole();
       }
-      final isAdministrator =
-          principal.getStringValue('nombre_rol') == 'ADMINISTRADOR';
+      final isAdministrator = principal.name == 'ADMINISTRADOR';
       if (selectedRow != null) {
         if (selectedRow.data['rol_efectivo'] != roleId ||
-            selectedRow.data['nombre_rol'] != role.data['nombre_rol']) {
+            selectedRow.data['nombre_rol'] != role.name) {
           throw InvalidProjectRole();
         }
         final ids = _permissionIds(selectedRow.data['permisos_rol']);
-        if (!setEquals(ids.toSet(), relationIds(role, 'permisos'))) {
+        if (!setEquals(ids.toSet(), role.permissionIds)) {
           throw StateError('Inconsistent role permissions');
         }
       }
       final effectiveIds = isAdministrator
-          ? relationIds(principal, 'permisos')
+          ? principal.permissionIds
           : membership != null
           ? effectivePermissions(
-              relationIds(role, 'permisos'),
-              relationIds(membership, 'permisos_adicionales'),
-              relationIds(membership, 'permisos_revocados'),
+              role.permissionIds,
+              membership.grants,
+              membership.denials,
             )
           : <String>{};
       final permissionCodes = <String>{};
@@ -326,7 +337,7 @@ class AccessService {
           permissionCatalogCount = catalog.length;
           for (final permission in catalog) {
             if (effectiveIds.contains(permission.id)) {
-              final code = permission.getStringValue('codigo_permiso');
+              final code = Permission.fromRecord(permission).code;
               if (code.isNotEmpty) permissionCodes.add(code);
             }
           }
@@ -342,7 +353,7 @@ class AccessService {
       if (kDebugMode) {
         debugPrint(
           '[access] Permissions resolved membership=${membership != null} '
-          'base=$projectHasBase roleIds=${relationIds(role, 'permisos').length} '
+          'base=$projectHasBase roleIds=${role.permissionIds.length} '
           'effectiveIds=${effectiveIds.length} catalog=$permissionCatalogCount '
           'codes=${permissionCodes.length}',
         );

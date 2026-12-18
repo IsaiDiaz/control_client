@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:pocketbase/pocketbase.dart';
 
 import '../data/user_service.dart';
 import '../../../core/app_providers.dart';
+import '../../../core/feedback.dart';
 import '../../../core/notices.dart';
 import 'users_order.dart';
 
@@ -14,6 +14,10 @@ export 'users_order.dart' show UsersColumn, UsersOrder;
 enum PermissionOverride { inherit, allow, deny }
 
 enum CreationCheck { detected, uncertain, unavailable }
+
+/// Each Usuarios surface owns one feedback slot, so a result is never painted
+/// on another surface nor overwrites another surface's uncertain warning.
+enum UsersSurface { directory, account, create, picker, credentials }
 
 final usersProvider = NotifierProvider.autoDispose
     .family<UsersController, UsersState, SessionKey>(UsersController.new);
@@ -35,6 +39,10 @@ const _directoryOutdated =
     'La asignación se guardó, pero no se pudo actualizar el directorio. Recarga la lista. No repitas la asignación.';
 const _saveUnconfirmed =
     'No se pudo confirmar el cambio. El borrador se conserva. Comprueba los datos antes de continuar.';
+/// Shown while a create has no definite answer; the create dialog repeats it
+/// so the pending state always explains itself.
+const creationUnverifiedMessage =
+    'Resultado sin verificar. Usa Comprobar resultado; no repitas esta alta.';
 
 /// Usuarios por grupo del directorio.
 const usersGroupSize = 50;
@@ -66,11 +74,11 @@ const summaryRoleOrder = [
 ];
 
 /// Nombre completo con apellidos primero, como en el gestor original.
-String fullName(RecordModel user) => [
-  user.getStringValue('primer_apellido'),
-  user.getStringValue('segundo_apellido'),
-  user.getStringValue('primer_nombre'),
-  user.getStringValue('segundo_nombre'),
+String fullName(User user) => [
+  user.firstSurname,
+  user.secondSurname,
+  user.firstName,
+  user.middleName,
 ].where((s) => s.isNotEmpty).join(' ');
 
 /// Estados del original: solo un booleano recibido define el estado.
@@ -79,14 +87,14 @@ String stateLabel(Object? value, {required String yes, required String no}) =>
 
 class UsersState {
   UsersState({
-    List<RecordModel> users = const [],
-    List<RecordModel> census = const [],
+    List<User> users = const [],
+    List<User> census = const [],
     this.total,
-    projects = const [],
-    roles = const [],
-    permissions = const [],
-    memberships = const [],
-    assignments = const [],
+    List<Project> projects = const [],
+    List<Role> roles = const [],
+    List<Permission> permissions = const [],
+    List<Membership> memberships = const [],
+    List<Membership> assignments = const [],
     bulkSelection = const <String>{},
     this.projectFilter,
     this.selected,
@@ -100,8 +108,8 @@ class UsersState {
     this.search = '',
     this.group = 0,
     this.order,
-    this.error,
-    this.message,
+    this.listError,
+    Map<UsersSurface, AppFeedback> feedback = const {},
     this.revision = 0,
     this.loading = false,
     this.saving = false,
@@ -119,22 +127,31 @@ class UsersState {
        draft = Map.unmodifiable(draft),
        fieldErrors = Map.unmodifiable(fieldErrors),
        grants = Set.unmodifiable(grants),
-       denials = Set.unmodifiable(denials);
-  final List<RecordModel> users;
-  final List<RecordModel> census;
+       denials = Set.unmodifiable(denials),
+       feedback = Map.unmodifiable(feedback);
+  final List<User> users;
+  final List<User> census;
   final int? total;
-  final List<RecordModel> projects, roles, permissions, memberships;
-  final List<RecordModel> assignments;
+  final List<Project> projects;
+  final List<Role> roles;
+  final List<Permission> permissions;
+  final List<Membership> memberships, assignments;
   final Set<String> bulkSelection;
   final String? projectFilter;
-  final RecordModel? selected, membership;
+  final User? selected;
+  final Membership? membership;
   final Map<String, String> draft, fieldErrors;
   final Set<String> grants, denials;
   final String role, search;
 
   /// Disponibilidad de la membresía; nula si el servidor no la envió.
   final bool? disponible;
-  final String? error, message;
+
+  /// The directory's own load problem; written only by initialize and load.
+  final String? listError;
+
+  /// One problem (or the create result) per surface; see [UsersSurface].
+  final Map<UsersSurface, AppFeedback> feedback;
   final int group, revision;
   final UsersOrder? order;
   final bool loading, saving, editable, catalogsReady;
@@ -147,14 +164,14 @@ class UsersState {
   bool get allUsers => projectFilter == null || projectFilter == allUsersFilter;
 
   UsersState copyWith({
-    List<RecordModel>? users,
-    List<RecordModel>? census,
+    List<User>? users,
+    List<User>? census,
     Object? total = _unchanged,
-    projects,
-    roles,
-    permissions,
-    memberships,
-    assignments,
+    List<Project>? projects,
+    List<Role>? roles,
+    List<Permission>? permissions,
+    List<Membership>? memberships,
+    List<Membership>? assignments,
     Set<String>? bulkSelection,
     Object? projectFilter = _unchanged,
     Object? selected = _unchanged,
@@ -168,8 +185,8 @@ class UsersState {
     search,
     int? group,
     Object? order = _unchanged,
-    Object? error = _unchanged,
-    message = _unchanged,
+    Object? listError = _unchanged,
+    Map<UsersSurface, AppFeedback>? feedback,
     int? revision,
     bool? loading,
     saving,
@@ -191,10 +208,10 @@ class UsersState {
         : projectFilter as String?,
     selected: identical(selected, _unchanged)
         ? this.selected
-        : selected as RecordModel?,
+        : selected as User?,
     membership: identical(membership, _unchanged)
         ? this.membership
-        : membership as RecordModel?,
+        : membership as Membership?,
     draft: draft ?? this.draft,
     fieldErrors: fieldErrors ?? this.fieldErrors,
     grants: grants ?? this.grants,
@@ -206,8 +223,10 @@ class UsersState {
     search: search ?? this.search,
     group: group ?? this.group,
     order: identical(order, _unchanged) ? this.order : order as UsersOrder?,
-    error: identical(error, _unchanged) ? this.error : error as String?,
-    message: identical(message, _unchanged) ? this.message : message as String?,
+    listError: identical(listError, _unchanged)
+        ? this.listError
+        : listError as String?,
+    feedback: feedback ?? this.feedback,
     revision: revision ?? this.revision,
     loading: loading ?? this.loading,
     saving: saving ?? this.saving,
@@ -219,14 +238,14 @@ class UsersState {
   String roleName(String id) =>
       roles
           .where((r) => r.id == id)
-          .map((r) => r.getStringValue('nombre_rol'))
+          .map((r) => r.name)
           .firstOrNull ??
       '';
 
-  String membershipRoleLabel(RecordModel membership) {
-    final alternate = membership.getStringValue('rol');
+  String membershipRoleLabel(Membership membership) {
+    final alternate = membership.roleId;
     final name = roleName(
-      alternate.isEmpty ? selected?.getStringValue('rol') ?? '' : alternate,
+      alternate.isEmpty ? selected?.roleId ?? '' : alternate,
     );
     return '${name.isEmpty ? 'No disponible' : name}${alternate.isEmpty ? ' (heredado)' : ''}';
   }
@@ -242,29 +261,29 @@ class UsersState {
   Set<String> get memberIds => {
     if (projectFilter != null)
       for (final m in assignments)
-        if (m.getStringValue('proyecto') == projectFilter)
-          m.getStringValue('usuario'),
+        if (m.projectId == projectFilter)
+          m.userId,
   };
 
   /// Usuarios del alcance del resumen: miembros del proyecto o todos.
-  late final List<RecordModel> projectUsers = _projectUsers();
-  List<RecordModel> _projectUsers() {
+  late final List<User> projectUsers = _projectUsers();
+  List<User> _projectUsers() {
     if (allUsers) return census;
     final ids = memberIds;
     return List.unmodifiable(census.where((u) => ids.contains(u.id)));
   }
 
   /// Candidatos a asignar: del censo, los que aún no son miembros.
-  List<RecordModel> get eligibleUsers {
+  List<User> get eligibleUsers {
     if (allUsers) return [];
     final ids = memberIds;
     return census.where((u) => !ids.contains(u.id)).toList();
   }
 
-  List<RecordModel> eligibleUsersFor(String projectId) {
+  List<User> eligibleUsersFor(String projectId) {
     final assigned = assignments
-        .where((m) => m.getStringValue('proyecto') == projectId)
-        .map((m) => m.getStringValue('usuario'))
+        .where((m) => m.projectId == projectId)
+        .map((m) => m.userId)
         .toSet();
     return census.where((u) => !assigned.contains(u.id)).toList();
   }
@@ -273,67 +292,67 @@ class UsersState {
     if (selectedStatusProject == null) return null;
     return assignments.any(
       (m) =>
-          m.getStringValue('usuario') == userId &&
-          m.getStringValue('proyecto') == selectedStatusProject,
+          m.userId == userId &&
+          m.projectId == selectedStatusProject,
     );
   }
 
   late final _byUser = _indexAssignments();
 
-  Map<String, List<RecordModel>> _indexAssignments() {
-    final index = <String, List<RecordModel>>{};
+  Map<String, List<Membership>> _indexAssignments() {
+    final index = <String, List<Membership>>{};
     for (final m in assignments) {
-      (index[m.getStringValue('usuario')] ??= []).add(m);
+      (index[m.userId] ??= []).add(m);
     }
     return index;
   }
 
-  RecordModel? assignmentFor(String userId) {
+  Membership? assignmentFor(String userId) {
     final projectId = statusProject;
     if (projectId == null) return null;
-    final matches = (_byUser[userId] ?? const <RecordModel>[]).where(
-      (m) => m.getStringValue('proyecto') == projectId,
+    final matches = (_byUser[userId] ?? const <Membership>[]).where(
+      (m) => m.projectId == projectId,
     );
     return matches.length == 1 ? matches.single : null;
   }
 
-  List<RecordModel> projectsFor(String userId) {
+  List<Project> projectsFor(String userId) {
     final ids = assignments
-        .where((m) => m.getStringValue('usuario') == userId)
-        .map((m) => m.getStringValue('proyecto'))
+        .where((m) => m.userId == userId)
+        .map((m) => m.projectId)
         .where((id) => id.isNotEmpty)
         .toSet();
     return [
       for (final id in ids)
         projects.where((p) => p.id == id).firstOrNull ??
-            RecordModel({'id': id, 'nombre_proyecto': 'No disponible'}),
+            Project(id: id, name: 'No disponible'),
     ];
   }
 
   String scopeLabel(String id) {
     if (!allUsers) {
       return stateLabel(
-        assignmentFor(id)?.data['disponible'],
+        assignmentFor(id)?.available,
         yes: 'LIBRE',
         no: 'OCUPADO',
       );
     }
-    final ids = _byUser[id]?.map((m) => m.getStringValue('proyecto')).toSet();
+    final ids = _byUser[id]?.map((m) => m.projectId).toSet();
     if (ids == null) return '—';
     final names = projects
         .where((p) => ids.contains(p.id))
-        .map((p) => p.getStringValue('nombre_proyecto'))
+        .map((p) => p.name)
         .where((name) => name.isNotEmpty)
         .join(', ');
     return names.isEmpty ? '—' : names;
   }
 
-  String directoryLabel(RecordModel user, UsersColumn column) {
+  String directoryLabel(User user, UsersColumn column) {
     final text = switch (column) {
       UsersColumn.name => fullName(user),
-      UsersColumn.document => user.getStringValue('carnet_identidad'),
-      UsersColumn.username => user.getStringValue('nombre_usuario'),
-      UsersColumn.role => roleName(user.getStringValue('rol')),
+      UsersColumn.document => user.document,
+      UsersColumn.username => user.username,
+      UsersColumn.role => roleName(user.roleId),
       UsersColumn.scope => scopeLabel(user.id),
     };
     return text.isEmpty &&
@@ -342,20 +361,20 @@ class UsersState {
         : text;
   }
 
-  List<RecordModel> orderedMatches(Set<String>? matches) => orderUsers(
+  List<User> orderedMatches(Set<String>? matches) => orderUsers(
     projectUsers.where((u) => matches == null || matches.contains(u.id)),
     order!,
     (u) => directoryLabel(u, order!.column),
   );
 
-  int _rank(RecordModel user) {
+  int _rank(User user) {
     final known = legacyRoleOrder.indexOf(
-      roleName(user.getStringValue('rol')).toUpperCase(),
+      roleName(user.roleId).toUpperCase(),
     );
     if (known >= 0) return known;
     // Roles no previstos en el original: después de los conocidos, por catálogo.
     final position = roles.indexWhere(
-      (r) => r.id == user.getStringValue('rol'),
+      (r) => r.id == user.roleId,
     );
     return legacyRoleOrder.length + (position < 0 ? roles.length : position);
   }
@@ -364,15 +383,15 @@ class UsersState {
   Map<String, int> get roleCounts => {
     for (final role in roles)
       role.id: projectUsers
-          .where((u) => u.getStringValue('rol') == role.id)
+          .where((u) => u.roleId == role.id)
           .length,
   };
 
   /// Catálogo de roles: orden conocido del resumen y el resto al final.
-  List<RecordModel> get orderedRoles {
-    int rank(RecordModel role) {
+  List<Role> get orderedRoles {
+    int rank(Role role) {
       final known = summaryRoleOrder.indexOf(
-        role.getStringValue('nombre_rol').toUpperCase(),
+        role.name.toUpperCase(),
       );
       return known < 0 ? summaryRoleOrder.length + roles.indexOf(role) : known;
     }
@@ -381,47 +400,47 @@ class UsersState {
   }
 
   /// Orden del original dentro de la página: por rol y luego por usuario.
-  List<RecordModel> get sortedUsers {
+  List<User> get sortedUsers {
     if (order != null) return users;
     return List.of(users)..sort((a, b) {
       final byRole = _rank(a).compareTo(_rank(b));
       return byRole != 0
           ? byRole
           : a
-                .getStringValue('nombre_usuario')
-                .compareTo(b.getStringValue('nombre_usuario'));
+                .username
+                .compareTo(b.username);
     });
   }
 
   /// Grupos según el total filtrado, no según la página mostrada.
   int get groupCount => ((total ?? users.length) / usersGroupSize).ceil();
 
-  List<RecordModel> get filteredUsers => sortedUsers;
+  List<User> get filteredUsers => sortedUsers;
 
-  List<RecordModel> get visibleUsers => sortedUsers;
+  List<User> get visibleUsers => sortedUsers;
 
   /// CI repetidos en la lista completa; un CI vacío no cuenta como repetido.
   Set<String> get duplicateDocuments {
     final seen = <String>{}, duplicates = <String>{};
     for (final user in projectUsers) {
-      final document = user.getStringValue('carnet_identidad');
+      final document = user.document;
       if (document.isNotEmpty && !seen.add(document)) duplicates.add(document);
     }
     return duplicates;
   }
 
   Set<String> get inherited {
-    final id = role.isEmpty ? selected?.getStringValue('rol') : role;
+    final id = role.isEmpty ? selected?.roleId : role;
     final matches = roles.where((r) => r.id == id);
-    return matches.length == 1 ? relationIds(matches.single, 'permisos') : {};
+    return matches.length == 1 ? matches.single.permissionIds : {};
   }
 
   bool get roleValid {
-    final id = role.isEmpty ? selected?.getStringValue('rol') : role;
+    final id = role.isEmpty ? selected?.roleId : role;
     return roles.any(
       (r) =>
           r.id == id &&
-          (role.isEmpty || r.getStringValue('nombre_rol') != 'ADMINISTRADOR'),
+          (role.isEmpty || r.name != 'ADMINISTRADOR'),
     );
   }
 
@@ -477,24 +496,24 @@ class UsersController extends Notifier<UsersState> {
     return _snapshot = UsersState();
   }
 
-  List<RecordModel> get users => _view.users;
+  List<User> get users => _view.users;
   Set<String> get bulkSelection => _view.bulkSelection;
-  set users(List<RecordModel> value) => _set(state.copyWith(users: value));
-  List<RecordModel> get census => _view.census;
-  set census(List<RecordModel> value) => _set(state.copyWith(census: value));
+  set users(List<User> value) => _set(state.copyWith(users: value));
+  List<User> get census => _view.census;
+  set census(List<User> value) => _set(state.copyWith(census: value));
   set total(int? value) => _set(state.copyWith(total: value));
   bool get own => _view.own;
   set own(bool value) => _set(state.copyWith(own: value));
-  List<RecordModel> get projects => _view.projects;
-  set projects(List<RecordModel> value) =>
+  List<Project> get projects => _view.projects;
+  set projects(List<Project> value) =>
       _set(state.copyWith(projects: value));
-  List<RecordModel> get roles => _view.roles;
-  set roles(List<RecordModel> value) => _set(state.copyWith(roles: value));
-  List<RecordModel> get permissions => _view.permissions;
-  set permissions(List<RecordModel> value) =>
+  List<Role> get roles => _view.roles;
+  set roles(List<Role> value) => _set(state.copyWith(roles: value));
+  List<Permission> get permissions => _view.permissions;
+  set permissions(List<Permission> value) =>
       _set(state.copyWith(permissions: value));
-  List<RecordModel> get memberships => _view.memberships;
-  set memberships(List<RecordModel> value) =>
+  List<Membership> get memberships => _view.memberships;
+  set memberships(List<Membership> value) =>
       _set(state.copyWith(memberships: value));
   void filterProject(String? id) {
     if (!_alive) return;
@@ -510,10 +529,10 @@ class UsersController extends Notifier<UsersState> {
         group: 0,
         users: [],
         total: null,
-        error: null,
         bulkSelection: <String>{},
       ),
     );
+    dismissFeedback(UsersSurface.directory);
     load();
   }
 
@@ -541,9 +560,51 @@ class UsersController extends Notifier<UsersState> {
     );
   }
 
+  void _report(UsersSurface surface, AppFeedback? value) {
+    if (!_alive || _view.feedback[surface] == value) return;
+    final next = {..._view.feedback};
+    if (value == null) {
+      next.remove(surface);
+    } else {
+      next[surface] = value;
+    }
+    _set(state.copyWith(feedback: next));
+  }
+
+  void _notify(String text) {
+    if (_alive) ref.read(noticeProvider.notifier).success(text);
+  }
+
+  /// Closes a surface's band, except an uncertain one: it stays until the
+  /// person checks the result (Recargar, Comprobar resultado). The directory
+  /// also calls it when the view changes (filter, search, sort, group).
+  void dismissFeedback(UsersSurface surface) {
+    if (_view.feedback[surface]?.kind != FeedbackKind.uncertain) {
+      _report(surface, null);
+    }
+  }
+
+  /// A problem of the directory view itself (file picker, export).
+  void report(AppFeedback value) => _report(UsersSurface.directory, value);
+
+  /// Recargar is the verification step, so it also clears an uncertain band.
+  Future<void> reload() async {
+    if (!_alive || busy) return;
+    _report(UsersSurface.directory, null);
+    await initialize();
+  }
+
   void clearBulk() {
     if (!_alive || busy) return;
     _set(state.copyWith(bulkSelection: <String>{}));
+  }
+
+  /// A fresh Agregar usuarios: no selection and no band from an earlier
+  /// project, uncertain included (its text names users, not the project).
+  /// `_unverifiedAssignments` still blocks a blind repeat for those users.
+  void openPicker() {
+    clearBulk();
+    _report(UsersSurface.picker, null);
   }
 
   Future<bool> assignSelected({String? targetProjectId}) async {
@@ -565,15 +626,14 @@ class UsersController extends Notifier<UsersState> {
       () => <String>{},
     );
     final selectedIds = _view.bulkSelection;
-    List<RecordModel>? latestAssignments;
+    List<Membership>? latestAssignments;
     var completed = false;
+    _report(UsersSurface.picker, null);
     saving = true;
-    error = null;
-    message = null;
     try {
       final existing = await service.projectAssignments(projectId);
       if (!_alive) return false;
-      final assigned = existing.map((m) => m.getStringValue('usuario')).toSet();
+      final assigned = existing.map((m) => m.userId).toSet();
       final targets = _view.census
           .where((u) => selectedIds.contains(u.id) && !assigned.contains(u.id))
           .toList();
@@ -588,7 +648,7 @@ class UsersController extends Notifier<UsersState> {
           break;
         }
         if (locked.contains(user.id)) {
-          failed[user.id] = user.getStringValue('nombre_usuario');
+          failed[user.id] = user.username;
           failedIds.add(user.id);
           continue;
         }
@@ -603,24 +663,20 @@ class UsersController extends Notifier<UsersState> {
             role: '',
           );
           if (created) {
-            createdIds[user.id] = user.getStringValue('nombre_usuario');
+            createdIds[user.id] = user.username;
             pending.add(user.id);
           } else {
             skipped++;
           }
           assigned.add(user.id);
         } catch (failure) {
-          failed[user.id] = user.getStringValue('nombre_usuario');
+          failed[user.id] = user.username;
           failedIds.add(user.id);
           // A timeout or server error after POST may hide a committed create.
-          if (failure is! ClientException ||
-              failure.statusCode < 400 ||
-              failure.statusCode >= 500 ||
-              failure.statusCode == 408 ||
-              failure.statusCode == 429) {
-            pending.add(user.id);
-          } else {
+          if (failure is AppError && failure.definite) {
             confirmedAttempts.remove(user.id);
+          } else {
+            pending.add(user.id);
           }
           if (service.canWrite?.call() == false) {
             revoked = true;
@@ -641,8 +697,8 @@ class UsersController extends Notifier<UsersState> {
         latestAssignments = fresh;
         if (!_alive) return false;
         final verified = fresh
-            .where((m) => m.getStringValue('proyecto') == projectId)
-            .map((m) => m.getStringValue('usuario'))
+            .where((m) => m.projectId == projectId)
+            .map((m) => m.userId)
             .toSet();
         final confirmedReadback = verified.intersection(confirmedAttempts);
         pending.removeAll(confirmedReadback);
@@ -673,46 +729,59 @@ class UsersController extends Notifier<UsersState> {
             memberships: selected == null
                 ? memberships
                 : fresh
-                      .where((m) => m.getStringValue('usuario') == selected!.id)
+                      .where((m) => m.userId == selected!.id)
                       .toList(),
             bulkSelection: failedIds,
           ),
         );
         final complete = rejected.isEmpty && unverified.isEmpty && !revoked;
         completed = complete;
-        message = complete
-            ? null
-            : 'Asignados: ${confirmed.isEmpty ? "ninguno" : confirmed.join(", ")}. '
-                  'Ya asignados: $skipped. '
-                  'Fallidos: ${rejected.isEmpty ? "ninguno" : rejected.join(", ")}.'
-                  '${revoked ? " Acceso revocado; resto sin procesar." : ""}';
-        if (rejected.isNotEmpty) {
-          error = 'No se pudieron asignar: ${rejected.join(", ")}.';
-        } else if (complete) {
-          ref.read(noticeProvider.notifier).success('Asignación completada.');
-        }
-        if (unverified.isNotEmpty) {
-          error =
-              'No se pudo verificar asignación: ${unverified.map((u) => u.getStringValue('nombre_usuario')).join(", ")}. Recarga y revisa los proyectos de cada usuario. No repitas las asignaciones sin confirmar.';
+        if (complete) {
+          _notify('Asignación completada.');
+        } else {
+          // One band: what went wrong first, then the summary.
+          final summary =
+              'Asignados: ${confirmed.isEmpty ? "ninguno" : confirmed.join(", ")}. '
+              'Ya asignados: $skipped. '
+              'Fallidos: ${rejected.isEmpty ? "ninguno" : rejected.join(", ")}.'
+              '${revoked ? " Acceso revocado; resto sin procesar." : ""}';
+          _report(
+            UsersSurface.picker,
+            unverified.isNotEmpty
+                ? AppFeedback.uncertain(
+                    'No se pudo verificar asignación: ${unverified.map((u) => u.username).join(", ")}. Recarga y revisa los proyectos de cada usuario. No repitas las asignaciones sin confirmar. $summary',
+                  )
+                : AppFeedback.error(
+                    rejected.isNotEmpty
+                        ? 'No se pudieron asignar: ${rejected.join(", ")}. $summary'
+                        : summary,
+                  ),
+          );
         }
       } catch (_) {
         failedIds.addAll(targets.map((u) => u.id).where(pending.contains));
         _set(state.copyWith(bulkSelection: failedIds));
-        error =
+        _report(
+          UsersSurface.picker,
+          AppFeedback.uncertain(
             'Resultado sin verificar: ${createdIds.length} asignaciones aceptadas, '
             '${failed.length} fallidas o no verificadas, $skipped ya asignadas. '
-            'No se pudieron actualizar las asignaciones. Recarga y comprueba los resultados antes de continuar.';
+            'No se pudieron actualizar las asignaciones. Recarga y comprueba los resultados antes de continuar.',
+          ),
+        );
       }
     } catch (_) {
-      if (_alive) {
-        error =
-            'No se pudieron comprobar las asignaciones. No se asignó a nadie.';
-      }
+      _report(
+        UsersSurface.picker,
+        const AppFeedback.error(
+          'No se pudieron comprobar las asignaciones. No se asignó a nadie.',
+        ),
+      );
     } finally {
       if (_alive) saving = false;
     }
     if (_alive) {
-      await load(knownAssignments: latestAssignments, preserveError: true);
+      await load(knownAssignments: latestAssignments);
     }
     return _alive && completed;
   }
@@ -731,7 +800,6 @@ class UsersController extends Notifier<UsersState> {
       return null;
     }
     saving = true;
-    error = null;
     final locks = ref
         .read(importedAssignmentLocksProvider)
         .putIfAbsent(projectId, () => <String>{});
@@ -756,10 +824,8 @@ class UsersController extends Notifier<UsersState> {
       await load();
       return combined;
     } catch (_) {
+      // The import result dialog shows this outcome as uncertain.
       locks.addAll(userIds);
-      if (_alive) {
-        error = 'No se pudieron asociar los usuarios al proyecto.';
-      }
       return ProjectAssignmentOutcome(
         assigned: const [],
         failed: const [],
@@ -770,10 +836,11 @@ class UsersController extends Notifier<UsersState> {
     }
   }
 
-  RecordModel? get selected => _view.selected;
-  set selected(RecordModel? value) => _set(state.copyWith(selected: value));
-  RecordModel? get membership => _view.membership;
-  set membership(RecordModel? value) => _set(state.copyWith(membership: value));
+  User? get selected => _view.selected;
+  set selected(User? value) => _set(state.copyWith(selected: value));
+  Membership? get membership => _view.membership;
+  set membership(Membership? value) =>
+      _set(state.copyWith(membership: value));
   Map<String, String> get draft => _view.draft;
   set draft(Map<String, String> value) => _set(state.copyWith(draft: value));
   Map<String, String> get fieldErrors => _view.fieldErrors;
@@ -809,10 +876,9 @@ class UsersController extends Notifier<UsersState> {
   set search(String value) => _set(state.copyWith(search: value));
   int get group => _view.group;
   set group(int value) => _set(state.copyWith(group: value));
-  String? get error => _view.error;
-  set error(String? value) => _set(state.copyWith(error: value));
-  String? get message => _view.message;
-  set message(String? value) => _set(state.copyWith(message: value));
+  String? get listError => _view.listError;
+  set listError(String? value) => _set(state.copyWith(listError: value));
+  Map<UsersSurface, AppFeedback> get feedback => _view.feedback;
   int get revision => _view.revision;
   set revision(int value) => _set(state.copyWith(revision: value));
   bool get loading => _view.loading;
@@ -832,7 +898,10 @@ class UsersController extends Notifier<UsersState> {
   void editIdentity(String field, String value) =>
       draft = {...draft, field: value};
 
-  Future<bool> createGlobal({
+  /// Returns the created account (the dialog shows it as the result step), or
+  /// null and, for a server rejection, its field codes so the dialog can mark
+  /// the field (server field name to PocketBase code).
+  Future<(User?, Map<String, String>)> createGlobal({
     required Map<String, String> names,
     required String ci,
     required String role,
@@ -843,90 +912,98 @@ class UsersController extends Notifier<UsersState> {
         busy ||
         service.canWrite?.call() == false ||
         creationUnverified) {
-      return false;
+      return (null, const <String, String>{});
     }
     if (_blockedDocuments.contains(_documentKey(ci))) {
-      error = 'Este CI pertenece a un intento sin respuesta definitiva. No repitas esa alta en esta sesión.';
-      return false;
+      _report(
+        UsersSurface.create,
+        const AppFeedback.uncertain(
+          'Este CI pertenece a un intento sin respuesta definitiva. No repitas esa alta en esta sesión.',
+        ),
+      );
+      return (null, const <String, String>{});
     }
+    _report(UsersSurface.create, null);
     saving = true;
-    error = null;
-    message = null;
     try {
-      await service.createGlobal(
+      final created = await service.createGlobal(
         names: names,
         ci: ci,
         role: role,
         password: password,
         passwordConfirm: passwordConfirm,
       );
-      if (!_alive) return true;
+      if (!_alive) return (created, const <String, String>{});
       saving = false;
       await load();
-      if (_alive) {
-        final failed = error != null;
-        error = null;
-        if (failed) {
-          _blockedDocuments.add(_documentKey(ci));
-          message = 'Cuenta creada; no se pudo actualizar la lista. Recarga antes de asignarla; no repitas el alta.';
-          ref.read(noticeProvider.notifier).success(message!);
-          return true;
-        }
-        message = 'Cuenta creada. Para verla aquí, asígnala al proyecto con Agregar usuarios.';
-        ref.read(noticeProvider.notifier).success(message!);
-      }
-      return true;
+      // The account exists but the list is stale: block a repeat of this CI.
+      if (_alive && listError != null) _blockedDocuments.add(_documentKey(ci));
+      return (created, const <String, String>{});
     } on UnverifiedUserCreation catch (e) {
       _unverifiedUsername = e.username;
       _pendingDocument = _documentKey(ci);
       _blockedDocuments.add(_pendingDocument!);
-      if (_alive) {
-        error = 'Resultado sin verificar. Usa Comprobar resultado; no repitas esta alta.';
-      }
-    } on AccountValidation catch (e) {
-      if (_alive) {
-        error = e.message;
-      }
-    } catch (_) {
-      if (_alive) {
-        error = 'No se pudo confirmar la creación. Comprueba si la cuenta ya existe antes de continuar.';
-      }
+      _report(
+        UsersSurface.create,
+        const AppFeedback.uncertain(creationUnverifiedMessage),
+      );
+    } catch (e) {
+      _report(
+        UsersSurface.create,
+        AppFeedback.failure(
+          e,
+          notApplied: 'No se creó la cuenta.',
+          uncertain:
+              'No se pudo confirmar la creación. Comprueba si la cuenta ya existe antes de continuar.',
+        ),
+      );
+      if (e is ValidationError) return (null, e.fields);
     } finally {
       if (_alive) saving = false;
     }
-    return false;
+    return (null, const <String, String>{});
   }
 
-  Future<CreationCheck> checkCreation() async {
+  /// Looks for the unverified account; a detected one is returned so the
+  /// dialog can show it as the result step.
+  Future<(CreationCheck, User?)> checkCreation() async {
     if (!_alive || !creationUnverified || busy) {
-      return CreationCheck.unavailable;
+      return (CreationCheck.unavailable, null);
     }
     loading = true;
     try {
       final fresh = await service.listAll();
-      if (!_alive) return CreationCheck.unavailable;
-      final found = fresh.any(
-        (u) =>
-            u.getStringValue('nombre_usuario') == _unverifiedUsername &&
-            _documentKey(u.getStringValue('carnet_identidad')) ==
-                _pendingDocument,
-      );
-      if (found) {
+      if (!_alive) return (CreationCheck.unavailable, null);
+      final found = fresh
+          .where(
+            (u) =>
+                u.username == _unverifiedUsername &&
+                _documentKey(u.document) == _pendingDocument,
+          )
+          .firstOrNull;
+      if (found != null) {
         // La comprobación necesita la lista completa; la tabla recarga su página.
         _unverifiedUsername = null;
         _pendingDocument = null;
-        error = null;
-        message = 'Cuenta detectada. Para verla aquí, asígnala al proyecto con Agregar usuarios.';
+        _report(UsersSurface.create, null);
         await load();
-        return CreationCheck.detected;
+        return (CreationCheck.detected, found);
       }
-      error = 'La cuenta aún no aparece. Es posible que se haya creado. No repitas el alta.';
-      return CreationCheck.uncertain;
+      _report(
+        UsersSurface.create,
+        const AppFeedback.uncertain(
+          'La cuenta aún no aparece. Es posible que se haya creado. No repitas el alta.',
+        ),
+      );
+      return (CreationCheck.uncertain, null);
     } catch (_) {
-      if (_alive) {
-        error = 'No se pudo comprobar el resultado. No se sabe si la cuenta fue creada; no la repitas.';
-      }
-      return CreationCheck.unavailable;
+      _report(
+        UsersSurface.create,
+        const AppFeedback.uncertain(
+          'No se pudo comprobar el resultado. No se sabe si la cuenta fue creada; no la repitas.',
+        ),
+      );
+      return (CreationCheck.unavailable, null);
     } finally {
       if (_alive) loading = false;
     }
@@ -936,9 +1013,9 @@ class UsersController extends Notifier<UsersState> {
     if (!_alive || !creationUnverified || busy) return;
     _unverifiedUsername = null;
     _pendingDocument = null;
-    error = null;
-    message = null;
-    // The document fingerprint remains blocked for this controller session.
+    // The person decided: the uncertain band goes, the document stays blocked
+    // for this controller session.
+    _report(UsersSurface.create, null);
   }
 
   /// La búsqueda se envía al servidor tras una pausa breve; vuelve al primer
@@ -952,10 +1029,10 @@ class UsersController extends Notifier<UsersState> {
         group: 0,
         users: [],
         total: null,
-        error: null,
         loading: false,
       ),
     );
+    dismissFeedback(UsersSurface.directory);
     _searchTimer?.cancel();
     _searchTimer = Timer(searchDebounce, load);
   }
@@ -963,8 +1040,12 @@ class UsersController extends Notifier<UsersState> {
   Future<void> sortBy(UsersColumn column, bool ascending) async {
     if (!_alive || busy) return;
     _set(
-      state.copyWith(order: (column: column, ascending: ascending), group: 0),
+      state.copyWith(
+        order: (column: column, ascending: ascending),
+        group: 0,
+      ),
     );
+    dismissFeedback(UsersSurface.directory);
     await load();
   }
 
@@ -972,7 +1053,8 @@ class UsersController extends Notifier<UsersState> {
     if (!_alive) return;
     final next = value.clamp(0, max(0, _view.groupCount - 1)).toInt();
     if (next == _view.group) return;
-    group = next;
+    _set(state.copyWith(group: next));
+    dismissFeedback(UsersSurface.directory);
     await load();
   }
 
@@ -981,13 +1063,13 @@ class UsersController extends Notifier<UsersState> {
     loading = true;
     catalogsReady = false;
     try {
-      final result = await Future.wait([
-        service.catalog('proyecto'),
-        service.catalog('rol'),
-        service.catalog('permiso'),
-      ]);
+      final (loadedProjects, loadedRoles, loadedPermissions) = await (
+        service.projects(),
+        service.roles(),
+        service.permissions(),
+      ).wait;
       if (!_alive) return;
-      projects = result[0];
+      projects = loadedProjects;
       if (_view.projectFilter != allUsersFilter &&
           !_view.projects.any((p) => p.id == _view.projectFilter)) {
         _set(
@@ -1000,20 +1082,20 @@ class UsersController extends Notifier<UsersState> {
           ),
         );
       }
-      roles = result[1];
-      permissions = result[2];
+      roles = loadedRoles;
+      permissions = loadedPermissions;
       catalogsReady =
           roles.isNotEmpty &&
-          roles.every((r) => r.getStringValue('nombre_rol').isNotEmpty) &&
+          roles.every((r) => r.name.isNotEmpty) &&
           permissions.every(
-            (p) => p.getStringValue('nombre_permiso').isNotEmpty,
+            (p) => p.name.isNotEmpty,
           );
       if (!catalogsReady) {
-        error = 'Faltan roles o permisos. Recarga la lista antes de editar.';
+        listError = 'Faltan roles o permisos. Recarga la lista antes de editar.';
       }
     } catch (_) {
       if (_alive) {
-        error = 'No se pudieron cargar los roles y permisos. Pulsa Recargar.';
+        listError = 'No se pudieron cargar los roles y permisos. Pulsa Recargar.';
       }
     } finally {
       if (_alive) {
@@ -1025,10 +1107,7 @@ class UsersController extends Notifier<UsersState> {
 
   /// Sin orden explícito conservamos los cortes de PocketBase. Con orden,
   /// intersectamos el censo con la búsqueda y el proyecto antes de paginar.
-  Future<void> load({
-    List<RecordModel>? knownAssignments,
-    bool preserveError = false,
-  }) async {
+  Future<void> load({List<Membership>? knownAssignments}) async {
     if (!_alive) return;
     final generation = ++_listGeneration;
     _searchTimer?.cancel();
@@ -1049,8 +1128,8 @@ class UsersController extends Notifier<UsersState> {
                     ? null
                     : {
                         for (final m in list)
-                          if (m.getStringValue('proyecto') == scope)
-                            m.getStringValue('usuario'),
+                          if (m.projectId == scope)
+                            m.userId,
                       },
                 search: request.search,
                 page: request.group + 1,
@@ -1066,13 +1145,13 @@ class UsersController extends Notifier<UsersState> {
       ]);
       if (!_alive || generation != _listGeneration) return;
       final fresh = state.copyWith(
-        census: results[0] as List<RecordModel>,
-        assignments: results[1] as List<RecordModel>,
+        census: results[0] as List<User>,
+        assignments: results[1] as List<Membership>,
       );
-      final List<RecordModel> rows;
+      final List<User> rows;
       final int count;
       if (page != null) {
-        final result = results[2] as ResultList<RecordModel>;
+        final result = results[2] as UserListPage;
         rows = result.items;
         count = result.totalItems;
       } else {
@@ -1089,14 +1168,15 @@ class UsersController extends Notifier<UsersState> {
         fresh.copyWith(
           users: rows,
           total: count,
-          error: preserveError ? _view.error : null,
+          // While the catalogs are missing, their warning must stay visible.
+          listError: _view.catalogsReady ? null : _view.listError,
         ),
       );
       // An unrelated existing relation cannot confirm an uncertain POST.
       for (final entry in _confirmedAssignments.entries) {
         final verified = _view.assignments
-            .where((m) => m.getStringValue('proyecto') == entry.key)
-            .map((m) => m.getStringValue('usuario'))
+            .where((m) => m.projectId == entry.key)
+            .map((m) => m.userId)
             .toSet()
             .intersection(entry.value);
         _unverifiedAssignments[entry.key]?.removeAll(verified);
@@ -1104,20 +1184,20 @@ class UsersController extends Notifier<UsersState> {
       }
       if (_view.group > 0 && _view.group >= _view.groupCount) {
         group = 0;
-        await load(
-          knownAssignments: knownAssignments,
-          preserveError: preserveError,
-        );
+        await load(knownAssignments: knownAssignments);
       }
     } catch (failure) {
       if (_alive && generation == _listGeneration) {
         // Un filtro rechazado es un error visible, nunca una lista vacía.
-        _set(state.copyWith(users: [], total: null));
-        if (!preserveError || _view.error == null) {
-          error = failure is ClientException && failure.statusCode == 400
-              ? 'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.'
-              : 'No se pudo cargar la lista de usuarios.';
-        }
+        _set(
+          state.copyWith(
+            users: [],
+            total: null,
+            listError: failure is ValidationError
+                ? 'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.'
+                : 'No se pudo cargar la lista de usuarios.',
+          ),
+        );
       }
     } finally {
       if (_alive && generation == _listGeneration) {
@@ -1126,14 +1206,14 @@ class UsersController extends Notifier<UsersState> {
     }
   }
 
-  Future<void> select(RecordModel user) async {
+  Future<void> select(User user) async {
     if (!_alive || saving) return;
     final generation = ++_detailGeneration;
     _set(
       state.copyWith(
         selected: null,
         membership: null,
-        memberships: <RecordModel>[],
+        memberships: <Membership>[],
         draft: <String, String>{},
         fieldErrors: <String, String>{},
         grants: <String>{},
@@ -1141,8 +1221,10 @@ class UsersController extends Notifier<UsersState> {
         role: '',
         editable: false,
         own: false,
-        error: null,
-        message: null,
+        // Another person: results about the previous one must not follow.
+        feedback: {...state.feedback}
+          ..remove(UsersSurface.account)
+          ..remove(UsersSurface.credentials),
         loading: true,
         revision: revision + 1,
       ),
@@ -1157,21 +1239,26 @@ class UsersController extends Notifier<UsersState> {
       selected = detail;
       memberships = entries;
       editable = allowed;
-      own = detail.id == service.client.authStore.record?.id;
+      own = detail.id == service.currentUserId;
       draft = {
         for (final f in [
           ...identityFields,
           'carnet_identidad',
           'nombre_usuario',
         ])
-          f: detail.getStringValue(f),
-        'rol_principal': detail.getStringValue('rol'),
+          f: detail.accountValue(f),
+        'rol_principal': detail.roleId,
       };
       fieldErrors = {};
       revision++;
     } catch (_) {
       if (_alive && generation == _detailGeneration) {
-        error = 'No se pudo cargar la cuenta o sus proyectos. Pulsa Recargar.';
+        _report(
+          UsersSurface.account,
+          const AppFeedback.error(
+            'No se pudo cargar la cuenta o sus proyectos. Pulsa Recargar.',
+          ),
+        );
       }
     } finally {
       if (_alive && generation == _detailGeneration) {
@@ -1183,21 +1270,17 @@ class UsersController extends Notifier<UsersState> {
   void selectMembership(String projectId) {
     membership = null;
     final matches = memberships.where(
-      (m) => m.getStringValue('proyecto') == projectId,
+      (m) => m.projectId == projectId,
     );
     if (matches.length == 1) membership = matches.single;
-    role = membership?.getStringValue('rol') ?? '';
+    role = membership?.roleId ?? '';
     _set(
       state.copyWith(
-        disponible: membership?.data['disponible'] is bool
-            ? membership!.data['disponible'] as bool
-            : null,
+        disponible: membership?.available,
       ),
     );
-    grants = relationIds(membership, 'permisos_adicionales');
-    denials = relationIds(membership, 'permisos_revocados');
-    error = null;
-    message = null;
+    grants = membership?.grants ?? {};
+    denials = membership?.denials ?? {};
     revision++;
   }
 
@@ -1235,7 +1318,7 @@ class UsersController extends Notifier<UsersState> {
     }
     final original = selected!;
     final values = Map<String, String>.of(draft);
-    await _save(() async {
+    await _save(UsersSurface.account, () async {
       final saved = await service.saveIdentity(
         original,
         values,
@@ -1257,16 +1340,17 @@ class UsersController extends Notifier<UsersState> {
             'carnet_identidad',
             'nombre_usuario',
           ])
-            f: saved.getStringValue(f),
-          'rol_principal': saved.getStringValue('rol'),
+            f: saved.accountValue(f),
+          'rol_principal': saved.roleId,
         };
         revision++;
         if (state.order != null) await load();
       }
+      return null;
     });
   }
 
-  void acceptOwnIdentity(RecordModel saved) {
+  void acceptOwnIdentity(User saved) {
     if (!_alive || !own || selected?.id != saved.id) return;
     selected = saved;
     users = [
@@ -1279,21 +1363,26 @@ class UsersController extends Notifier<UsersState> {
     ];
     draft = {
       for (final f in [...identityFields, 'carnet_identidad', 'nombre_usuario'])
-        f: saved.getStringValue(f),
-      'rol_principal': saved.getStringValue('rol'),
+        f: saved.accountValue(f),
+      'rol_principal': saved.roleId,
     };
-    error = null;
+    _report(UsersSurface.account, null);
     fieldErrors = {};
     revision++;
+    _notify('Cambios guardados.');
     if (state.order != null) unawaited(load());
   }
 
   void reportOwnIdentityFailure(Object failure) {
-    if (failure is AccountValidation) {
-      error = failure.message;
-    } else {
-      error = 'No se pudo confirmar el cambio. El borrador se conserva. Comprueba el perfil antes de continuar.';
-    }
+    _report(
+      UsersSurface.account,
+      AppFeedback.failure(
+        failure,
+        notApplied: 'No se guardó el cambio.',
+        uncertain:
+            'No se pudo confirmar el cambio. El borrador se conserva. Comprueba el perfil antes de continuar.',
+      ),
+    );
   }
 
   Future<bool> unassignMembership() async {
@@ -1307,28 +1396,33 @@ class UsersController extends Notifier<UsersState> {
       return false;
     }
     if (_uncertainRemovals.contains(target.id)) {
-      error =
-          'Resultado anterior sin verificar. Recarga antes de otra operación.';
+      _report(
+        UsersSurface.account,
+        const AppFeedback.uncertain(
+          'Resultado anterior sin verificar. Recarga antes de otra operación.',
+        ),
+      );
       return false;
     }
+    _report(UsersSurface.account, null);
     saving = true;
-    error = null;
     var accepted = false;
     try {
       await service.unassignMembership(
         membershipId: target.id,
         userId: user.id,
-        projectId: target.getStringValue('proyecto'),
+        projectId: target.projectId,
       );
       accepted = true;
     } catch (failure) {
-      if (failure is StateError ||
-          failure is ClientException &&
-              failure.statusCode >= 400 &&
-              failure.statusCode < 500 &&
-              failure.statusCode != 408 &&
-              failure.statusCode != 429) {
-        error = 'No se desasignó al usuario. Revisa tu acceso y comprueba que solo haya una asignación a este proyecto.';
+      if (failure is AppError && failure.definite) {
+        _report(
+          UsersSurface.account,
+          AppFeedback.failure(
+            failure,
+            notApplied: 'No se desasignó al usuario.',
+          ),
+        );
         if (_alive) saving = false;
         return false;
       }
@@ -1340,16 +1434,16 @@ class UsersController extends Notifier<UsersState> {
       final matches = fresh
           .where(
             (m) =>
-                m.getStringValue('usuario') == user.id &&
-                m.getStringValue('proyecto') ==
-                    target.getStringValue('proyecto'),
+                m.userId == user.id &&
+                m.projectId ==
+                    target.projectId,
           )
           .toList();
       _set(
         state.copyWith(
           assignments: fresh,
           memberships: fresh
-              .where((m) => m.getStringValue('usuario') == user.id)
+              .where((m) => m.userId == user.id)
               .toList(),
         ),
       );
@@ -1359,18 +1453,25 @@ class UsersController extends Notifier<UsersState> {
         role = '';
         grants = {};
         denials = {};
-        message = 'Usuario desasignado de este proyecto.';
-        ref.read(noticeProvider.notifier).success(message!);
+        _notify('Usuario desasignado de este proyecto.');
         // Directory and summary are loaded from the server after the modal closes.
         return true;
       }
-      error = 'No se confirmó la desasignación. Recarga y verifica el proyecto. No podrás repetirla en esta sesión.';
+      _report(
+        UsersSurface.account,
+        const AppFeedback.uncertain(
+          'No se confirmó la desasignación. Recarga y verifica el proyecto. No podrás repetirla en esta sesión.',
+        ),
+      );
     } catch (_) {
-      if (_alive) {
-        error = accepted
-            ? 'Desasignación guardada; no se pudo actualizar el directorio. Recarga.'
-            : 'Resultado sin verificar; no repitas la desasignación. Recarga.';
-      }
+      _report(
+        UsersSurface.account,
+        AppFeedback.uncertain(
+          accepted
+              ? 'Desasignación guardada; no se pudo actualizar el directorio. Recarga.'
+              : 'Resultado sin verificar; no repitas la desasignación. Recarga.',
+        ),
+      );
     } finally {
       if (_alive) saving = false;
     }
@@ -1388,7 +1489,7 @@ class UsersController extends Notifier<UsersState> {
       return;
     }
     final draft = state;
-    await _save(() async {
+    await _save(UsersSurface.account, () async {
       final saved = await service.saveMembership(
         membership: draft.membership!,
         role: draft.role,
@@ -1396,11 +1497,11 @@ class UsersController extends Notifier<UsersState> {
         denials: draft.denials,
         disponible: draft.disponible,
       );
-      if (!_alive) return;
+      if (!_alive) return null;
       if (draft.disponible != null &&
-          draft.membership!.data['disponible'] != draft.disponible &&
-          saved.data['disponible'] != draft.disponible) {
-        throw StateError('Membership update not confirmed');
+          draft.membership!.available != draft.disponible &&
+          saved.available != draft.disponible) {
+        throw const UnconfirmedError();
       }
       membership = saved;
       memberships = [
@@ -1410,6 +1511,7 @@ class UsersController extends Notifier<UsersState> {
       if (state.order?.column == UsersColumn.scope && !state.allUsers) {
         await load();
       }
+      return null;
     });
   }
 
@@ -1422,7 +1524,12 @@ class UsersController extends Notifier<UsersState> {
             .read(importedAssignmentLocksProvider)[projectId]
             ?.contains(userId) ??
         false) {
-      error = 'La asociación tiene un resultado incierto. Revisa manualmente; no reintentes en esta sesión.';
+      _report(
+        UsersSurface.account,
+        const AppFeedback.uncertain(
+          'La asociación tiene un resultado incierto. Revisa manualmente; no reintentes en esta sesión.',
+        ),
+      );
       return;
     }
     final pending = _unverifiedAssignments.putIfAbsent(
@@ -1430,43 +1537,45 @@ class UsersController extends Notifier<UsersState> {
       () => <String>{},
     );
     if (pending.contains(userId)) {
+      _report(UsersSurface.account, null);
       try {
         final fresh = await service.allAssignments();
         if (!_alive) return;
         _set(state.copyWith(assignments: fresh));
         final matches = fresh.where(
           (m) =>
-              m.getStringValue('usuario') == userId &&
-              m.getStringValue('proyecto') == projectId,
+              m.userId == userId &&
+              m.projectId == projectId,
         );
         if (matches.length == 1) {
           memberships = fresh
-              .where((m) => m.getStringValue('usuario') == userId)
+              .where((m) => m.userId == userId)
               .toList();
           selectMembership(projectId);
           pending.remove(userId);
-          message = _assignmentExists;
-          error = null;
+          _notify(_assignmentExists);
           if (state.order != null) await load(knownAssignments: fresh);
         } else {
-          error = _assignmentUnverified;
+          _report(
+            UsersSurface.account,
+            const AppFeedback.uncertain(_assignmentUnverified),
+          );
         }
       } catch (_) {
-        if (_alive) {
-          error = _directoryOutdated;
-        }
+        _report(
+          UsersSurface.account,
+          const AppFeedback.uncertain(_directoryOutdated),
+        );
       }
       return;
     }
-    var savedRemotely = false;
-    await _save(() async {
+    await _save(UsersSurface.account, () async {
       final (saved, created) = await service.assignMembership(
         userId: userId,
         projectId: projectId,
         role: selectedRole,
       );
-      if (!_alive) return;
-      savedRemotely = true;
+      if (!_alive) return null;
       if (created) pending.add(userId);
       memberships = [
         for (final m in memberships)
@@ -1476,65 +1585,68 @@ class UsersController extends Notifier<UsersState> {
       selectMembership(projectId);
       try {
         final fresh = await service.allAssignments();
-        if (!_alive) return;
+        if (!_alive) return null;
         _set(state.copyWith(assignments: fresh));
         if (created) {
           if (!fresh.any(
             (m) =>
-                m.getStringValue('usuario') == userId &&
-                m.getStringValue('proyecto') == projectId,
+                m.userId == userId &&
+                m.projectId == projectId,
           )) {
-            error = _assignmentUnverified;
-            return;
+            return const AppFeedback.uncertain(_assignmentUnverified);
           }
           pending.remove(userId);
         }
         if (state.order != null) await load(knownAssignments: fresh);
       } catch (_) {
-        if (_alive) {
-          error = _directoryOutdated;
-        }
-        return;
+        return const AppFeedback.uncertain(_directoryOutdated);
       }
-      message = created ? 'Usuario asignado al proyecto.' : _assignmentExists;
+      return AppFeedback.success(
+        created ? 'Usuario asignado al proyecto.' : _assignmentExists,
+      );
     });
-    if (_alive && error != null && !savedRemotely) {
-      error = 'No se pudo confirmar la asignación. La selección se conserva. Revisa los campos requeridos y comprueba el proyecto antes de continuar.';
-    }
   }
 
   /// Contraseñas de otra cuenta; la contraseña solo pasa como argumento y
-  /// nunca entra en el estado ni en los avisos.
-  Future<void> changePassword(
-    RecordModel user,
+  /// nunca entra en el estado ni en los avisos. True when it was changed.
+  Future<bool> changePassword(
+    User user,
     String password,
     String confirm,
-  ) => _save(() async {
+  ) => _save(UsersSurface.credentials, () async {
     await service.changePassword(user, password, confirm);
-    if (_alive) message = 'Contraseña cambiada.';
-  });
+    return null;
+  }, notice: 'Contraseña cambiada.');
 
-  Future<void> resetPassword(RecordModel user) => _save(() async {
-    await service.resetPassword(user);
-    if (_alive) message = 'Contraseña restablecida al CI.';
-  });
+  Future<bool> resetPassword(User user) =>
+      _save(UsersSurface.credentials, () async {
+        await service.resetPassword(user);
+        return null;
+      }, notice: 'Contraseña restablecida al CI.');
 
-  Future<void> _save(Future<void> Function() action) async {
+  /// Runs a write for [surface]. The action returns null on plain success
+  /// ([notice] is shown), a success feedback to show a different notice, or a
+  /// problem when the write was accepted but needs attention. True only when
+  /// it ended in a notice.
+  Future<bool> _save(
+    UsersSurface surface,
+    Future<AppFeedback?> Function() action, {
+    String notice = 'Cambios guardados.',
+  }) async {
+    _report(surface, null);
     saving = true;
-    error = null;
-    message = null;
     try {
-      await action();
-      if (_alive && error == null) {
-        message ??= 'Cambios guardados.';
-        ref.read(noticeProvider.notifier).success(message!);
+      final result = await action();
+      if (!_alive) return false;
+      if (result == null || result.kind == FeedbackKind.success) {
+        _notify(result?.text ?? notice);
+        return true;
       }
-    } on AccountValidation catch (e) {
-      if (_alive) error = e.message;
-    } on ClientException catch (e) {
-      if (!_alive) return;
-      final data = e.response['data'];
-      if (data is Map) {
+      _report(surface, result);
+      return false;
+    } catch (e) {
+      if (!_alive) return false;
+      if (e is ValidationError && e.fields.isNotEmpty) {
         fieldErrors = {
           for (final f in [
             ...identityFields,
@@ -1545,16 +1657,21 @@ class UsersController extends Notifier<UsersState> {
             'permisos_adicionales',
             'permisos_revocados',
           ])
-            if (data.containsKey(f)) f: 'Revisa este valor.',
+            if (e.fields[f] case final code?)
+              f: fieldReason(f, code) ?? 'Revisa este valor.',
         };
       }
-      error = _saveUnconfirmed;
-    } catch (_) {
-      if (_alive) error = _saveUnconfirmed;
+      _report(
+        surface,
+        AppFeedback.failure(
+          e,
+          notApplied: 'No se guardó el cambio.',
+          uncertain: _saveUnconfirmed,
+        ),
+      );
+      return false;
     } finally {
-      if (_alive) {
-        saving = false;
-      }
+      if (_alive) saving = false;
     }
   }
 }

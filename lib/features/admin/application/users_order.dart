@@ -1,4 +1,4 @@
-import 'package:pocketbase/pocketbase.dart';
+import '../../../shared/data/models.dart';
 
 enum UsersColumn { name, document, username, role, scope }
 
@@ -23,10 +23,10 @@ String _natural(String text) => text.replaceAllMapped(RegExp(r'\d+'), (match) {
   return '${digits.length.toString().padLeft(10, '0')}$digits';
 });
 
-List<RecordModel> orderUsers(
-  Iterable<RecordModel> users,
+List<User> orderUsers(
+  Iterable<User> users,
   UsersOrder order,
-  String Function(RecordModel) label,
+  String Function(User) label,
 ) {
   final keys = <String, String>{};
   final result = users.toList();

@@ -127,7 +127,7 @@ void main() {
     await settle();
     expect(controller.snapshot!.project!.id, 'b');
     expect(
-      controller.snapshot!.role.getStringValue('nombre_rol'),
+      controller.snapshot!.role.name,
       'SUPERVISOR',
     );
     expect(controller.snapshot!.permissions, {'b1', 'b2'});
@@ -158,7 +158,7 @@ void main() {
       await settle();
       expect(controller.snapshot!.project!.id, 'b');
       expect(
-        controller.snapshot!.role.getStringValue('nombre_rol'),
+        controller.snapshot!.role.name,
         'SUPERVISOR',
       );
       disposeController(controller);

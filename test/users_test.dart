@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:control_client/core/feedback.dart';
 import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
@@ -66,24 +67,24 @@ UsersController editor() {
   final c = createUsersController(
     UserService(PocketBase('http://example.test')),
   );
-  c.selected = record('u', {'rol': 'principal'});
+  c.selected = User.fromRecord(record('u', {'rol': 'principal'}));
   c.roles = [
-    record('principal', {
+    Role.fromRecord(record('principal', {
       'nombre_rol': 'LAPTOP',
       'permisos': ['a', 'b'],
-    }),
-    record('alternate', {
+    })),
+    Role.fromRecord(record('alternate', {
       'nombre_rol': 'SUPERVISOR',
       'permisos': ['c'],
-    }),
+    })),
   ];
   c.memberships = [
-    record('m', {
+    Membership.fromRecord(record('m', {
       'proyecto': 'p',
       'rol': '',
       'permisos_adicionales': ['c'],
       'permisos_revocados': ['b', 'c'],
-    }),
+    })),
   ];
   c.selectMembership('p');
   return c;
@@ -92,32 +93,32 @@ UsersController editor() {
 void main() {
   test('ficha muestra rol de cada membresía, herencia y catálogo ausente', () {
     final state = UsersState(
-      selected: record('u', {'rol': 'principal'}),
+      selected: User.fromRecord(record('u', {'rol': 'principal'})),
       roles: [
-        record('principal', {'nombre_rol': 'LAPTOP'}),
-        record('alternate', {'nombre_rol': 'SUPERVISOR'}),
+        Role.fromRecord(record('principal', {'nombre_rol': 'LAPTOP'})),
+        Role.fromRecord(record('alternate', {'nombre_rol': 'SUPERVISOR'})),
       ],
     );
     expect(
       state.membershipRoleLabel(
-        record('m1', {'proyecto': 'p1', 'rol': 'alternate'}),
+        Membership.fromRecord(record('m1', {'proyecto': 'p1', 'rol': 'alternate'})),
       ),
       'SUPERVISOR',
     );
     expect(
-      state.membershipRoleLabel(record('m2', {'proyecto': 'p2', 'rol': ''})),
+      state.membershipRoleLabel(Membership.fromRecord(record('m2', {'proyecto': 'p2', 'rol': ''}))),
       'LAPTOP (heredado)',
     );
     expect(
       state.membershipRoleLabel(
-        record('m3', {'proyecto': 'p3', 'rol': 'missing'}),
+        Membership.fromRecord(record('m3', {'proyecto': 'p3', 'rol': 'missing'})),
       ),
       'No disponible',
     );
     expect(
       state
-          .copyWith(roles: <RecordModel>[])
-          .membershipRoleLabel(record('m2', {'rol': ''})),
+          .copyWith(roles: <Role>[])
+          .membershipRoleLabel(Membership.fromRecord(record('m2', {'rol': ''}))),
       'No disponible (heredado)',
     );
   });
@@ -143,11 +144,11 @@ void main() {
           }),
         ),
       );
-      c.selected = record('other', identity);
+      c.selected = User.fromRecord(record('other', identity));
       c.draft = {'primer_nombre': 'Borrador'};
       c.roles = [
-        record('role', {'nombre_rol': 'LAPTOP'}),
-        record('alternate', {'nombre_rol': 'SUPERVISOR'}),
+        Role.fromRecord(record('role', {'nombre_rol': 'LAPTOP'})),
+        Role.fromRecord(record('alternate', {'nombre_rol': 'SUPERVISOR'})),
       ];
       c.catalogsReady = true;
       await c.assignMembership('p');
@@ -158,7 +159,8 @@ void main() {
       expect(c.grants, {'a'});
       expect(c.denials, {'b'});
       expect(c.draft['primer_nombre'], 'Borrador');
-      expect(c.message, contains('ya existía'));
+      expect(noticeFor(c)?.text, contains('ya existía'));
+      expect(c.feedback[UsersSurface.account], isNull);
       disposeController(c);
     },
   );
@@ -176,7 +178,7 @@ void main() {
     );
     await expectLater(
       service.assignMembership(userId: 'other', projectId: 'p', role: ''),
-      throwsStateError,
+      throwsA(isA<ForbiddenError>()),
     );
     expect(writes, 0);
   });
@@ -244,8 +246,8 @@ void main() {
     );
     expect(created, false);
     expect(membership.id, 'existing');
-    expect(membership.getStringValue('rol'), 'kept');
-    expect(relationIds(membership, 'permisos_revocados'), {'a'});
+    expect(membership.roleId, 'kept');
+    expect(membership.denials, {'a'});
     expect(writes, 0);
   });
 
@@ -276,7 +278,7 @@ void main() {
             projectId: 'p',
             role: 'admin',
           ),
-          throwsStateError,
+          throwsA(duplicate ? isA<StaleError>() : isA<ValidationError>()),
         );
         expect(writes, 0);
       }
@@ -296,10 +298,10 @@ void main() {
         }),
       ),
     );
-    c.selected = record('other', identity);
+    c.selected = User.fromRecord(record('other', identity));
     c.draft = {'primer_nombre': 'Borrador'};
     c.roles = [
-      record('role', {'nombre_rol': 'LAPTOP'}),
+      Role.fromRecord(record('role', {'nombre_rol': 'LAPTOP'})),
     ];
     c.catalogsReady = true;
     await c.assignMembership('p');
@@ -308,7 +310,11 @@ void main() {
     expect(c.draft['primer_nombre'], 'Borrador');
     expect(c.role, '');
     expect(c.membership, isNull);
-    expect(c.error, contains('campos requeridos'));
+    expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.error);
+    expect(
+      c.feedback[UsersSurface.account]?.text,
+      startsWith('No se guardó el cambio.'),
+    );
     disposeController(c);
   });
 
@@ -420,12 +426,12 @@ void main() {
           }),
         ),
       );
-      final old = c.select(record('first'));
-      await c.select(record('second'));
+      final old = c.select(User.fromRecord(record('first')));
+      await c.select(User.fromRecord(record('second')));
       first.complete(json({'id': 'first'}));
       await old;
       expect(c.selected!.id, 'second');
-      final pending = c.select(record('last'));
+      final pending = c.select(User.fromRecord(record('last')));
       disposeController(c);
       last.complete(json({'id': 'last'}));
       await pending;
@@ -482,17 +488,17 @@ void main() {
         }),
       ),
     );
-    c.selected = record('other', {'rol': 'principal'});
+    c.selected = User.fromRecord(record('other', {'rol': 'principal'}));
     c.roles = [
-      record('principal', {
+      Role.fromRecord(record('principal', {
         'nombre_rol': 'SUPERVISOR',
         'permisos': ['a'],
-      }),
-      record('alternate', {'nombre_rol': 'LAPTOP', 'permisos': []}),
+      })),
+      Role.fromRecord(record('alternate', {'nombre_rol': 'LAPTOP', 'permisos': []})),
     ];
     c.catalogsReady = true;
     c.memberships = [
-      record('m', {'proyecto': 'p', 'rol': ''}),
+      Membership.fromRecord(record('m', {'proyecto': 'p', 'rol': ''})),
     ];
     c.selectMembership('p');
     expect(c.inherited, {'a'});
@@ -526,7 +532,7 @@ void main() {
           return json(identity);
         }, actorAdmin: true),
       );
-      await service.saveIdentity(record('other', identity), {
+      await service.saveIdentity(User.fromRecord(record('other', identity)), {
         for (final f in identityFields)
           f: f == 'primer_nombre' ? ' Nuevo ' : identity[f],
       });
@@ -548,10 +554,10 @@ void main() {
         'e30.${base64Url.encode(utf8.encode(jsonEncode({'exp': 4102444800, 'type': 'auth', 'id': 'self'}))).replaceAll('=', '')}.test';
     client.authStore.save(token, record('self'));
     final saved = await AccountService(client).saveIdentity(
-      record('self', identity),
+      User.fromRecord(record('self', identity)),
       {'primer_nombre': 'Nuevo'},
     );
-    expect(saved.getStringValue('primer_nombre'), 'Nuevo');
+    expect(saved.firstName, 'Nuevo');
     expect(client.authStore.record?.getStringValue('primer_nombre'), 'Nuevo');
     expect(patches, 1);
   });
@@ -572,7 +578,7 @@ void main() {
         }, actorAdmin: true),
       );
       final operation = service.saveIdentity(
-        record('other', identity),
+        User.fromRecord(record('other', identity)),
         {for (final f in identityFields) f: identity[f]},
       );
       await expectLater(operation, throwsA(anything));
@@ -593,7 +599,7 @@ void main() {
           return json({'id': 'm', ...bodies.last});
         }),
       );
-      final m = record('m', {'rol': 'alternate'});
+      final m = Membership.fromRecord(record('m', {'rol': 'alternate'}));
       await service.saveMembership(
         membership: m,
         role: 'alternate',
@@ -626,12 +632,12 @@ void main() {
     );
     await expectLater(
       service.saveMembership(
-        membership: record('m'),
+        membership: Membership.fromRecord(record('m')),
         role: 'admin',
         grants: {},
         denials: {},
       ),
-      throwsStateError,
+      throwsA(isA<ValidationError>()),
     );
     expect(writes, 0);
   });
@@ -703,14 +709,18 @@ void main() {
           }, actorAdmin: true),
         ),
       );
-      c.selected = record('other', identity);
+      c.selected = User.fromRecord(record('other', identity));
       c.editable = true;
       c.draft = {for (final f in identityFields) f: identity[f]};
       c.editIdentity('primer_nombre', 'Borrador');
       await c.saveIdentity();
       expect(c.draft['primer_nombre'], 'Borrador');
       expect(c.fieldErrors, contains('primer_nombre'));
-      expect(c.error, contains('borrador se conserva'));
+      expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.error);
+      expect(
+        c.feedback[UsersSurface.account]?.text,
+        startsWith('No se guardó el cambio.'),
+      );
       disposeController(c);
     },
   );
@@ -731,11 +741,11 @@ void main() {
         canWrite: () => allowed,
       );
       await expectLater(
-        service.saveIdentity(record('other', identity), {
+        service.saveIdentity(User.fromRecord(record('other', identity)), {
           for (final f in identityFields)
             f: f == 'primer_nombre' ? 'New' : identity[f],
         }),
-        throwsStateError,
+        throwsA(isA<ForbiddenError>()),
       );
       expect(patches, 0);
     },
@@ -763,7 +773,7 @@ void main() {
         }),
       ),
     );
-    c.projects = [record('p')];
+    c.projects = [Project.fromRecord(record('p'))];
     c.filterProject('p');
     c.memberships = [];
     await c.load();
@@ -869,8 +879,10 @@ void main() {
       expect(find.text('Cambio global'), findsOneWidget);
       expect(find.text('Confirmar'), findsOneWidget);
       expect(
-        tester.widget<Text>(find.text('Cancelar')).style?.color,
-        appTheme.colorScheme.error,
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Cancelar'))
+            .style,
+        ActionStyles.cancel,
       );
       await tester.tap(find.text('Cancelar'));
       await tester.pumpAndSettle();
@@ -904,7 +916,7 @@ void main() {
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(assignments, 1);
-      expect(find.text('Usuario asignado al proyecto.'), findsWidgets);
+      expect(lastNotice(tester)?.text, 'Usuario asignado al proyecto.');
       expect(find.text('Borrador'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },

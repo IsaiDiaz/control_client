@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/app_providers.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
+import '../../../shared/widgets/feedback_band.dart';
 import '../application/users_controller.dart';
 
 class UsersPickerDialog extends ConsumerStatefulWidget {
@@ -36,10 +38,10 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
         .where(
           (u) =>
               [
-                u.getStringValue('nombre_usuario'),
-                u.getStringValue('carnet_identidad'),
+                u.username,
+                u.document,
                 fullName(u),
-                state.roleName(u.getStringValue('rol')),
+                state.roleName(u.roleId),
               ].any(
                 (text) =>
                     text.toLowerCase().contains(query.trim().toLowerCase()),
@@ -60,7 +62,7 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Destino: ${project?.getStringValue('nombre_proyecto') ?? 'No disponible'}',
+                'Destino: ${project?.name ?? 'No disponible'}',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 16),
@@ -88,9 +90,12 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                           : controller.clearBulk(),
               ),
               Text('Seleccionados: ${state.bulkSelection.length}'),
-              if (state.error != null)
-                Text(state.error!, style: TextStyle(color: colors.error)),
-              if (state.message != null) Text(state.message!),
+              FeedbackBand(
+                state.feedback[UsersSurface.picker],
+                onDismiss: () =>
+                    controller.dismissFeedback(UsersSurface.picker),
+                padding: 8,
+              ),
               SizedBox(
                 height: 200,
                 child: ListView.builder(
@@ -101,10 +106,10 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                       key: ValueKey('eligible-${user.id}'),
                       title: Text(
                         fullName(user).isEmpty
-                            ? user.getStringValue('nombre_usuario')
+                            ? user.username
                             : fullName(user),
                       ),
-                      subtitle: Text(user.getStringValue('nombre_usuario')),
+                      subtitle: Text(user.username),
                       value: state.bulkSelection.contains(user.id),
                       onChanged: state.busy
                           ? null
@@ -122,15 +127,9 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
       ),
       actions: [
         TextButton(
+          style: ActionStyles.cancel,
           onPressed: state.busy ? null : () => Navigator.pop(context),
-          child: Text(
-            'Cancelar',
-            style: TextStyle(
-              color: state.busy
-                  ? colors.onSurface.withValues(alpha: .38)
-                  : colors.error,
-            ),
-          ),
+          child: const Text('Cancelar'),
         ),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
@@ -143,7 +142,7 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                     title: 'Confirmar asignación',
                     content:
                         'Usuarios seleccionados: ${state.bulkSelection.length}. '
-                        '¿Asignarlos a «${project?.getStringValue('nombre_proyecto') ?? 'Proyecto seleccionado'}»? Se omitirán quienes ya estén asignados.',
+                        '¿Asignarlos a «${project?.name ?? 'Proyecto seleccionado'}»? Se omitirán quienes ya estén asignados.',
                     cancelLabel: 'Cancelar',
                     confirmLabel: 'Confirmar',
                   );

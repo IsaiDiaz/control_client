@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:pocketbase/pocketbase.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../shared/account_fields.dart';
+import '../../../core/app_error.dart';
+import '../../../shared/data/models.dart';
 import '../../../shared/widgets/account_field_grid.dart';
+import '../../../shared/widgets/feedback_band.dart';
 import '../application/account_controller.dart';
 import 'own_password_dialog.dart';
 
@@ -18,7 +21,7 @@ class IdentityDialog extends StatefulWidget {
     required this.rememberUsername,
   });
   final AccountController controller;
-  final RecordModel user;
+  final User user;
   final String? roleDescription;
   final void Function(bool usernameChanged) onSaved;
   final VoidCallback onLogout;
@@ -31,14 +34,14 @@ class IdentityDialog extends StatefulWidget {
 class _IdentityDialogState extends State<IdentityDialog> {
   final draft = <String, String>{};
   bool saving = false;
-  String? error;
+  AppFeedback? feedback;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    constraints: const BoxConstraints(maxWidth: 680),
+    constraints: AccountFieldGrid.dialogConstraints(context),
     title: const Text('Mi perfil'),
     content: SizedBox(
-      width: 600,
+      width: AccountFieldGrid.dialogWidth(context),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -62,7 +65,7 @@ class _IdentityDialogState extends State<IdentityDialog> {
                   ('nombre_usuario', 'Nombre de usuario'),
                 ])
                   TextFormField(
-                    initialValue: widget.user.getStringValue(field),
+                    initialValue: widget.user.accountValue(field),
                     enabled: !saving,
                     maxLength: 100,
                     decoration: InputDecoration(labelText: label),
@@ -71,14 +74,11 @@ class _IdentityDialogState extends State<IdentityDialog> {
               ],
             ),
             const Text('Cambiar el CI no cambia la contraseña.'),
-            if (error != null)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
+            FeedbackBand(
+              feedback,
+              onDismiss: () => setState(() => feedback = null),
+              padding: 8,
+            ),
           ],
         ),
       ),
@@ -101,11 +101,9 @@ class _IdentityDialogState extends State<IdentityDialog> {
         child: const Text('Cambiar mi contraseña'),
       ),
       TextButton(
+        style: ActionStyles.cancel,
         onPressed: saving ? null : () => Navigator.pop(context),
-        child: Text(
-          'Cancelar',
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
+        child: const Text('Cancelar'),
       ),
       FilledButton(
         onPressed: saving ? null : _save,
@@ -117,7 +115,7 @@ class _IdentityDialogState extends State<IdentityDialog> {
   Future<void> _save() async {
     setState(() {
       saving = true;
-      error = null;
+      feedback = null;
     });
     try {
       final saved = await widget.controller.saveIdentity(widget.user, {
@@ -126,34 +124,31 @@ class _IdentityDialogState extends State<IdentityDialog> {
           'carnet_identidad',
           'nombre_usuario',
         ])
-          field: draft[field] ?? widget.user.getStringValue(field),
+          field: draft[field] ?? widget.user.accountValue(field),
       });
       if (!mounted) return;
-      final changed =
-          saved.getStringValue('nombre_usuario') !=
-          widget.user.getStringValue('nombre_usuario');
+      final changed = saved.username != widget.user.username;
       if (changed) {
-        await widget.rememberUsername(saved.getStringValue('nombre_usuario'));
+        await widget.rememberUsername(saved.username);
       }
       if (!mounted) return;
       Navigator.pop(context);
       widget.onSaved(changed);
-    } on AccountValidation catch (e) {
-      if (mounted) setState(() => error = e.message);
-    } on ClientException catch (e) {
+    } catch (e) {
       if (!mounted) return;
-      final data = e.response['data'];
       setState(
-        () => error = data is Map && data.containsKey('nombre_usuario')
-            ? 'Nombre de usuario rechazado o ya utilizado.'
-            : 'No se pudo confirmar el cambio. Comprueba los datos de tu perfil.',
+        () => feedback =
+            e is ValidationError && e.fields.containsKey('nombre_usuario')
+            ? const AppFeedback.error(
+                'Nombre de usuario rechazado o ya utilizado.',
+              )
+            : AppFeedback.failure(
+                e,
+                notApplied: 'No se guardó tu perfil.',
+                uncertain:
+                    'No se pudo confirmar el cambio. Comprueba los datos de tu perfil.',
+              ),
       );
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => error = 'No se pudo confirmar el cambio. Comprueba los datos de tu perfil.',
-        );
-      }
     } finally {
       if (mounted) setState(() => saving = false);
     }

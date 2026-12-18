@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:control_client/core/feedback.dart';
 import 'package:control_client/core/notices.dart';
 import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/admin/application/turn_controller.dart';
@@ -131,7 +132,7 @@ void main() {
     conflict = true;
     await tap('Generar bloques');
     await tap('Confirmar');
-    expect(find.text('Datos cambiaron.'), findsOneWidget);
+    expect(find.text('No se generaron los bloques. Datos cambiaron.'), findsOneWidget);
     expect(find.text('Bloques generados.'), findsNothing);
     expect(requests.last.url.path, endsWith('/turnos'));
     conflict = false;
@@ -179,7 +180,8 @@ void main() {
     expect(await c.save(), isFalse);
     expect(requests.map((r) => r.method), ['GET', 'PUT', 'GET']);
     expect(c.rows, isEmpty);
-    expect(c.notice, contains('cambiaron'));
+    expect(c.notice?.kind, FeedbackKind.error);
+    expect(c.notice?.text, contains('cambiaron'));
   });
 
   Future<void> pumpSheet(

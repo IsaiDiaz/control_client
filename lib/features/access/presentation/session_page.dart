@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:pocketbase/pocketbase.dart';
+import '../../../shared/data/models.dart';
+import '../../../shared/widgets/logout_button.dart';
 
 import '../application/navigation_catalog.dart';
 import 'navigation_menu.dart';
@@ -19,7 +20,6 @@ class SessionPage extends StatelessWidget {
     this.onSelectProject,
     this.routes = const [],
     this.onNavigate,
-    this.selectedPermission,
   });
 
   final VoidCallback onLogout;
@@ -27,14 +27,13 @@ class SessionPage extends StatelessWidget {
   final String? role;
   final String? roleDescription;
   final Set<String>? permissions;
-  final RecordModel? user;
+  final User? user;
   final bool accountOnly;
   final VoidCallback? onProfile;
-  final List<RecordModel> assignedProjects;
+  final List<Project> assignedProjects;
   final ValueChanged<String>? onSelectProject;
   final List<NavigationRoute> routes;
   final ValueChanged<NavigationRoute>? onNavigate;
-  final String? selectedPermission;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -58,18 +57,13 @@ class SessionPage extends StatelessWidget {
             onPressed: onProfile,
             icon: const Icon(Icons.account_circle_outlined),
           ),
-        IconButton(
-          tooltip: 'Cerrar sesión',
-          onPressed: onLogout,
-          icon: const Icon(Icons.logout),
-        ),
+        LogoutButton(user: () => user, onLogout: onLogout),
       ],
     ),
     drawer: onNavigate != null
         ? Drawer(
             child: NavigationMenu(
               routes: routes,
-              selectedPermission: selectedPermission,
               onSelected: onNavigate!,
             ),
           )
@@ -105,22 +99,20 @@ class SessionPage extends StatelessWidget {
                   if (!accountOnly && permissions != null)
                     Text('Permisos efectivos: ${permissions!.length}'),
                   if (user != null) ...[
-                    Text(
-                      'Nombre: ${[user!.getStringValue('primer_nombre'), user!.getStringValue('segundo_nombre'), user!.getStringValue('primer_apellido'), user!.getStringValue('segundo_apellido')].where((s) => s.isNotEmpty).join(' ')}',
-                    ),
-                    Text('CI: ${user!.getStringValue('carnet_identidad')}'),
-                    Text('Usuario: ${user!.getStringValue('nombre_usuario')}'),
+                    Text('Nombre: ${user!.displayName}'),
+                    Text('CI: ${user!.document}'),
+                    Text('Usuario: ${user!.username}'),
                     if (accountOnly) const Text('Solo perfil personal.'),
                     if (accountOnly && assignedProjects.isNotEmpty)
                       Text(
-                        'Proyectos asignados: ${assignedProjects.map((p) => p.getStringValue('nombre_proyecto')).join(', ')}',
+                        'Proyectos asignados: ${assignedProjects.map((p) => p.name).join(', ')}',
                       ),
                     if (onSelectProject != null)
                       for (final project in assignedProjects)
                         OutlinedButton(
                           onPressed: () => onSelectProject!(project.id),
                           child: Text(
-                            project.getStringValue('nombre_proyecto'),
+                            project.name,
                           ),
                         ),
                   ],

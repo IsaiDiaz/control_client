@@ -1,10 +1,9 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:pocketbase/pocketbase.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/feedback.dart';
 import '../../../core/notices.dart';
 import '../data/base_import_service.dart';
 import '../data/project_service.dart';
@@ -15,40 +14,38 @@ final adminProvider = NotifierProvider.autoDispose
 
 class AdminState {
   AdminState({
-    List<RecordModel> projects = const [],
+    List<Project> projects = const [],
     this.selectedId,
     this.name = '',
     this.color = 'AMARILLO',
     this.printers = '0',
     this.laptops = '0',
-    this.error,
-    this.message,
+    this.feedback,
     this.loading = false,
     this.saving = false,
     this.formRevision = 0,
   }) : projects = List.unmodifiable(projects);
-  final List<RecordModel> projects;
-  final String? selectedId, error, message;
+  final List<Project> projects;
+  final String? selectedId;
+  final AppFeedback? feedback;
   final String name, color, printers, laptops;
   final bool loading, saving;
   final int formRevision;
   bool get busy => loading || saving;
 
   AdminState copyWith({
-    List<RecordModel>? projects,
+    List<Project>? projects,
     String? selectedId,
     name,
     color,
     printers,
     laptops,
-    error,
-    message,
+    AppFeedback? feedback,
     bool? loading,
     saving,
     int? formRevision,
     bool clearSelection = false,
-    clearError = false,
-    clearMessage = false,
+    clearFeedback = false,
   }) => AdminState(
     projects: projects ?? this.projects,
     selectedId: clearSelection ? null : selectedId ?? this.selectedId,
@@ -56,8 +53,7 @@ class AdminState {
     color: color ?? this.color,
     printers: printers ?? this.printers,
     laptops: laptops ?? this.laptops,
-    error: clearError ? null : error ?? this.error,
-    message: clearMessage ? null : message ?? this.message,
+    feedback: clearFeedback ? null : feedback ?? this.feedback,
     loading: loading ?? this.loading,
     saving: saving ?? this.saving,
     formRevision: formRevision ?? this.formRevision,
@@ -65,29 +61,21 @@ class AdminState {
 }
 
 class AdminController extends Notifier<AdminState> {
-  static const _statusDuration = Duration(seconds: 4);
-
   AdminController(this.session);
   final SessionKey session;
   late ProjectService service;
   bool _disposed = false;
-  Timer? _errorTimer, _messageTimer;
-  int _errorRevision = 0, _messageRevision = 0;
   bool get _alive => !_disposed && ref.read(currentSessionProvider) == session;
 
   @override
   AdminState build() {
     service = ref.watch(projectServiceProvider(session));
-    ref.onDispose(() {
-      _disposed = true;
-      _errorTimer?.cancel();
-      _messageTimer?.cancel();
-    });
+    ref.onDispose(() => _disposed = true);
     return AdminState();
   }
 
-  List<RecordModel> get projects => state.projects;
-  set projects(List<RecordModel> value) =>
+  List<Project> get projects => state.projects;
+  set projects(List<Project> value) =>
       state = state.copyWith(projects: value);
   String? get selectedId => state.selectedId;
   set selectedId(String? value) =>
@@ -100,29 +88,21 @@ class AdminController extends Notifier<AdminState> {
   set printers(String value) => state = state.copyWith(printers: value);
   String get laptops => state.laptops;
   set laptops(String value) => state = state.copyWith(laptops: value);
-  String? get error => state.error;
-  set error(String? value) {
-    _errorTimer?.cancel();
-    final revision = ++_errorRevision;
-    if (value != null) {
-      _errorTimer = Timer(_statusDuration, () {
-        if (_alive && revision == _errorRevision) error = null;
-      });
-    }
-    state = state.copyWith(error: value, clearError: value == null);
+  /// The one problem shown on Proyectos. It lives until the next action, the
+  /// person closes it (not when uncertain) or a new one replaces it.
+  AppFeedback? get feedback => state.feedback;
+  void _report(AppFeedback? value) =>
+      state = state.copyWith(feedback: value, clearFeedback: value == null);
+
+  /// Shows a problem that belongs to the page, not to a controller action.
+  void report(AppFeedback value) => _report(value);
+
+  /// Closes the band; an uncertain one stays until it is checked.
+  void dismissFeedback() {
+    if (feedback?.kind != FeedbackKind.uncertain) _report(null);
   }
 
-  String? get message => state.message;
-  set message(String? value) {
-    _messageTimer?.cancel();
-    final revision = ++_messageRevision;
-    if (value != null) {
-      _messageTimer = Timer(_statusDuration, () {
-        if (_alive && revision == _messageRevision) message = null;
-      });
-    }
-    state = state.copyWith(message: value, clearMessage: value == null);
-  }
+  void _notify(String text) => ref.read(noticeProvider.notifier).success(text);
 
   bool get loading => state.loading;
   set loading(bool value) => state = state.copyWith(loading: value);
@@ -135,8 +115,7 @@ class AdminController extends Notifier<AdminState> {
   Future<void> reload() async {
     if (!_alive || busy) return;
     loading = true;
-    error = null;
-    message = null;
+    _report(null);
     try {
       final result = await service.list();
       if (!_alive) return;
@@ -144,22 +123,25 @@ class AdminController extends Notifier<AdminState> {
       // Keep the local selection and draft, including when a record disappears.
     } catch (_) {
       if (_alive) {
-        error = 'No se pudieron cargar los proyectos. Inténtalo de nuevo.';
+        _report(
+          const AppFeedback.error(
+            'No se pudieron cargar los proyectos. Inténtalo de nuevo.',
+          ),
+        );
       }
     } finally {
       if (_alive) loading = false;
     }
   }
 
-  void select(RecordModel? project) {
+  void select(Project? project) {
     if (busy) return;
     selectedId = project?.id;
-    name = project?.getStringValue('nombre_proyecto') ?? '';
-    color = project?.getStringValue('color_pagina_preguntas') ?? 'AMARILLO';
-    printers = (project?.getIntValue('cantidad_impresora') ?? 0).toString();
-    laptops = (project?.getIntValue('cantidad_laptops') ?? 0).toString();
-    error = null;
-    message = null;
+    name = project?.name ?? '';
+    color = project?.color ?? 'AMARILLO';
+    printers = (project?.printers ?? 0).toString();
+    laptops = (project?.laptops ?? 0).toString();
+    _report(null);
     formRevision++;
   }
 
@@ -167,8 +149,7 @@ class AdminController extends Notifier<AdminState> {
     if (!_alive || busy) return;
     final draft = state;
     saving = true;
-    error = null;
-    message = null;
+    _report(null);
     try {
       if (!_alive) return;
       final saved = await service.save(
@@ -185,29 +166,43 @@ class AdminController extends Notifier<AdminState> {
             for (final project in projects)
               if (project.id != saved.id) project,
             saved,
-          ]..sort(
-            (a, b) => a
-                .getStringValue('nombre_proyecto')
-                .compareTo(b.getStringValue('nombre_proyecto')),
-          );
-      message = 'Proyecto guardado.';
+          ]..sort((a, b) => a.name.compareTo(b.name));
+      _notify('Proyecto guardado.');
       try {
         // reload() intentionally skips while busy; refresh directly after saving.
         final result = await service.list();
         if (_alive) {
           projects = result;
-          if (result.any((project) => project.id == saved.id)) {
-            ref.read(noticeProvider.notifier).success('Proyecto guardado.');
-          } else {
-            message = 'Guardado; no se pudo verificar en la lista.';
+          if (!result.any((project) => project.id == saved.id)) {
+            _report(
+              const AppFeedback.uncertain(
+                'Proyecto guardado, pero no aparece en la lista. Pulsa '
+                'Recargar y compruébalo.',
+              ),
+            );
           }
         }
       } catch (_) {
-        if (_alive) message = 'Guardado; no se pudo actualizar la lista';
+        if (_alive) {
+          _report(
+            const AppFeedback.uncertain(
+              'Proyecto guardado, pero no se pudo actualizar la lista. Pulsa '
+              'Recargar.',
+            ),
+          );
+        }
       }
-    } catch (_) {
+    } catch (e) {
       if (_alive) {
-        error = 'No se pudo confirmar el guardado. Tus cambios se conservan. Comprueba la lista antes de volver a guardar.';
+        _report(
+          AppFeedback.failure(
+            e,
+            notApplied: 'No se guardó el proyecto. Tus cambios se conservan.',
+            uncertain:
+                'No se pudo confirmar el guardado. Tus cambios se conservan. '
+                'Comprueba la lista antes de volver a guardar.',
+          ),
+        );
       }
     } finally {
       if (_alive) saving = false;
@@ -262,11 +257,10 @@ class AdminController extends Notifier<AdminState> {
   }) async {
     final projectId = state.selectedId;
     if (!_alive || busy || projectId == null) {
-      throw StateError('Select a project before importing BASE');
+      throw const StaleError();
     }
     saving = true;
-    error = null;
-    message = null;
+    _report(null);
     try {
       final result =
           await BaseImportService(
@@ -278,12 +272,7 @@ class AdminController extends Notifier<AdminState> {
             bytes: bytes,
             filename: filename,
           );
-      if (_alive) {
-        final summary = importSummary(mode, result);
-        message = mode == 'completar_recintos'
-            ? 'Completar recintos: $summary'
-            : 'BASE cargada. $summary';
-      }
+      // The result dialog is the only sink for the report.
       return result;
     } finally {
       if (_alive) saving = false;
@@ -294,16 +283,25 @@ class AdminController extends Notifier<AdminState> {
     final draft = state;
     if (!_alive || busy || draft.selectedId == null) return;
     saving = true;
-    error = null;
-    message = null;
+    _report(null);
     try {
       await service.reset(id: draft.selectedId!, confirmation: confirmation);
       if (_alive) {
-        message = 'El proyecto se reinició.';
+        _notify('El proyecto se reinició.');
         await reloadAfterReset();
       }
-    } catch (_) {
-      if (_alive) error = 'No se pudo confirmar el reinicio. No lo repitas sin comprobar el estado del proyecto.';
+    } catch (e) {
+      if (_alive) {
+        _report(
+          AppFeedback.failure(
+            e,
+            notApplied: 'No se reinició el proyecto.',
+            uncertain:
+                'No se pudo confirmar el reinicio. No lo repitas sin '
+                'comprobar el estado del proyecto.',
+          ),
+        );
+      }
     } finally {
       if (_alive) saving = false;
     }
@@ -313,7 +311,7 @@ class AdminController extends Notifier<AdminState> {
     try {
       projects = await service.list();
     } catch (_) {
-      // El reinicio se confirmó; conservar el mensaje de éxito.
+      // El reinicio se confirmó; el aviso de éxito ya salió.
     }
   }
 }

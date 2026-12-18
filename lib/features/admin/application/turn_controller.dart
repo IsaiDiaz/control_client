@@ -1,5 +1,4 @@
-import 'package:pocketbase/pocketbase.dart';
-
+import '../../../core/feedback.dart';
 import '../data/turn_service.dart';
 
 class TurnDraft {
@@ -32,9 +31,8 @@ class TurnController {
   TurnSnapshot? saved;
   final rows = <TurnDraft>[];
   bool busy = false, dirty = false;
-  String? notice;
-  String? blockError;
-  static const noNewBlocks = 'No hay bloques nuevos para generar.';
+  AppFeedback? notice;
+  AppFeedback? blockError;
   bool generating = false;
   int revision = 0;
 
@@ -161,8 +159,9 @@ class TurnController {
       saved = current;
       cancel();
       if (conflict) {
-        notice =
-            'La BASE o los turnos cambiaron. Revisa los datos actualizados.';
+        notice = const AppFeedback.error(
+          'La BASE o los turnos cambiaron. Revisa los datos actualizados.',
+        );
       }
       if (propose && rows.isEmpty && current.seats.isNotEmpty) {
         rows.add(
@@ -174,7 +173,7 @@ class TurnController {
       saved = null;
       rows.clear();
       dirty = false;
-      notice = 'No se pudieron consultar los turnos.';
+      notice = const AppFeedback.error('No se pudieron consultar los turnos.');
     } finally {
       busy = false;
     }
@@ -191,10 +190,16 @@ class TurnController {
       cancel();
       return true;
     } catch (error) {
-      if (error is ClientException && error.statusCode == 409) {
+      if (error is StaleError) {
         await load(conflict: true);
       } else {
-        notice = 'No se pudo confirmar el guardado. Comprueba los turnos antes de repetir.';
+        notice = AppFeedback.failure(
+          error,
+          notApplied: 'No se guardaron los turnos.',
+          uncertain:
+              'No se pudo confirmar el guardado. Comprueba los turnos antes '
+              'de repetir.',
+        );
       }
       return false;
     } finally {
@@ -210,7 +215,9 @@ class TurnController {
     try {
       final preview = await service.blocks();
       if (preview.total == 0) {
-        blockError = noNewBlocks;
+        blockError = const AppFeedback.error(
+          'No hay bloques nuevos para generar.',
+        );
         await load();
         return false;
       }
@@ -219,22 +226,26 @@ class TurnController {
       await service.blocks(version: preview.version);
       await load();
       if (saved == null) {
-        blockError = 'Vuelve a abrir Turnos para comprobar los bloqueos.';
+        blockError = const AppFeedback.uncertain(
+          'Vuelve a abrir Turnos para comprobar los bloqueos.',
+        );
       }
       return true;
     } catch (error) {
-      if (error is ClientException &&
-          const {400, 403, 409}.contains(error.statusCode)) {
-        if (error.statusCode == 409) await load();
-        final message = error.response['message'];
-        blockError = message is String && message.isNotEmpty
-            ? message
-            : 'Revisa la BASE, los turnos y tu participación.';
-      } else {
-        blockError = submitted
-            ? 'Resultado por verificar. Comprueba los turnos antes de repetir.'
-            : 'No se pudo consultar la generación. Revisa la conexión.';
-      }
+      final definite = error is AppError && error.definite;
+      // A definite rejection may come from changed data: show the current turns.
+      if (definite) await load();
+      blockError = definite || submitted
+          ? AppFeedback.failure(
+              error,
+              notApplied: 'No se generaron los bloques.',
+              uncertain:
+                  'Resultado por verificar. Comprueba los turnos antes de '
+                  'repetir.',
+            )
+          : const AppFeedback.error(
+              'No se pudo consultar la generación. Revisa la conexión.',
+            );
       return false;
     } finally {
       generating = busy = false;

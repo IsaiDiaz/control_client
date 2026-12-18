@@ -14,6 +14,7 @@ import 'package:control_client/features/auth/application/login_controller.dart';
 import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/auth/data/auth_service.dart';
 import 'package:control_client/features/access/presentation/access_page.dart';
+import 'package:control_client/features/access/application/navigation_catalog.dart';
 import 'package:control_client/app.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/widgets.dart';
@@ -24,6 +25,19 @@ final _containers = Expando<ProviderContainer>();
 void disposeController(Object controller) => _containers[controller]?.dispose();
 Notice? noticeFor(Object controller) =>
     _containers[controller]?.read(noticeProvider);
+
+/// The last floating notice fired inside the pumped ProviderScope.
+Notice? lastNotice(WidgetTester tester) => ProviderScope.containerOf(
+  tester.element(
+    find
+        .descendant(
+          of: find.byType(UncontrolledProviderScope).first,
+          matching: find.byWidgetPredicate((_) => true),
+        )
+        .first,
+  ),
+  listen: false,
+).read(noticeProvider);
 
 AdminController createAdminController(ProjectService service) {
   final session = SessionKey(user: 'self', admittedAdmin: true);
@@ -108,12 +122,40 @@ Widget adminPage({
         AccountService(service.client, canWrite: service.canWrite),
       ),
     ],
-    child: AdminPage(
-      pickFile: pickFile,
-      session: session,
-      onLogout: onLogout,
-      rememberUsername: (_) async {},
+    child: _AdminHost(
+      builder: (activePermission, onNavigate) => AdminPage(
+        pickFile: pickFile,
+        session: session,
+        onLogout: onLogout,
+        activePermission: activePermission,
+        onNavigate: onNavigate,
+        rememberUsername: (_) async {},
+      ),
     ),
+  );
+}
+
+/// Plays AccessPage's part for a standalone AdminPage: owns the active screen
+/// and feeds drawer navigation back into it.
+class _AdminHost extends StatefulWidget {
+  const _AdminHost({required this.builder});
+  final Widget Function(
+    String activePermission,
+    ValueChanged<NavigationRoute> onNavigate,
+  )
+  builder;
+
+  @override
+  State<_AdminHost> createState() => _AdminHostState();
+}
+
+class _AdminHostState extends State<_AdminHost> {
+  String _activePermission = 'PANTALLA_PROYECTOS';
+
+  @override
+  Widget build(BuildContext context) => widget.builder(
+    _activePermission,
+    (route) => setState(() => _activePermission = route.permission),
   );
 }
 

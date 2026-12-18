@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
+
 Future<bool?> showConfirmationDialog({
   required BuildContext context,
   required String title,
@@ -19,22 +21,15 @@ Future<bool?> showConfirmationDialog({
     content: SizedBox(width: 480, child: Text(content)),
     actions: [
       TextButton(
+        style: ActionStyles.cancel,
         onPressed: () => Navigator.pop(dialogContext, false),
-        child: Text(
-          cancelLabel,
-          style: TextStyle(color: Theme.of(dialogContext).colorScheme.error),
-        ),
+        child: Text(cancelLabel),
       ),
       FilledButton(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 48),
-          backgroundColor: destructive
-              ? Theme.of(dialogContext).colorScheme.error
-              : null,
-          foregroundColor: destructive
-              ? Theme.of(dialogContext).colorScheme.onError
-              : null,
-        ),
+        style: (destructive
+                ? ActionStyles.destructiveFilled
+                : const ButtonStyle())
+            .copyWith(minimumSize: const WidgetStatePropertyAll(Size(0, 48))),
         onPressed: confirmEnabled
             ? () => Navigator.pop(dialogContext, true)
             : null,

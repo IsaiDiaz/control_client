@@ -36,25 +36,27 @@ AccessSnapshot snapshot({
     Set<String> denials = const {},
     Set<String> permissionCodes = const {},
     bool projectHasBase = true,
-    List<RecordModel> assignedProjects = const [],
+    List<Project> assignedProjects = const [],
     List<String> projectIds = const [],
 }) => AccessSnapshot(
-  user: record('self', {'rol': 'principal'}),
-  principalRole: record('principal', {
+  user: User.fromRecord(record('self', {'rol': 'principal'})),
+  principalRole: Role.fromRecord(record('principal', {
     'nombre_rol': admin ? 'ADMINISTRADOR' : 'LAPTOP',
     'permisos': ['a'],
-  }),
-  role: record(roleId, {
+  })),
+  role: Role.fromRecord(record(roleId, {
     'nombre_rol': admin ? 'ADMINISTRADOR' : 'LAPTOP',
     'permisos': ['a', 'b'],
-  }),
-  project: admin ? null : record(projectId, {'nombre_proyecto': 'Proyecto'}),
+  })),
+  project: admin
+      ? null
+      : Project.fromRecord(record(projectId, {'nombre_proyecto': 'Proyecto'})),
   membership: admin
       ? null
-      : record('m', {
+      : Membership.fromRecord(record('m', {
           'permisos_adicionales': ['c'],
           'permisos_revocados': denials.toList(),
-           }),
+           })),
   permissionCodes: permissionCodes.isEmpty && admin
       ? {'PANTALLA_PROYECTOS', 'PANTALLA_USUARIOS'}
       : permissionCodes,
@@ -239,17 +241,17 @@ void main() {
   test('only principal admin may open admin and new admin authority requires validated login', () async {
     final service = FakeAccessService(PocketBase('http://example.test'));
     final c = createAccessController(service);
-    final principal = record('principal', {'nombre_rol': 'LAPTOP'});
+    final principal = Role.fromRecord(record('principal', {'nombre_rol': 'LAPTOP'}));
     service.reader = () async => AccessSnapshot(
-      user: record('self'),
-      project: record('p'),
-      membership: record('m'),
+      user: User.fromRecord(record('self')),
+      project: Project.fromRecord(record('p')),
+      membership: Membership.fromRecord(record('m')),
       projectHasBase: true,
       principalRole: principal,
-      role: record('member', {
+      role: Role.fromRecord(record('member', {
         'nombre_rol': 'ADMINISTRADOR',
         'permisos': ['ADMINISTRADOR'],
-      }),
+      })),
     );
     await c.start();
     expect(c.snapshot!.administrator, false);
@@ -526,15 +528,15 @@ void main() {
   test('membership create/update/delete and reconnect replace operational scope with self-only', () async {
     final service = FakeAccessService(PocketBase('http://example.test'));
     AccessSnapshot current = AccessSnapshot(
-      user: record('self', {'rol': 'principal'}),
-      principalRole: record('principal', {
+      user: User.fromRecord(record('self', {'rol': 'principal'})),
+      principalRole: Role.fromRecord(record('principal', {
         'nombre_rol': 'LAPTOP',
         'permisos': ['a'],
-      }),
-      role: record('principal', {
+      })),
+      role: Role.fromRecord(record('principal', {
         'nombre_rol': 'LAPTOP',
         'permisos': ['a'],
-      }),
+      })),
     );
     service.reader = () async => current;
     final c = createAccessController(service);
@@ -605,7 +607,7 @@ void main() {
     final laptopService = FakeAccessService(PocketBase('http://example.test'))
       ..reader = (() async => snapshot(
         permissionCodes: {'PANTALLA_MONITOR'},
-        assignedProjects: [record('p', {'nombre_proyecto': 'Proyecto'})],
+        assignedProjects: [Project.fromRecord(record('p', {'nombre_proyecto': 'Proyecto'}))],
         projectIds: ['p'],
       ))
       ..resetForbidden = true;
@@ -798,7 +800,7 @@ void main() {
       selectedProjectId: 'p',
     );
     expect(laptop.projectHasBase, isTrue);
-    expect(laptop.role.getStringValue('nombre_rol'), 'LAPTOP');
+    expect(laptop.role.name, 'LAPTOP');
     expect(
       laptop.permissionCodes,
       operationRoutes.map((route) => route.permission).toSet(),
@@ -811,8 +813,8 @@ void main() {
       selectedProjectId: 'p',
     );
     expect(ensobrador.projectHasBase, isTrue);
-    expect(ensobrador.membership?.getStringValue('rol'), isEmpty);
-    expect(ensobrador.role.getStringValue('nombre_rol'), 'ENSOBRADOR');
+    expect(ensobrador.membership?.roleId, isEmpty);
+    expect(ensobrador.role.name, 'ENSOBRADOR');
     expect(ensobrador.permissionCodes, {'PANTALLA_MONITOR'});
 
     final adjusted = await readRole(
@@ -867,7 +869,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: SessionPage(
         onLogout: () {},
-        role: ensobrador.role.getStringValue('nombre_rol'),
+        role: ensobrador.role.name,
         roleDescription: 'heredado',
         routes: routes,
         onNavigate: (_) {},
@@ -1087,13 +1089,124 @@ void main() {
       expect(find.byTooltip('Navegación'), findsOneWidget);
       expect(find.text('Trabajo en progreso'), findsNothing);
       expect(find.byIcon(Icons.block), findsNothing);
+      expect(find.text('Próximamente'), findsNothing);
       started = true;
       auth.access.callbacks['butaca/*']!();
       await tester.pumpAndSettle();
       expect(waiting, findsNothing);
       expect(find.text('Impresión'), findsOneWidget);
       expect(find.byIcon(Icons.block), findsOneWidget);
+      expect(find.text('Próximamente'), findsOneWidget);
+      expect(
+        find.text('Esta pantalla aún no está disponible en esta versión.'),
+        findsOneWidget,
+      );
       expect(find.text('Trabajo en progreso'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'an administrator without admin screens gets the session page, not a crash',
+    (tester) async {
+      final pb = PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient(
+          (r) async => http.Response(
+            jsonEncode({
+              'page': 1,
+              'perPage': 500,
+              'totalPages': 0,
+              'totalItems': 0,
+              'items': [],
+            }),
+            200,
+          ),
+        ),
+      );
+      final auth = RealtimeTestAuth(pb)..principalAdministrator = true;
+      // Permission drift: the admin role lost both admin screens.
+      auth.access.reader = () async =>
+          snapshot(admin: true, permissionCodes: {'PANTALLA_DESCONOCIDA'});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: accessPage(
+            service: auth,
+            platform: AppPlatform.windowsDesktop,
+            onLogout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // No admin workspace is built (so no default tab is needed); the
+      // session page explains the account instead.
+      expect(tester.takeException(), isNull);
+      expect(find.byType(AdminPage), findsNothing);
+      expect(find.byType(SessionPage), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'menu opens the tapped admin tab from an operation area (H1)',
+    (tester) async {
+      final pb = PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient(
+          (r) async => http.Response(
+            jsonEncode({
+              'page': 1,
+              'perPage': 500,
+              'totalPages': 0,
+              'totalItems': 0,
+              'items': [],
+            }),
+            200,
+          ),
+        ),
+      );
+      final auth = RealtimeTestAuth(pb)..principalAdministrator = true;
+      auth.access.reader = () async => snapshot(
+        admin: true,
+        permissionCodes: {
+          'PANTALLA_PROYECTOS',
+          'PANTALLA_USUARIOS',
+          'PANTALLA_MONITOR',
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: accessPage(
+            service: auth,
+            platform: AppPlatform.windowsDesktop,
+            onLogout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> go(String title) async {
+        await tester.tap(find.byTooltip('Navegación').hitTestable());
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(title).hitTestable().last);
+        await tester.pumpAndSettle();
+      }
+
+      await go('Usuarios');
+      expect(find.byKey(const Key('users-header')), findsOneWidget);
+      await go('Monitor');
+      expect(find.byType(WorkInProgressPage), findsOneWidget);
+      await go('Proyectos');
+      expect(find.byType(WorkInProgressPage), findsNothing);
+      expect(find.byKey(const Key('projects-header')), findsOneWidget);
+      expect(find.byKey(const Key('users-header')), findsNothing);
+      await tester.tap(find.byTooltip('Navegación').hitTestable());
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ListTile>(find.byKey(const ValueKey('PANTALLA_PROYECTOS')))
+            .selected,
+        isTrue,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -1196,13 +1309,15 @@ void main() {
       final auth = RealtimeTestAuth(pb)..principalAdministrator = false;
       var member = true;
       AccessSnapshot state() {
-        final project = record('p', {'nombre_proyecto': 'Proyecto'});
+        final project = Project.fromRecord(record('p', {'nombre_proyecto': 'Proyecto'}));
         return AccessSnapshot(
-          user: record('self', {'rol': 'principal'}),
-          principalRole: record('principal', {'nombre_rol': 'LAPTOP'}),
-          role: record('principal', {'nombre_rol': 'LAPTOP'}),
+          user: User.fromRecord(record('self', {'rol': 'principal'})),
+          principalRole: Role.fromRecord(record('principal', {'nombre_rol': 'LAPTOP'})),
+          role: Role.fromRecord(record('principal', {'nombre_rol': 'LAPTOP'})),
           project: member ? project : null,
-          membership: member ? record('m', {'proyecto': 'p'}) : null,
+          membership: member
+              ? Membership.fromRecord(record('m', {'proyecto': 'p'}))
+              : null,
           projectIds: member ? ['p'] : const [],
           assignedProjects: member ? [project] : const [],
           projectHasBase: true,

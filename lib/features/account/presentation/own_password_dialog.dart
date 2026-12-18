@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../shared/account_fields.dart';
+import '../../../shared/widgets/feedback_band.dart';
 import '../application/account_controller.dart';
 
 class OwnPasswordDialog extends StatefulWidget {
@@ -22,7 +24,7 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
   final password = TextEditingController();
   final confirm = TextEditingController();
   bool saving = false;
-  String? error;
+  AppFeedback? feedback;
 
   @override
   void dispose() {
@@ -60,29 +62,19 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
             input('Nueva contraseña', password),
             const SizedBox(height: 16),
             input('Confirmar contraseña', confirm),
-            if (error != null)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
+            FeedbackBand(
+              feedback,
+              onDismiss: () => setState(() => feedback = null),
+              padding: 8,
+            ),
           ],
         ),
       ),
       actions: [
         TextButton(
+          style: ActionStyles.cancel,
           onPressed: saving ? null : () => Navigator.pop(context),
-          child: Text(
-            'Cancelar',
-            style: TextStyle(
-              color: saving
-                  ? Theme.of(context).colorScheme.onSurface
-                        .withValues(alpha: .38)
-                  : Theme.of(context).colorScheme.error,
-            ),
-          ),
+          child: const Text('Cancelar'),
         ),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
@@ -96,7 +88,7 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
   Future<void> _submit() async {
     setState(() {
       saving = true;
-      error = null;
+      feedback = null;
     });
     try {
       await widget.controller.changeOwnPassword(
@@ -107,12 +99,15 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
       if (!mounted) return;
       Navigator.pop(context);
       widget.onChanged();
-    } on AccountValidation catch (e) {
-      if (mounted) setState(() => error = e.message);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(
-          () => error = 'No se pudo confirmar el cambio. Comprueba si la nueva contraseña funciona antes de cambiarla otra vez.',
+          () => feedback = AppFeedback.failure(
+            e,
+            notApplied: 'No se cambió la contraseña.',
+            uncertain:
+                'No se pudo confirmar el cambio. Comprueba si la nueva contraseña funciona antes de cambiarla otra vez.',
+          ),
         );
       }
     } finally {

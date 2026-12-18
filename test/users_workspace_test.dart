@@ -70,6 +70,7 @@ UserService _service(
   bool allowAssignmentCreate = false,
   bool allowUserCreate = false,
   bool ambiguousFirstUserCreate = false,
+  bool rejectCi = false,
   String otherProjectName = 'Proyecto Sur',
 }) {
   final list = users ?? _users;
@@ -83,6 +84,22 @@ UserService _service(
         if (ambiguousFirstUserCreate &&
             requests.where((request) => request.method == 'POST').length == 1) {
           return http.Response('{}', 500);
+        }
+        if (rejectCi) {
+          // PocketBase's answer to the unique index on usuario.carnet_identidad.
+          return http.Response(
+            jsonEncode({
+              'status': 400,
+              'message': 'Failed to create record.',
+              'data': {
+                'carnet_identidad': {
+                  'code': 'validation_not_unique',
+                  'message': 'Value must be unique.',
+                },
+              },
+            }),
+            400,
+          );
         }
         final created = <String, dynamic>{
           'id': 'created',
@@ -246,6 +263,7 @@ Future<void> _mount(
   bool allowAssignmentCreate = false,
   bool allowUserCreate = false,
   bool ambiguousFirstUserCreate = false,
+  bool rejectCi = false,
   String otherProjectName = 'Proyecto Sur',
   AppPlatform platform = AppPlatform.unsupported,
 }) async {
@@ -274,6 +292,7 @@ Future<void> _mount(
           allowAssignmentCreate: allowAssignmentCreate,
           allowUserCreate: allowUserCreate,
           ambiguousFirstUserCreate: ambiguousFirstUserCreate,
+          rejectCi: rejectCi,
           otherProjectName: otherProjectName,
         ),
       ),
@@ -321,23 +340,23 @@ void main() {
         ('3', 'Núñez', 'AB100000000000000000000', 'a'),
         ('4', 'Álvarez', 'AB1', 'z'),
       ])
-        RecordModel({
+        User.fromRecord(RecordModel({
           'id': id,
           'primer_apellido': surname,
           'carnet_identidad': ci,
           'primer_nombre': 'Ana',
           'rol': role,
-        }),
+        })),
     ];
     final state = UsersState(
       census: people.reversed.toList(),
       roles: [
-        RecordModel({'id': 'z', 'nombre_rol': 'Área'}),
-        RecordModel({'id': 'a', 'nombre_rol': 'Ventas'}),
+        Role.fromRecord(RecordModel({'id': 'z', 'nombre_rol': 'Área'})),
+        Role.fromRecord(RecordModel({'id': 'a', 'nombre_rol': 'Ventas'})),
       ],
       projects: [
-        RecordModel({'id': 'p', 'nombre_proyecto': 'Centro'}),
-        RecordModel({'id': 'q', 'nombre_proyecto': 'Sur'}),
+        Project.fromRecord(RecordModel({'id': 'p', 'nombre_proyecto': 'Centro'})),
+        Project.fromRecord(RecordModel({'id': 'q', 'nombre_proyecto': 'Sur'})),
       ],
       assignments: [
         for (final (id, project, free) in [
@@ -346,7 +365,7 @@ void main() {
           ('2', 'p', true),
           ('3', 'q', true),
         ])
-          RecordModel({'usuario': id, 'proyecto': project, 'disponible': free}),
+          Membership.fromRecord(RecordModel({'usuario': id, 'proyecto': project, 'disponible': free})),
       ],
     );
     String ids(UsersColumn column, {bool asc = true, String? project}) => state
@@ -1227,10 +1246,10 @@ void main() {
 
   group('lista completa', () {
     final roles = [
-      RecordModel({..._roles[0]}),
-      RecordModel({..._roles[1]}),
-      RecordModel({..._roles[2]}),
-      RecordModel({'id': 'other', 'nombre_rol': 'INVITADO'}),
+      Role.fromRecord(RecordModel({..._roles[0]})),
+      Role.fromRecord(RecordModel({..._roles[1]})),
+      Role.fromRecord(RecordModel({..._roles[2]})),
+      Role.fromRecord(RecordModel({'id': 'other', 'nombre_rol': 'INVITADO'})),
     ];
     final many = [
       for (var i = 0; i < 60; i++)
@@ -1239,7 +1258,7 @@ void main() {
         {..._user(i), 'rol': 'supervisor', 'disponible': false},
     ];
     UsersState state({
-      List<RecordModel> users = const [],
+      List<User> users = const [],
       String search = '',
       int group = 0,
     }) => UsersState(
@@ -1251,14 +1270,14 @@ void main() {
       projectFilter: 'project',
       assignments: [
         for (final user in users)
-          RecordModel({'usuario': user.id, 'proyecto': 'project'}),
+          Membership.fromRecord(RecordModel({'usuario': user.id, 'proyecto': 'project'})),
       ],
     );
 
     test(
       'summary counts every user by catalog role; total is not the shown group',
       () {
-        final s = state(users: many.map(RecordModel.new).toList());
+        final s = state(users: many.map((u) => User.fromRecord(RecordModel(u))).toList());
         expect(s.roleCounts, {
           'laptop': 60,
           'supervisor': 60,
@@ -1274,7 +1293,7 @@ void main() {
       'summary keeps the original role order and lists unknown roles last',
       () {
         expect(
-          state().orderedRoles.map((r) => r.getStringValue('nombre_rol')),
+          state().orderedRoles.map((r) => r.name),
           ['ADMINISTRADOR', 'LAPTOP', 'SUPERVISOR', 'INVITADO'],
         );
       },
@@ -1283,22 +1302,22 @@ void main() {
     test('table sorts by role and then by usuario', () {
       final s = state(
         users: [
-          RecordModel({
+          User.fromRecord(RecordModel({
             ..._user(0),
             'rol': 'supervisor',
             'nombre_usuario': 'B',
-          }),
-          RecordModel({..._user(1), 'rol': 'laptop', 'nombre_usuario': 'Z'}),
-          RecordModel({..._user(2), 'rol': 'admin', 'nombre_usuario': 'A'}),
-          RecordModel({
+          })),
+          User.fromRecord(RecordModel({..._user(1), 'rol': 'laptop', 'nombre_usuario': 'Z'})),
+          User.fromRecord(RecordModel({..._user(2), 'rol': 'admin', 'nombre_usuario': 'A'})),
+          User.fromRecord(RecordModel({
             ..._user(3),
             'rol': 'supervisor',
             'nombre_usuario': 'A',
-          }),
-          RecordModel({..._user(4), 'rol': 'other'}),
+          })),
+          User.fromRecord(RecordModel({..._user(4), 'rol': 'other'})),
         ],
       );
-      expect(s.sortedUsers.map((u) => u.getStringValue('nombre_usuario')), [
+      expect(s.sortedUsers.map((u) => u.username), [
         'A',
         'A',
         'B',
@@ -1308,7 +1327,7 @@ void main() {
     });
 
     test('search displays only the page returned by the server', () {
-      final page = [RecordModel(many[70])];
+      final page = [User.fromRecord(RecordModel(many[70]))];
       expect(
         state(users: page, search: 'ci70123456').filteredUsers.single.id,
         'user70',
@@ -1317,18 +1336,18 @@ void main() {
     });
 
     test('groups use server total and display only current page', () {
-      final s0 = state(users: many.take(50).map(RecordModel.new).toList())
+      final s0 = state(users: many.take(50).map((u) => User.fromRecord(RecordModel(u))).toList())
           .copyWith(total: 120);
       expect(s0.groupCount, 3);
       expect(s0.visibleUsers.length, 50);
       final s2 = state(
-        users: many.skip(100).map(RecordModel.new).toList(),
+        users: many.skip(100).map((u) => User.fromRecord(RecordModel(u))).toList(),
         group: 2,
       ).copyWith(total: 120);
       expect(s2.visibleUsers.length, 20);
       expect(s2.visibleUsers.map((u) => u.id), contains('user100'));
       final one = state(
-        users: [RecordModel(many[70])],
+        users: [User.fromRecord(RecordModel(many[70]))],
         search: 'ci70',
       ).copyWith(total: 1);
       expect(one.groupCount, 1);
@@ -1348,11 +1367,11 @@ void main() {
       () {
         final s = state(
           users: [
-            RecordModel({'id': 'a', 'carnet_identidad': '1'}),
-            RecordModel({'id': 'b', 'carnet_identidad': '1'}),
-            RecordModel({'id': 'c', 'carnet_identidad': '2'}),
-            RecordModel({'id': 'd', 'carnet_identidad': ''}),
-            RecordModel({'id': 'e', 'carnet_identidad': ''}),
+            User.fromRecord(RecordModel({'id': 'a', 'carnet_identidad': '1'})),
+            User.fromRecord(RecordModel({'id': 'b', 'carnet_identidad': '1'})),
+            User.fromRecord(RecordModel({'id': 'c', 'carnet_identidad': '2'})),
+            User.fromRecord(RecordModel({'id': 'd', 'carnet_identidad': ''})),
+            User.fromRecord(RecordModel({'id': 'e', 'carnet_identidad': ''})),
           ],
         );
         expect(s.duplicateDocuments, {'1'});
@@ -1699,6 +1718,51 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  Future<void> fillNames(WidgetTester tester) async {
+    await tester.enterText(find.byKey(const Key('create-primer_nombre')), 'Ana');
+    await tester.enterText(
+      find.byKey(const Key('create-primer_apellido')),
+      'Ruiz',
+    );
+    await tester.enterText(
+      find.byKey(const Key('create-segundo_apellido')),
+      'Soto',
+    );
+  }
+
+  Future<void> pickLaptop(WidgetTester tester) async {
+    await tester.ensureVisible(find.byKey(const Key('create-role')));
+    await tester.tap(find.byKey(const Key('create-role')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('LAPTOP').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .state<FormFieldState<String>>(find.byKey(const Key('create-role')))
+          .value,
+      'laptop',
+    );
+  }
+
+  Finder inDialog(Finder finder) => find.descendant(
+    of: find.byKey(const Key('create-user-dialog')),
+    matching: finder,
+  );
+
+  ScrollPosition createScroll(WidgetTester tester) => tester
+      .state<ScrollableState>(
+        find
+            .descendant(
+              of: find.descendant(
+                of: find.byKey(const Key('create-user-dialog')),
+                matching: find.byType(SingleChildScrollView),
+              ),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      )
+      .position;
+
   testWidgets(
     'create account with short CI requires manual password, excludes admin and leaves membership untouched',
     (tester) async {
@@ -1721,21 +1785,17 @@ void main() {
         ),
         findsNothing,
       );
-      await tester.enterText(
-        find.byKey(const Key('create-primer_nombre')),
-        'Ana',
-      );
-      await tester.enterText(
-        find.byKey(const Key('create-primer_apellido')),
-        'Ruiz',
-      );
-      await tester.enterText(
-        find.byKey(const Key('create-segundo_apellido')),
-        'Soto',
-      );
+      await fillNames(tester);
       await tester.enterText(find.byKey(const Key('create-ci')), '12345');
       await tester.pumpAndSettle();
+      // Still typing in CI: the section does not appear yet.
+      expect(find.byKey(const Key('create-password')), findsNothing);
+      await pickLaptop(tester);
+      // Confirmar shows the empty password fields and does not submit.
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('create-password')), findsOneWidget);
+      expect(requests.where((r) => r.method == 'POST'), isEmpty);
       await tester.enterText(
         find.byKey(const Key('create-password')),
         'manualpass',
@@ -1744,23 +1804,22 @@ void main() {
         find.byKey(const Key('create-confirm')),
         'manualpass',
       );
-      await tester.ensureVisible(find.byKey(const Key('create-role')));
-      await tester.tap(find.byKey(const Key('create-role')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('LAPTOP').hitTestable().last);
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .state<FormFieldState<String>>(find.byKey(const Key('create-role')))
-            .value,
-        'laptop',
-      );
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       final post = requests.singleWhere((r) => r.method == 'POST');
       expect(post.url.path, endsWith('/usuario/records'));
       expect(jsonDecode(post.body)['password'], 'manualpass');
-      expect(find.textContaining('Cuenta creada.'), findsOneWidget);
+      // Result step in the same dialog: never the password or the CI.
+      expect(find.text('Cuenta creada.'), findsOneWidget);
+      expect(
+        tester
+            .widget<SelectableText>(find.byKey(const Key('created-username')))
+            .data,
+        'ANA.RS',
+      );
+      expect(find.text('la que definiste en el formulario'), findsOneWidget);
+      expect(find.textContaining('manualpass'), findsNothing);
+      expect(inDialog(find.textContaining('12345')), findsNothing);
       expect(
         tester
             .widget<DataTable>(find.byKey(const Key('users-table')))
@@ -1769,9 +1828,238 @@ void main() {
         contains(const ValueKey('user-row-created')),
       );
       expect(requests.where((r) => r.method != 'GET').length, 1);
+      await tester.tap(find.text('Listo'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('create-user-dialog')), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'create dialog: password section turns on at blur, off in range, no flicker',
+    (tester) async {
+      await _mount(
+        tester,
+        const Size(1024, 768),
+        <http.Request>[],
+        users: [],
+        assignments: [],
+        allowUserCreate: true,
+      );
+      await tester.tap(find.text('Crear usuario'));
+      await tester.pumpAndSettle();
+      final ci = find.byKey(const Key('create-ci'));
+      final password = find.byKey(const Key('create-password'));
+      const line = 'La contraseña inicial será el CI.';
+      // Present with an empty CI too, so nothing moves while typing.
+      expect(find.text(line), findsOneWidget);
+      for (final text in ['1', '12', '123', '1234', '12345']) {
+        await tester.enterText(ci, text);
+        await tester.pump();
+        expect(password, findsNothing);
+        expect(find.text(line), findsOneWidget);
+      }
+      // Moving focus away turns it on.
+      await tester.enterText(find.byKey(const Key('create-primer_nombre')), 'A');
+      await tester.pumpAndSettle();
+      expect(password, findsOneWidget);
+      expect(find.text(line), findsNothing);
+      // A sixth digit makes the CI valid again: off at once.
+      await tester.enterText(ci, '123456');
+      await tester.pump();
+      expect(password, findsNothing);
+      expect(find.text(line), findsOneWidget);
+      await tester.enterText(ci, '1' * 72);
+      await tester.pump();
+      expect(password, findsNothing);
+      await tester.enterText(find.byKey(const Key('create-primer_nombre')), 'B');
+      await tester.pumpAndSettle();
+      expect(password, findsOneWidget);
+      await tester.enterText(ci, '1' * 71);
+      await tester.pump();
+      expect(password, findsNothing);
+      // No counters: the limit stays, the 0/100 text goes.
+      expect(find.textContaining('/100'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('create dialog fits 1280x720 without scrolling in both modes', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(1280, 720),
+      <http.Request>[],
+      users: [],
+      assignments: [],
+      allowUserCreate: true,
+    );
+    await tester.tap(find.text('Crear usuario'));
+    await tester.pumpAndSettle();
+    expect(createScroll(tester).maxScrollExtent, 0);
+    // Paired: first and second name share a row.
+    expect(
+      tester.getTopLeft(find.byKey(const Key('create-primer_nombre'))).dy,
+      tester.getTopLeft(find.byKey(const Key('create-segundo_nombre'))).dy,
+    );
+    await tester.enterText(find.byKey(const Key('create-ci')), '12345');
+    await tester.enterText(find.byKey(const Key('create-primer_nombre')), 'A');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('create-password')), findsOneWidget);
+    expect(createScroll(tester).maxScrollExtent, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('create dialog stays two columns at 1280x720 with text scale 1.2', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(1280, 720),
+      <http.Request>[],
+      scale: 1.2,
+      users: [],
+      assignments: [],
+      allowUserCreate: true,
+    );
+    await tester.tap(find.text('Crear usuario'));
+    await tester.pumpAndSettle();
+    for (final (left, right) in [
+      ('create-primer_nombre', 'create-segundo_nombre'),
+      ('create-primer_apellido', 'create-segundo_apellido'),
+      ('create-ci', 'create-role'),
+    ]) {
+      final a = tester.getTopLeft(find.byKey(Key(left)));
+      final b = tester.getTopLeft(find.byKey(Key(right)));
+      expect(b.dy, a.dy, reason: '$left and $right share a row');
+      expect(b.dx, greaterThan(a.dx));
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a CI the server already has marks the CI field', (tester) async {
+    final requests = <http.Request>[];
+    await _mount(
+      tester,
+      const Size(1280, 800),
+      requests,
+      users: [],
+      assignments: [],
+      allowUserCreate: true,
+      rejectCi: true,
+    );
+    await tester.tap(find.text('Crear usuario'));
+    await tester.pumpAndSettle();
+    await fillNames(tester);
+    await tester.enterText(find.byKey(const Key('create-ci')), '12345678');
+    await pickLaptop(tester);
+    await tester.tap(find.text('Confirmar'));
+    await tester.pumpAndSettle();
+    expect(requests.where((r) => r.method == 'POST'), hasLength(1));
+    const reason = 'Ya existe una cuenta con este CI.';
+    // On the field itself, and named in the red band, which can be closed.
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('create-ci')),
+        matching: find.text(reason),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('No se creó la cuenta. $reason'), findsOneWidget);
+    expect(find.textContaining('Value must be unique'), findsNothing);
+    await tester.tap(find.byTooltip('Cerrar aviso'));
+    await tester.pumpAndSettle();
+    expect(find.text('No se creó la cuenta. $reason'), findsNothing);
+    // Another CI clears the field error.
+    await tester.enterText(find.byKey(const Key('create-ci')), '87654321');
+    await tester.pumpAndSettle();
+    expect(find.text(reason), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('create dialog stacks its fields on a narrow screen', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(600, 960),
+      <http.Request>[],
+      users: [],
+      assignments: [],
+      allowUserCreate: true,
+    );
+    await tester.ensureVisible(find.text('Crear usuario'));
+    await tester.tap(find.text('Crear usuario'));
+    await tester.pumpAndSettle();
+    final first = tester.getTopLeft(find.byKey(const Key('create-primer_nombre')));
+    final second = tester.getTopLeft(
+      find.byKey(const Key('create-segundo_nombre')),
+    );
+    expect(second.dx, first.dx);
+    expect(second.dy, greaterThan(first.dy));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('create result shows the username to hand over and copies it', (
+    tester,
+  ) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final requests = <http.Request>[];
+    await _mount(
+      tester,
+      const Size(1280, 800),
+      requests,
+      users: [],
+      assignments: [],
+      allowUserCreate: true,
+    );
+    await tester.tap(find.text('Crear usuario'));
+    await tester.pumpAndSettle();
+    await fillNames(tester);
+    await tester.enterText(find.byKey(const Key('create-ci')), '12345678');
+    await pickLaptop(tester);
+    await tester.tap(find.text('Confirmar'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(requests.singleWhere((r) => r.method == 'POST').body)['password'], '12345678');
+    expect(
+      tester.widget<SelectableText>(find.byKey(const Key('created-username'))).data,
+      'ANA.RS',
+    );
+    expect(find.text('su CI'), findsOneWidget);
+    expect(inDialog(find.textContaining('12345678')), findsNothing);
+    expect(inDialog(find.textContaining('LAPTOP')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('copy-username')));
+    await tester.pumpAndSettle();
+    expect(copied, 'ANA.RS');
+    expect(lastNotice(tester)?.text, 'Usuario copiado.');
+    // Crear otro usuario: an empty form in the same dialog.
+    await tester.tap(find.text('Crear otro usuario'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('created-username')), findsNothing);
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('create-ci'))).controller!.text,
+      isEmpty,
+    );
+    expect(find.text('La contraseña inicial será el CI.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'ambiguous create checks remote, resets form for a distinct CI only',
@@ -1791,49 +2079,15 @@ void main() {
       final ci = find.byKey(const Key('create-ci'));
       final password = find.byKey(const Key('create-password'));
       await tester.enterText(ci, '12345');
+      await fillNames(tester);
       await tester.pumpAndSettle();
       expect(password, findsOneWidget);
-      await tester.enterText(ci, '123456');
-      await tester.pumpAndSettle();
-      expect(password, findsNothing);
-      await tester.enterText(ci, '12345678');
-      await tester.pumpAndSettle();
-      expect(password, findsNothing);
-      await tester.enterText(ci, '1' * 71);
-      await tester.pumpAndSettle();
-      expect(password, findsNothing);
-      await tester.enterText(ci, '1' * 72);
-      await tester.pumpAndSettle();
-      expect(password, findsOneWidget);
-      await tester.enterText(ci, '12345');
-      await tester.enterText(
-        find.byKey(const Key('create-primer_nombre')),
-        'Ana',
-      );
-      await tester.enterText(
-        find.byKey(const Key('create-primer_apellido')),
-        'Ruiz',
-      );
-      await tester.enterText(
-        find.byKey(const Key('create-segundo_apellido')),
-        'Soto',
-      );
       await tester.enterText(password, 'manualpass');
       await tester.enterText(
         find.byKey(const Key('create-confirm')),
         'manualpass',
       );
-      await tester.ensureVisible(find.byKey(const Key('create-role')));
-      await tester.tap(find.byKey(const Key('create-role')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('LAPTOP').hitTestable().last);
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .state<FormFieldState<String>>(find.byKey(const Key('create-role')))
-            .value,
-        'laptop',
-      );
+      await pickLaptop(tester);
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(requests.where((r) => r.method == 'POST').length, 1);
@@ -1845,6 +2099,14 @@ void main() {
             .onPressed,
         isNull,
       );
+      expect(find.text(creationUnverifiedMessage), findsOneWidget);
+      // The uncertain result survives closing and reopening the dialog.
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Crear usuario'));
+      await tester.pumpAndSettle();
+      expect(find.text(creationUnverifiedMessage), findsOneWidget);
+      expect(find.byTooltip('Cerrar aviso'), findsNothing);
       expect(find.text('Comprobar resultado'), findsOneWidget);
       await tester.tap(find.text('Comprobar resultado'));
       await tester.pumpAndSettle();
@@ -1852,7 +2114,7 @@ void main() {
         find.text(
           'La cuenta aún no aparece. Es posible que se haya creado. No repitas el alta.',
         ),
-        findsWidgets,
+        findsOneWidget,
       );
       await tester.tap(find.text('Nueva alta distinta'));
       await tester.pumpAndSettle();
@@ -1860,7 +2122,7 @@ void main() {
       await tester.tap(find.text('Confirmar').last);
       await tester.pumpAndSettle();
       expect(tester.widget<TextFormField>(ci).controller!.text, isEmpty);
-      expect(tester.widget<TextFormField>(password).controller!.text, isEmpty);
+      expect(password, findsNothing);
       expect(
         tester
             .widget<DropdownButtonFormField<String>>(
@@ -1869,46 +2131,29 @@ void main() {
             .initialValue,
         isNull,
       );
-      await tester.enterText(
-        find.byKey(const Key('create-primer_nombre')),
-        'Ana',
-      );
-      await tester.enterText(
-        find.byKey(const Key('create-primer_apellido')),
-        'Ruiz',
-      );
-      await tester.enterText(
-        find.byKey(const Key('create-segundo_apellido')),
-        'Soto',
-      );
+      expect(find.text(creationUnverifiedMessage), findsNothing);
       await tester.enterText(ci, '12345');
+      await fillNames(tester);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextFormField>(password).controller!.text, isEmpty);
       await tester.enterText(password, 'manualpass');
       await tester.enterText(
         find.byKey(const Key('create-confirm')),
         'manualpass',
       );
-      await tester.ensureVisible(find.byKey(const Key('create-role')));
-      await tester.tap(find.byKey(const Key('create-role')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('LAPTOP').hitTestable().last);
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .state<FormFieldState<String>>(find.byKey(const Key('create-role')))
-            .value,
-        'laptop',
-      );
+      await pickLaptop(tester);
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(requests.where((r) => r.method == 'POST').length, 1);
-      expect(find.textContaining('No repitas esa alta'), findsWidgets);
+      expect(find.textContaining('No repitas esa alta'), findsOneWidget);
       await tester.enterText(ci, '87654321');
       await tester.pumpAndSettle();
       expect(password, findsNothing);
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(requests.where((r) => r.method == 'POST').length, 2);
-      expect(find.textContaining('Cuenta creada.'), findsOneWidget);
+      expect(find.text('Cuenta creada.'), findsOneWidget);
+      expect(find.text('su CI'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

@@ -16,35 +16,45 @@ class NavigationMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final groups = [
-      (
-        'Administración',
-        routes
-            .where(
-              (route) =>
-                  route.permission == 'PANTALLA_PROYECTOS' ||
-                  route.permission == 'PANTALLA_USUARIOS',
-            )
-            .toList(),
-      ),
-      (
-        'Operación',
-        routes
-            .where(
-              (route) =>
-                  route.permission != 'PANTALLA_PROYECTOS' &&
-                  route.permission != 'PANTALLA_USUARIOS' &&
-                  route.permission != 'PANTALLA_ARCHIVOS',
-            )
-            .toList(),
-      ),
-      (
-        'Archivos',
-        routes
-            .where((route) => route.permission == 'PANTALLA_ARCHIVOS')
-            .toList(),
-      ),
-    ].where((group) => group.$2.isNotEmpty).toList();
+    // Visible sections in catalog order, folded into their menu groups.
+    final groups =
+        <String?, List<(NavigationSection, List<NavigationRoute>)>>{};
+    for (final section in NavigationSection.values) {
+      final visible = [
+        for (final route in routes)
+          if (route.section == section) route,
+      ];
+      if (visible.isEmpty) continue;
+      groups.putIfAbsent(section.group, () => []).add((section, visible));
+    }
+    Widget tile(NavigationRoute route) => ListTile(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+      key: ValueKey(route.permission),
+      leading: Icon(_icon(route.permission)),
+      title: Text(route.title),
+      selected: route.permission == selectedPermission,
+      onTap: () {
+        Navigator.pop(context);
+        onSelected(route);
+      },
+    );
+    List<Widget> sectionTiles(
+      (NavigationSection, List<NavigationRoute>) entry,
+    ) => [
+      if (entry.$1.heading != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Text(
+            entry.$1.heading!.toUpperCase(),
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              letterSpacing: .8,
+            ),
+          ),
+        ),
+      for (final route in entry.$2) tile(route),
+    ];
     return SafeArea(
       child: ListView(
         children: [
@@ -66,35 +76,31 @@ class NavigationMenu extends StatelessWidget {
               ],
             ),
           ),
-          for (var i = 0; i < groups.length; i++) ...[
+          for (final (i, group) in groups.entries.indexed) ...[
             if (i > 0) const Divider(),
-            ExpansionTile(
-              title: Text(
-                groups[i].$1,
-                style: Theme.of(context).textTheme.titleMedium,
+            if (group.key == null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final entry in group.value) ...sectionTiles(entry),
+                  ],
+                ),
+              )
+            else
+              ExpansionTile(
+                title: Text(
+                  group.key!,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                initiallyExpanded: true,
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final entry in group.value) ...sectionTiles(entry),
+                ],
               ),
-              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              initiallyExpanded: true,
-              children: [
-                for (final route in groups[i].$2)
-                  ListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    selectedTileColor: Theme.of(context)
-                        .colorScheme
-                        .primaryContainer,
-                    key: ValueKey(route.permission),
-                    leading: Icon(_icon(route.permission)),
-                    title: Text(route.title),
-                    selected: route.permission == selectedPermission,
-                    onTap: () {
-                      Navigator.pop(context);
-                      onSelected(route);
-                    },
-                  ),
-              ],
-            ),
           ],
         ],
       ),

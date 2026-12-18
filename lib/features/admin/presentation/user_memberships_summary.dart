@@ -26,8 +26,8 @@ class UserMembershipsSummary extends StatelessWidget {
               children: [
                 Text(
                   state.projects
-                          .where((p) => p.id == m.getStringValue('proyecto'))
-                          .map((p) => p.getStringValue('nombre_proyecto'))
+                          .where((p) => p.id == m.projectId)
+                          .map((p) => p.name)
                           .where((name) => name.isNotEmpty)
                           .firstOrNull ??
                       '—',
@@ -36,8 +36,8 @@ class UserMembershipsSummary extends StatelessWidget {
                 Text('Rol: ${state.membershipRoleLabel(m)}'),
                 membershipStateBadge(
                   context,
-                  stateLabel(m.data['disponible'], yes: 'LIBRE', no: 'OCUPADO'),
-                  m.data['disponible'] == false,
+                  stateLabel(m.available, yes: 'LIBRE', no: 'OCUPADO'),
+                  m.available == false,
                 ),
               ],
             ),

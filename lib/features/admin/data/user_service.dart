@@ -2,12 +2,17 @@ import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import '../../../shared/account_fields.dart';
+import '../../../shared/data/app_errors.dart';
+import '../../../shared/data/models.dart';
 
 export '../../../shared/permission_relations.dart';
 export '../../../shared/account_fields.dart';
+export '../../../shared/data/app_errors.dart';
+export '../../../shared/data/models.dart';
 
-class UnverifiedUserCreation implements Exception {
-  UnverifiedUserCreation(this.username);
+/// Alta sin respuesta definitiva; [username] es el nombre que se intentó.
+class UnverifiedUserCreation extends UnconfirmedError {
+  const UnverifiedUserCreation(this.username, {super.cause});
   final String username;
 }
 
@@ -23,6 +28,9 @@ String initialUsername(Map<String, String> names, Set<String> taken) {
   }
   return '$base$suffix';
 }
+
+/// Una página del directorio y el total filtrado sin paginar.
+typedef UserListPage = ({List<User> items, int totalItems});
 
 /// Resultado confirmado de una asociación masiva a un proyecto.
 class ProjectAssignmentOutcome {
@@ -41,23 +49,24 @@ class UserService {
   UserService(this.client, {this.canWrite});
   final PocketBase client;
   final bool Function()? canWrite;
+
+  /// Id of the account signed in on this client, if any.
+  String? get currentUserId => client.authStore.record?.id;
+
   void _requireAccess() {
     if (canWrite != null && !canWrite!()) {
-      throw StateError('Access unknown or revoked');
+      throw const ForbiddenError();
     }
   }
 
   Future<void> _requireAdministrator() async {
     _requireAccess();
     final actorId = client.authStore.record?.id;
-    if (actorId == null) throw StateError('No authenticated actor');
+    if (actorId == null) throw const ForbiddenError();
     final actor = await user(actorId);
-    final roleId = actor.getStringValue('rol');
-    if (roleId.isEmpty ||
-        (await client.collection('rol').getOne(roleId))
-                .getStringValue('nombre_rol') !=
-            'ADMINISTRADOR') {
-      throw StateError('Administrator required');
+    final roleId = actor.roleId;
+    if (roleId.isEmpty || (await _role(roleId)).name != 'ADMINISTRADOR') {
+      throw const ForbiddenError();
     }
     _requireAccess();
   }
@@ -72,18 +81,20 @@ class UserService {
       final result = await action();
       if (kDebugMode) debugPrint('[users] $operation success');
       return result;
-    } catch (error) {
+    } catch (error, stack) {
       if (kDebugMode) {
         debugPrint('[users] $operation error type=${error.runtimeType}');
       }
-      rethrow;
+      Error.throwWithStackTrace(toAppError(error), stack);
     }
   }
 
-  Future<List<RecordModel>> listAll() => _run(
-    'List',
-    () => client.collection('usuario').getFullList(sort: 'nombre_usuario,id'),
-  );
+  Future<List<User>> listAll() => _run('List', () async {
+    final records = await client
+        .collection('usuario')
+        .getFullList(sort: 'nombre_usuario,id');
+    return records.map(User.fromRecord).toList();
+  });
 
   /// Búsqueda por CI, los cuatro nombres, usuario y nombre de rol. El texto
   /// del usuario solo entra como parámetro de `client.filter`, nunca concatenado.
@@ -104,18 +115,18 @@ class UserService {
   /// miembro leído de `proyecto_usuario` (campos `usuario` y `proyecto`), para no
   /// depender del nombre de la relación inversa; si la base confirma ese nombre,
   /// conviene un único filtro de relación inversa.
-  Future<ResultList<RecordModel>> pageUsers({
+  Future<UserListPage> pageUsers({
     required Set<String>? memberIds,
     required String search,
     required int page,
     int perPage = 50,
-  }) => _run('Page', () {
+  }) => _run('Page', () async {
     if (memberIds != null && memberIds.isEmpty) {
-      return Future.value(ResultList(page: page, perPage: perPage));
+      return (items: <User>[], totalItems: 0);
     }
     final ids = memberIds?.toList()?..sort();
     final query = searchFilter(search);
-    return client
+    final result = await client
         .collection('usuario')
         .getList(
           page: page,
@@ -130,6 +141,10 @@ class UserService {
               client.filter(query, {'query': search.trim()}),
           ].join(' && '),
         );
+    return (
+      items: result.items.map(User.fromRecord).toList(),
+      totalItems: result.totalItems,
+    );
   });
 
   /// Solo identificadores: la búsqueda sigue usando la semántica de PocketBase.
@@ -149,18 +164,18 @@ class UserService {
 
   /// Todos los usuarios con los campos mínimos: alimenta el resumen, el
   /// detector de CI repetidos y los candidatos del selector de asignación.
-  Future<List<RecordModel>> census() => _run(
-    'Census',
-    () => client
+  Future<List<User>> census() => _run('Census', () async {
+    final records = await client
         .collection('usuario')
         .getFullList(
           fields:
               'id,rol,carnet_identidad,nombre_usuario,${identityFields.join(',')}',
           sort: 'nombre_usuario,id',
-        ),
-  );
+        );
+    return records.map(User.fromRecord).toList();
+  });
 
-  Future<RecordModel> createGlobal({
+  Future<User> createGlobal({
     required Map<String, String> names,
     required String ci,
     required String role,
@@ -172,12 +187,12 @@ class UserService {
     for (final field in identityFields) {
       final value = (names[field] ?? '').trim().toUpperCase();
       if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
-        throw const AccountValidation('Revisa los nombres y apellidos.');
+        throw const ValidationError('Revisa los nombres y apellidos.');
       }
       normalized[field] = value;
     }
     if (ci.trim().isEmpty || ci.length > 100) {
-      throw const AccountValidation('Revisa el CI.');
+      throw const ValidationError('Revisa el CI.');
     }
     if (password.length < minPasswordLength ||
         password.length > maxPasswordLength ||
@@ -185,120 +200,123 @@ class UserService {
         (ci.length >= minPasswordLength &&
             ci.length <= maxPasswordLength &&
             password != ci)) {
-      throw const AccountValidation('Revisa la contraseña inicial.');
+      throw const ValidationError('Revisa la contraseña inicial.');
     }
     if (role.isEmpty) {
-      throw const AccountValidation('Selecciona un rol principal.');
+      throw const ValidationError('Selecciona un rol principal.');
     }
-    final selected = await client.collection('rol').getOne(role);
-    if (selected.getStringValue('nombre_rol').isEmpty ||
-        selected.getStringValue('nombre_rol').toUpperCase() ==
-            'ADMINISTRADOR') {
-      throw StateError('Rol principal no permitido.');
+    final selected = await _role(role);
+    if (selected.name.isEmpty || selected.name.toUpperCase() == 'ADMINISTRADOR') {
+      throw const ValidationError('Rol principal no permitido.');
     }
     final existing = await listAll();
-    final taken = existing
-        .map((u) => u.getStringValue('nombre_usuario'))
-        .toSet();
+    final taken = existing.map((u) => u.username).toSet();
     for (var attempt = 0; attempt < 3; attempt++) {
       final username = initialUsername(normalized, taken);
       if (username.length > 100) {
-        throw const AccountValidation(
+        throw const ValidationError(
           'El nombre de usuario generado supera 100 caracteres.',
         );
       }
       _requireAccess();
       try {
-        return await client
-            .collection('usuario')
-            .create(
-              body: {
+        return User.fromRecord(
+          await client
+              .collection('usuario')
+              .create(
+                body: {
                 ...normalized,
                 'carnet_identidad': ci,
                 'nombre_usuario': username,
                 'rol': role,
-                'password': password,
-                'passwordConfirm': passwordConfirm,
-              },
-            );
-      } on ClientException catch (e) {
-        final data = e.response['data'];
-        final field = data is Map ? data['nombre_usuario'] : null;
-        // Only a 400 uniqueness rejection proves this POST was not committed.
-        if (e.statusCode == 400 &&
-            field is Map &&
-            field['code'] == 'validation_not_unique') {
+                  'password': password,
+                  'passwordConfirm': passwordConfirm,
+                },
+              ),
+        );
+      } catch (e) {
+        final error = toAppError(e);
+        // Only a uniqueness rejection proves this POST was not committed.
+        if (error is ValidationError &&
+            error.fields['nombre_usuario'] == 'validation_not_unique') {
           taken.add(username);
           continue;
         }
-        if (e.statusCode < 400 ||
-            e.statusCode >= 500 ||
-            e.statusCode == 408 ||
-            e.statusCode == 429) {
-          throw UnverifiedUserCreation(username);
+        if (!error.definite) {
+          throw UnverifiedUserCreation(username, cause: e);
         }
-        rethrow;
-      } catch (_) {
-        throw UnverifiedUserCreation(username);
+        throw error;
       }
     }
-    throw StateError('No se pudo reservar un nombre de usuario.');
+    throw const ValidationError(
+      'No se pudo reservar un nombre de usuario. Inténtalo de nuevo.',
+    );
   });
 
-  Future<List<RecordModel>> catalog(String collection) => _run(
-    'Catalog $collection',
-    () => client.collection(collection).getFullList(),
-  );
+  Future<List<T>> _catalog<T>(
+    String collection,
+    T Function(RecordModel) fromRecord,
+  ) => _run('Catalog $collection', () async {
+    final records = await client.collection(collection).getFullList();
+    return records.map(fromRecord).toList();
+  });
 
-  Future<List<RecordModel>> memberships(String userId) => _run(
+  Future<List<Project>> projects() =>
+      _catalog('proyecto', Project.fromRecord);
+
+  Future<List<Role>> roles() => _catalog('rol', Role.fromRecord);
+
+  Future<List<Permission>> permissions() =>
+      _catalog('permiso', Permission.fromRecord);
+
+  Future<Role> _role(String id) async =>
+      Role.fromRecord(await client.collection('rol').getOne(id));
+
+  Future<List<Membership>> _memberships([String? filter]) async {
+    final records = await client
+        .collection('proyecto_usuario')
+        .getFullList(filter: filter);
+    return records.map(Membership.fromRecord).toList();
+  }
+
+  Future<List<Membership>> memberships(String userId) => _run(
     'Memberships',
-    () => client
-        .collection('proyecto_usuario')
-        .getFullList(
-          filter: client.filter('usuario = {:user}', {'user': userId}),
-        ),
+    () => _memberships(client.filter('usuario = {:user}', {'user': userId})),
   );
 
-  Future<List<RecordModel>> projectAssignments(String projectId) => _run(
+  Future<List<Membership>> projectAssignments(String projectId) => _run(
     'Project assignments',
-    () => client
-        .collection('proyecto_usuario')
-        .getFullList(
-          filter: client.filter('proyecto = {:project}', {
-            'project': projectId,
-          }),
-        ),
+    () => _memberships(
+      client.filter('proyecto = {:project}', {'project': projectId}),
+    ),
   );
 
-  Future<List<RecordModel>> allAssignments() => _run(
-    'All assignments',
-    () => client.collection('proyecto_usuario').getFullList(),
-  );
+  Future<List<Membership>> allAssignments() =>
+      _run('All assignments', _memberships);
 
-  Future<RecordModel> user(String id) =>
-      _run('Detail', () => client.collection('usuario').getOne(id));
+  Future<User> user(String id) => _run(
+    'Detail',
+    () async => User.fromRecord(await client.collection('usuario').getOne(id)),
+  );
 
   /// Puede editar sus nombres la cuenta propia y cualquier cuenta no
   /// administradora; otra cuenta administradora queda de solo lectura.
-  Future<bool> canEdit(RecordModel user) async {
-    if (user.id == client.authStore.record?.id) return true;
-    final roleId = user.getStringValue('rol');
+  Future<bool> canEdit(User user) async {
+    if (user.id == currentUserId) return true;
+    final roleId = user.roleId;
     if (roleId.isEmpty) return true;
-    final role = await _run(
-      'Target role',
-      () => client.collection('rol').getOne(roleId),
-    );
-    return role.getStringValue('nombre_rol') != 'ADMINISTRADOR';
+    final role = await _run('Target role', () => _role(roleId));
+    return role.name != 'ADMINISTRADOR';
   }
 
   /// Cambia la contraseña de otra cuenta (nunca la propia ni una administradora).
-  Future<RecordModel> changePassword(
-    RecordModel user,
+  Future<User> changePassword(
+    User user,
     String password,
     String confirm,
   ) {
     if (!validPassword(password) || password != confirm) {
-      throw const AccountValidation('Revisa la nueva contraseña.');
+      throw const ValidationError('Revisa la nueva contraseña.');
     }
     return _setPassword(user.id, {
       'password': password,
@@ -307,10 +325,10 @@ class UserService {
   }
 
   /// Deja la contraseña de otra cuenta en su CI, la inicial del sistema.
-  Future<RecordModel> resetPassword(RecordModel user) {
-    final document = user.getStringValue('carnet_identidad');
+  Future<User> resetPassword(User user) {
+    final document = user.document;
     if (!validPassword(document)) {
-      throw const AccountValidation(
+      throw const ValidationError(
         'El CI no tiene entre $minPasswordLength y $maxPasswordLength caracteres.',
       );
     }
@@ -323,58 +341,56 @@ class UserService {
   static bool validPassword(String value) =>
       value.length >= minPasswordLength && value.length <= maxPasswordLength;
 
-  Future<RecordModel> _setPassword(String userId, Map<String, String> body) =>
+  Future<User> _setPassword(String userId, Map<String, String> body) =>
       _run('Password update', () async {
         _requireAccess();
         final latest = await user(userId);
-        if (latest.id == client.authStore.record?.id ||
-            !await canEdit(latest)) {
-          throw StateError('Protected account');
+        if (latest.id == currentUserId || !await canEdit(latest)) {
+          throw const ForbiddenError();
         }
         _requireAccess();
-        return client.collection('usuario').update(userId, body: body);
+        return User.fromRecord(
+          await client.collection('usuario').update(userId, body: body),
+        );
       });
 
-  Future<RecordModel> saveIdentity(
-    RecordModel original,
+  Future<User> saveIdentity(
+    User original,
     Map<String, String> draft, {
     String? principalRole,
   }) => _run('Identity update', () async {
     await _requireAdministrator();
     final latest = await user(original.id);
-    if (latest.id == client.authStore.record?.id || !await canEdit(latest)) {
-      throw StateError('Protected account');
+    if (latest.id == currentUserId || !await canEdit(latest)) {
+      throw const ForbiddenError();
     }
     final body = <String, dynamic>{};
     for (final field in identityFields) {
-      final value = (draft[field] ?? original.getStringValue(field)).trim();
+      final value = (draft[field] ?? original.accountValue(field)).trim();
       if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
-        throw const AccountValidation('Revisa los nombres y apellidos.');
+        throw const ValidationError('Revisa los nombres y apellidos.');
       }
-      if (value != original.getStringValue(field)) body[field] = value;
+      if (value != original.accountValue(field)) body[field] = value;
     }
     for (final field in ['carnet_identidad', 'nombre_usuario']) {
-      final value = (draft[field] ?? original.getStringValue(field)).trim();
+      final value = (draft[field] ?? original.accountValue(field)).trim();
       if (value.isEmpty || value.length > 100) {
-        throw const AccountValidation('Revisa el CI y el nombre de usuario.');
+        throw const ValidationError('Revisa el CI y el nombre de usuario.');
       }
-      if (value != original.getStringValue(field)) body[field] = value;
+      if (value != original.accountValue(field)) body[field] = value;
     }
-    if (principalRole != null &&
-        principalRole != latest.getStringValue('rol')) {
-      final selected = await client.collection('rol').getOne(principalRole);
-      if (selected.getStringValue('nombre_rol').isEmpty ||
-          selected.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
-        throw StateError('Rol principal no permitido.');
+    if (principalRole != null && principalRole != latest.roleId) {
+      final selected = await _role(principalRole);
+      if (selected.name.isEmpty || selected.name == 'ADMINISTRADOR') {
+        throw const ValidationError('Rol principal no permitido.');
       }
       body['rol'] = principalRole;
     }
     if (body.isEmpty) return latest;
     _requireAccess();
-    final saved = await client
-        .collection('usuario')
-        .update(original.id, body: body);
-    return saved;
+    return User.fromRecord(
+      await client.collection('usuario').update(original.id, body: body),
+    );
   });
 
   Future<void> unassignMembership({
@@ -384,29 +400,29 @@ class UserService {
   }) => _run('Membership removal', () async {
     await _requireAdministrator();
     if (membershipId.isEmpty || userId.isEmpty || projectId.isEmpty) {
-      throw StateError('Missing membership identity');
+      throw const StaleError();
     }
     final matches = (await memberships(userId))
-        .where((m) => m.getStringValue('proyecto') == projectId)
+        .where((m) => m.projectId == projectId)
         .toList();
     if (matches.length != 1 || matches.single.id != membershipId) {
-      throw StateError('Missing or ambiguous membership');
+      throw const StaleError();
     }
     // A denied item read is an error, never evidence that the row disappeared.
-    final latest = await client
-        .collection('proyecto_usuario')
-        .getOne(membershipId);
+    final latest = Membership.fromRecord(
+      await client.collection('proyecto_usuario').getOne(membershipId),
+    );
     if (latest.id != membershipId ||
-        latest.getStringValue('usuario') != userId ||
-        latest.getStringValue('proyecto') != projectId) {
-      throw StateError('Membership changed');
+        latest.userId != userId ||
+        latest.projectId != projectId) {
+      throw const StaleError();
     }
     _requireAccess();
     await client.collection('proyecto_usuario').delete(membershipId);
   });
 
-  Future<RecordModel> saveMembership({
-    required RecordModel membership,
+  Future<Membership> saveMembership({
+    required Membership membership,
     required String role,
     required Set<String> grants,
     required Set<String> denials,
@@ -414,26 +430,27 @@ class UserService {
   }) => _run('Membership update', () async {
     _requireAccess();
     if (role.isNotEmpty) {
-      final selected = await client.collection('rol').getOne(role);
-      if (selected.getStringValue('nombre_rol').isEmpty ||
-          selected.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
-        throw StateError('Invalid membership role');
+      final selected = await _role(role);
+      if (selected.name.isEmpty || selected.name == 'ADMINISTRADOR') {
+        throw const ValidationError('Rol no permitido para el proyecto.');
       }
     }
     final body = <String, dynamic>{
       'permisos_adicionales': grants.toList()..sort(),
       'permisos_revocados': denials.toList()..sort(),
-      if (role != membership.getStringValue('rol')) 'rol': role,
+      if (role != membership.roleId) 'rol': role,
       // Solo estados recibidos y cambiados: nunca se escribe un valor inferido.
       if (disponible != null &&
-          membership.data['disponible'] is bool &&
-          disponible != membership.data['disponible'])
+          membership.available != null &&
+          disponible != membership.available)
         'disponible': disponible,
     };
     _requireAccess();
-    return client
-        .collection('proyecto_usuario')
-        .update(membership.id, body: body);
+    return Membership.fromRecord(
+      await client
+          .collection('proyecto_usuario')
+          .update(membership.id, body: body),
+    );
   });
 
   /// Asocia usuarios recién importados sin rol ni permisos.
@@ -442,12 +459,11 @@ class UserService {
     required Set<String> userIds,
   }) => _run('Bulk membership assignment', () async {
     _requireAccess();
-    if (projectId.isEmpty) throw StateError('Missing project');
+    if (projectId.isEmpty) throw const StaleError();
     final ids = userIds.where((id) => id.isNotEmpty).toSet().toList()..sort();
     final present = <String, int>{};
     for (final m in await projectAssignments(projectId)) {
-      final id = m.getStringValue('usuario');
-      present[id] = (present[id] ?? 0) + 1;
+      present[m.userId] = (present[m.userId] ?? 0) + 1;
     }
     final assigned = <String>{};
     final failed = <String>[];
@@ -476,27 +492,19 @@ class UserService {
               },
             );
         assigned.add(id);
-      } on ClientException catch (e) {
-        final definite =
-            e.statusCode >= 400 &&
-            e.statusCode < 500 &&
-            e.statusCode != 408 &&
-            e.statusCode != 429;
-        if (definite) {
+      } catch (e) {
+        if (toAppError(e).definite) {
           failed.add(id);
         } else {
           uncertain.add(id);
         }
-      } catch (_) {
-        uncertain.add(id);
       }
     }
     if (ids.isNotEmpty) {
       try {
         final fresh = <String, int>{};
         for (final m in await projectAssignments(projectId)) {
-          final id = m.getStringValue('usuario');
-          fresh[id] = (fresh[id] ?? 0) + 1;
+          fresh[m.userId] = (fresh[m.userId] ?? 0) + 1;
         }
         for (final id in ids) {
           if ((fresh[id] ?? 0) > 1) {
@@ -523,26 +531,25 @@ class UserService {
     );
   });
 
-  Future<(RecordModel, bool)> assignMembership({
+  Future<(Membership, bool)> assignMembership({
     required String userId,
     required String projectId,
     required String role,
   }) => _run('Membership assignment', () async {
     _requireAccess();
     if (userId.isEmpty || projectId.isEmpty) {
-      throw StateError('Missing relation');
+      throw const StaleError();
     }
     // shortcut: preflight cannot prevent concurrent duplicates; that requires a server unique index.
     final existing = (await memberships(userId))
-        .where((m) => m.getStringValue('proyecto') == projectId)
+        .where((m) => m.projectId == projectId)
         .toList();
-    if (existing.length > 1) throw StateError('Duplicate memberships');
+    if (existing.length > 1) throw const StaleError();
     if (existing.isNotEmpty) return (existing.single, false);
     if (role.isNotEmpty) {
-      final selected = await client.collection('rol').getOne(role);
-      if (selected.getStringValue('nombre_rol').isEmpty ||
-          selected.getStringValue('nombre_rol') == 'ADMINISTRADOR') {
-        throw StateError('Invalid membership role');
+      final selected = await _role(role);
+      if (selected.name.isEmpty || selected.name == 'ADMINISTRADOR') {
+        throw const ValidationError('Rol no permitido para el proyecto.');
       }
     }
     _requireAccess();
@@ -558,6 +565,6 @@ class UserService {
             'disponible': true,
           },
         );
-    return (created, true);
+    return (Membership.fromRecord(created), true);
   });
 }

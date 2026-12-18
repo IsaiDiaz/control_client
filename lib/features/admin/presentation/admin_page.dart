@@ -2,6 +2,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/app_platform.dart';
 import '../../access/application/access_controller.dart';
@@ -12,6 +13,8 @@ import '../../access/application/navigation_catalog.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import 'workspace_header.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
+import '../../../shared/widgets/feedback_band.dart';
+import '../../../shared/widgets/logout_button.dart';
 
 import '../application/admin_controller.dart';
 import '../application/base_import_messages.dart';
@@ -21,7 +24,6 @@ import '../data/project_service.dart';
 import '../data/turn_service.dart';
 import 'turn_section.dart';
 import 'base_import_dialog.dart';
-import 'inline_notice.dart';
 import 'users_page.dart';
 import 'users_picker_dialog.dart';
 
@@ -32,7 +34,8 @@ class AdminPage extends ConsumerStatefulWidget {
     required this.onLogout,
     this.operationRoutes = const [],
     this.adminPermissions = const {'PANTALLA_PROYECTOS', 'PANTALLA_USUARIOS'},
-    this.onNavigate,
+    required this.activePermission,
+    required this.onNavigate,
     required this.rememberUsername,
     this.pickFile = openFile,
   });
@@ -43,7 +46,10 @@ class AdminPage extends ConsumerStatefulWidget {
   final VoidCallback onLogout;
   final List<NavigationRoute> operationRoutes;
   final Set<String> adminPermissions;
-  final ValueChanged<NavigationRoute>? onNavigate;
+  // Owned by AccessPage: the admin tab on display. Navigation goes through
+  // onNavigate so there is a single owner of the current screen.
+  final String activePermission;
+  final ValueChanged<NavigationRoute> onNavigate;
   final Future<void> Function(String username) rememberUsername;
 
   @override
@@ -56,7 +62,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   final _form = GlobalKey<FormState>();
   // Reparent the live draft across PC/tablet and reduced-motion layouts.
   final _turnSection = GlobalKey();
-  bool _users = false;
+  // Latch: mount UsersPage (which loads the directory) on its first visit.
   bool _visitedUsers = false;
   bool _importingBase = false;
   bool _uploadingUsers = false;
@@ -64,13 +70,11 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   int _turnRevision = 0;
   String? _afterImport;
   bool get _projectBusy => _importingBase || _controller.busy || _turnDraft;
+  bool get _users => widget.activePermission == 'PANTALLA_USUARIOS';
 
   @override
   void initState() {
     super.initState();
-    _users =
-        !widget.adminPermissions.contains('PANTALLA_PROYECTOS') &&
-        widget.adminPermissions.contains('PANTALLA_USUARIOS');
     _visitedUsers = _users;
     Future.microtask(() {
       if (mounted) _controller.reload();
@@ -80,6 +84,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   void didUpdateWidget(AdminPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_users) _visitedUsers = true;
     if (!widget.adminPermissions.contains('PANTALLA_USUARIOS')) {
       _uploadingUsers = false;
     }
@@ -114,12 +119,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                   controller: ref.read(accountProvider(widget.session)),
                   user: user,
                   roleDescription: access.snapshot!.membership == null
-                      ? '${access.snapshot!.principalRole.getStringValue('nombre_rol')} (principal)'
-                      : access.snapshot!.membership!
-                            .getStringValue('rol')
-                            .isEmpty
-                      ? '${access.snapshot!.principalRole.getStringValue('nombre_rol')} (heredado)'
-                      : '${access.snapshot!.role.getStringValue('nombre_rol')} (del proyecto)',
+                      ? '${access.snapshot!.principalRole.name} (principal)'
+                      : access.snapshot!.membership!.roleId.isEmpty
+                      ? '${access.snapshot!.principalRole.name} (heredado)'
+                      : '${access.snapshot!.role.name} (del proyecto)',
                   onLogout: widget.onLogout,
                   rememberUsername: widget.rememberUsername,
                   onSaved: (changed) {
@@ -136,10 +139,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             },
             icon: const Icon(Icons.account_circle_outlined),
           ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            onPressed: widget.onLogout,
-            icon: const Icon(Icons.logout),
+          LogoutButton(
+            user: () => ref.read(accessProvider(widget.session)).snapshot?.user,
+            onLogout: widget.onLogout,
           ),
         ],
       ),
@@ -149,20 +151,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             ...authorizedRoutes(adminRoutes, widget.adminPermissions),
             ...widget.operationRoutes,
           ],
-          selectedPermission: _users
-              ? 'PANTALLA_USUARIOS'
-              : 'PANTALLA_PROYECTOS',
-          onSelected: (route) {
-            if (route.permission == 'PANTALLA_PROYECTOS' ||
-                route.permission == 'PANTALLA_USUARIOS') {
-              setState(() {
-                _users = route.permission == 'PANTALLA_USUARIOS';
-                if (_users) _visitedUsers = true;
-              });
-            } else {
-              widget.onNavigate?.call(route);
-            }
-          },
+          selectedPermission: widget.activePermission,
+          onSelected: widget.onNavigate,
         ),
       ),
       body: widget.adminPermissions.isEmpty
@@ -188,12 +178,11 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                             const SizedBox(height: 16),
                             if (controller.loading)
                               const Center(child: MosaicLoader()),
-                            InlineNotice(
-                              controller.error,
-                              error: true,
+                            FeedbackBand(
+                              controller.feedback,
+                              onDismiss: controller.dismissFeedback,
                               padding: 16,
                             ),
-                            InlineNotice(controller.message, padding: 16),
                             LayoutBuilder(
                               builder: (context, constraints) {
                                 final wide =
@@ -313,10 +302,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                             ? Icons.radio_button_checked
                             : Icons.radio_button_off,
                       ),
-                      title: Text(project.getStringValue('nombre_proyecto')),
+                      title: Text(project.name),
                       subtitle: Text(
-                        '${project.getIntValue('cantidad_impresora')} impresoras · '
-                        '${project.getIntValue('cantidad_laptops')} laptops',
+                        '${project.printers} impresoras · '
+                        '${project.laptops} laptops',
                       ),
                       trailing: IconButton(
                         tooltip: 'Agregar usuarios al proyecto',
@@ -407,7 +396,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               ),
               enabled: visible && !_importingBase && !_controller.busy,
               allowGeneration: switch (ref.watch(platformProvider)) {
-                AppPlatform.windowsDesktop || AppPlatform.macosDesktopDev => true,
+                AppPlatform.windowsDesktop ||
+                AppPlatform.macosDesktopDev ||
+                AppPlatform.linuxDesktopDev => true,
                 _ => false,
               },
               afterImport: visible ? _afterImport : null,
@@ -420,10 +411,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           ),
         const Divider(height: 32),
         OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.error,
-            side: BorderSide(color: Theme.of(context).colorScheme.error),
-          ),
+          style: ActionStyles.destructiveOutlined,
           onPressed: guarded(_confirmProjectReset),
           icon: const Icon(Icons.delete_outline),
           label: const Text('Reiniciar proyecto'),
@@ -467,7 +455,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     final users = ref.read(usersProvider(widget.session).notifier);
     if (users.projects.isEmpty) await users.initialize();
     if (!mounted) return;
-    users.clearBulk();
+    users.openPicker();
     final success = await showDialog<bool>(
       context: context,
       builder: (_) => UncontrolledProviderScope(
@@ -588,10 +576,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo abrir el selector de archivos.'),
-          ),
+        _controller.report(
+          const AppFeedback.error('No se pudo abrir el selector de archivos.'),
         );
       }
       return null;
@@ -599,10 +585,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     if (file == null || !mounted) return null;
     if (await file.length() > (100 << 20)) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('El archivo supera el límite de 100 MB.'),
-          ),
+        _controller.report(
+          const AppFeedback.error('El archivo supera el límite de 100 MB.'),
         );
       }
       return null;
@@ -611,7 +595,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     final project = _controller.projects.where((item) => item.id == projectId);
     final projectName = project.isEmpty
         ? 'el proyecto seleccionado'
-        : project.first.getStringValue('nombre_proyecto');
+        : project.first.name;
     final (title, content) = switch (mode) {
       'cargar' => (
         'Cargar BASE',
@@ -691,10 +675,15 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           details: details,
         ),
       );
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text(baseUnconfirmed)));
+    } catch (e) {
+      if (mounted && controller == _controller) {
+        controller.report(
+          AppFeedback.failure(
+            e,
+            notApplied: 'No se importó la BASE.',
+            uncertain: baseUnconfirmed,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _importingBase = false);
@@ -704,60 +693,69 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   Future<void> _confirmProjectReset() async {
     final projectId = _controller.selectedId;
     if (projectId == null || _controller.busy) return;
-    final projectName = _controller.name;
+    // The server compares with the saved name, not the editor draft.
+    final projectName = _controller.projects
+        .where((project) => project.id == projectId)
+        .firstOrNull
+        ?.name;
+    if (projectName == null) return;
     var enteredName = '';
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Reiniciar proyecto'),
-        content: SizedBox(
-          width: 480,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Se eliminarán los bloques, eventos, butacas, turnos, casos especiales, '
-                'comentarios, observaciones, asignaciones de usuarios y mensajes de este proyecto. '
-                'Se conservarán el proyecto y su configuración, las cuentas, los catálogos compartidos y los archivos. '
-                '\n\nEsta acción no se puede deshacer. '
-                'Para confirmar, escribe exactamente: $projectName',
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                autofocus: true,
-                onChanged: (value) => enteredName = value,
-                decoration: const InputDecoration(
-                  labelText: 'Nombre exacto del proyecto',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          scrollable: true,
+          title: const Text('Reiniciar proyecto'),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Se eliminarán los bloques, eventos, butacas, turnos, casos especiales, '
+                  'comentarios, observaciones, asignaciones de usuarios y mensajes de este proyecto. '
+                  'Se conservarán el proyecto y su configuración, las cuentas, los catálogos compartidos y los archivos. '
+                  '\n\nEsta acción no se puede deshacer. '
+                  'Para confirmar, escribe exactamente: $projectName',
                 ),
-              ),
-            ],
+                const SizedBox(height: 16),
+                TextField(
+                  autofocus: true,
+                  onChanged: (value) =>
+                      setDialogState(() => enteredName = value),
+                  decoration: InputDecoration(
+                    labelText: 'Nombre exacto del proyecto',
+                    errorText:
+                        enteredName.isNotEmpty && enteredName != projectName
+                        ? 'El nombre no coincide.'
+                        : null,
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              style: ActionStyles.cancel,
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              style: ActionStyles.destructiveFilled,
+              onPressed: enteredName == projectName
+                  ? () => Navigator.pop(context, true)
+                  : null,
+              child: const Text('Reiniciar'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              'Cancelar',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(context, enteredName == projectName),
-            child: const Text('Reiniciar'),
-          ),
-        ],
       ),
     );
     if (confirmed != true || !mounted || _controller.selectedId != projectId) {
       return;
     }
-    await _controller.resetProject(confirmation: enteredName);
+    await _controller.resetProject(confirmation: projectName);
     if (mounted && _controller.selectedId == projectId) {
       setState(() {
         _afterImport = null;

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:pocketbase/pocketbase.dart';
+import 'package:pocketbase/pocketbase.dart' show UnsubscribeFunc;
 
 import '../data/access_service.dart';
 import '../../../core/app_platform.dart';
@@ -35,7 +35,7 @@ class AccessState {
     if (!known || current == null) return false;
     if (current.administrator && !administrator) return false;
     if (current.administrator && !admittedAdmin) return false;
-    final role = current.principalRole.getStringValue('nombre_rol');
+    final role = current.principalRole.name;
     if (!current.administrator && role == 'ADMINISTRADOR') return false;
     return roleAllowed(platform, role, admittedAdmin);
   }
@@ -173,9 +173,7 @@ class AccessController extends Notifier<AccessState> {
           projectId,
         ) {
           if (!_alive) return;
-          final currentMembershipProject = snapshot?.membership?.getStringValue(
-            'proyecto',
-          );
+          final currentMembershipProject = snapshot?.membership?.projectId;
           if (projectId != session.selectedProjectId &&
               projectId != currentMembershipProject &&
               projectId != _lastMembershipProjectId) {
@@ -191,7 +189,7 @@ class AccessController extends Notifier<AccessState> {
         _resetAttempted = true;
         _resetSubscription = unsubscribe;
       }
-      final admin = principal.getStringValue('nombre_rol') == 'ADMINISTRADOR';
+      final admin = principal.name == 'ADMINISTRADOR';
       if (principalAdministrator != admin) {
         state = AccessState(
           snapshot: snapshot,
@@ -303,7 +301,7 @@ class AccessController extends Notifier<AccessState> {
             next.membership == null) {
           session.selectedProjectId = null;
         }
-        final membershipProject = next.membership?.getStringValue('proyecto');
+        final membershipProject = next.membership?.projectId;
         if (membershipProject != null && membershipProject.isNotEmpty) {
           _lastMembershipProjectId = membershipProject;
         }

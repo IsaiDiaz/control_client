@@ -17,6 +17,7 @@ typedef AdminPageBuilder = Widget Function({
   required VoidCallback onLogout,
   required List<NavigationRoute> operationRoutes,
   required Set<String> adminPermissions,
+  required String activePermission,
   required ValueChanged<NavigationRoute> onNavigate,
   required Future<void> Function(String username) rememberUsername,
 });
@@ -39,6 +40,8 @@ class AccessPage extends ConsumerStatefulWidget {
 
 class _AccessPageState extends ConsumerState<AccessPage> {
   late final ProviderSubscription<AccessState> _subscription;
+  // The one owner of the screen on display: an admin or operation permission
+  // code. Null means the default screen (first admin tab, or the session page).
   String? _activePermission;
 
   @override
@@ -105,13 +108,19 @@ class _AccessPageState extends ConsumerState<AccessPage> {
       ref.watch(platformProvider),
       widget.session.admittedAdmin,
     );
+    // The admin tabs this role may open. The admin workspace exists only when
+    // there is at least one, so its default tab below always has a value.
+    final adminPermissions = {
+      for (final route in authorizedRoutes(
+        adminRoutes,
+        snapshot?.permissionCodes ?? const {},
+      ))
+        route.permission,
+    };
     final admin =
         snapshot?.administrator == true &&
         widget.session.admittedAdmin &&
-        adminRoutes.any(
-          (route) =>
-              snapshot?.permissionCodes.contains(route.permission) == true,
-        ) &&
+        adminPermissions.isNotEmpty &&
         (access.principalAdministrator != false || !access.known);
     final routes = snapshot != null && !snapshot.accountOnly
         ? authorizedRoutes([
@@ -130,9 +139,9 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                 user: current.user,
                 roleDescription:
                     membership == null ||
-                        membership.getStringValue('rol').isEmpty
-                    ? '${current.principalRole.getStringValue('nombre_rol')} (principal${membership == null ? '' : ', heredado'})'
-                    : '${current.role.getStringValue('nombre_rol')} (del proyecto)',
+                        membership.roleId.isEmpty
+                    ? '${current.principalRole.name} (principal${membership == null ? '' : ', heredado'})'
+                    : '${current.role.name} (del proyecto)',
                 onLogout: widget.onLogout,
                 rememberUsername: widget.rememberUsername,
                 onSaved: (changed) {
@@ -157,13 +166,12 @@ class _AccessPageState extends ConsumerState<AccessPage> {
               true) {
         return;
       }
-      if (adminRoutes.any((item) => item.permission == route.permission)) {
-        setState(() => _activePermission = null);
-        return;
-      }
       setState(() => _activePermission = route.permission);
     }
 
+    final operation = operationRoutes
+        .where((route) => route.permission == _activePermission)
+        .firstOrNull;
     final adminPage = snapshot != null && admin
         ? widget.adminPageBuilder(
             session: widget.session,
@@ -172,13 +180,10 @@ class _AccessPageState extends ConsumerState<AccessPage> {
               operationRoutes,
               snapshot.permissionCodes,
             ),
-            adminPermissions: {
-              for (final route in authorizedRoutes(
-                adminRoutes,
-                snapshot.permissionCodes,
-              ))
-                route.permission,
-            },
+            adminPermissions: adminPermissions,
+            activePermission: adminPermissions.contains(_activePermission)
+                ? _activePermission!
+                : adminPermissions.first,
             onNavigate: navigate,
             rememberUsername: widget.rememberUsername,
           )
@@ -188,7 +193,7 @@ class _AccessPageState extends ConsumerState<AccessPage> {
         if (adminPage != null)
           Positioned.fill(
             child: Offstage(
-              offstage: _activePermission != null,
+              offstage: operation != null,
               child: ExcludeFocus(
                 excluding: blocked,
                 child: AbsorbPointer(absorbing: blocked, child: adminPage),
@@ -196,15 +201,11 @@ class _AccessPageState extends ConsumerState<AccessPage> {
             ),
           ),
         Positioned.fill(
-          child: _activePermission != null
+          child: operation != null
               ? WorkInProgressPage(
-                  title: operationRoutes
-                      .firstWhere(
-                        (route) => route.permission == _activePermission,
-                      )
-                      .title,
+                  title: operation.title,
                   session: widget.session,
-                  permission: _activePermission!,
+                  permission: operation.permission,
                   routes: routes,
                   onNavigate: navigate,
                   onProfile: profile,
@@ -231,13 +232,7 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                   child: AbsorbPointer(
                     absorbing: blocked,
                     child:
-                        admin &&
-                            access.principalAdministrator != false &&
-                            adminRoutes.any(
-                              (route) => snapshot.permissionCodes.contains(
-                                route.permission,
-                              ),
-                            )
+                        admin && access.principalAdministrator != false
                         ? const SizedBox.shrink()
                         : SessionPage(
                             user: snapshot.user,
@@ -249,14 +244,12 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                                     snapshot.assignedProjects.isNotEmpty
                                 ? controller.selectProject
                                 : null,
-                            projectName: snapshot.project?.getStringValue(
-                              'nombre_proyecto',
-                            ),
-                            role: snapshot.role.getStringValue('nombre_rol'),
+                            projectName: snapshot.project?.name,
+                            role: snapshot.role.name,
                             roleDescription: snapshot.membership == null
                                 ? 'principal'
                                 : snapshot.membership!
-                                      .getStringValue('rol')
+                                      .roleId
                                       .isEmpty
                                 ? 'heredado'
                                 : 'del proyecto',
@@ -294,7 +287,7 @@ class _AccessPageState extends ConsumerState<AccessPage> {
                         children: [
                           // Admin shows its own progress below this recovery panel.
                           if (access.refreshing &&
-                              (adminPage == null || _activePermission != null))
+                              (adminPage == null || operation != null))
                             const Padding(
                               padding: EdgeInsets.only(right: 8),
                               child: MosaicLoader(),

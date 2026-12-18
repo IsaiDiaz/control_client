@@ -93,7 +93,7 @@ class _UsersSummaryState extends State<UsersSummary> {
                               children: [
                                 Text(
                                   role
-                                      .getStringValue('nombre_rol')
+                                      .name
                                       .toUpperCase(),
                                   style: theme.textTheme.labelMedium?.copyWith(
                                     color: theme.colorScheme.onSurfaceVariant,

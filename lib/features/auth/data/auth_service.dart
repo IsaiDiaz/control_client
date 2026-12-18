@@ -18,27 +18,24 @@ class ActiveProject {
   final String name;
 }
 
-ActiveProject requireSingleActiveProject(List<RecordModel> projects) {
+ActiveProject requireSingleActiveProject(List<Project> projects) {
   if (projects.isEmpty) throw AuthFailure.noActiveProject;
   if (projects.length != 1) throw AuthFailure.other;
   final project = projects.single;
-  return ActiveProject(
-    project.id,
-    project.data['nombre_proyecto'] as String? ?? '',
-  );
+  return ActiveProject(project.id, project.name);
 }
 
-ActiveProject? optionalSingleActiveProject(List<RecordModel> projects) =>
+ActiveProject? optionalSingleActiveProject(List<Project> projects) =>
     projects.isEmpty ? null : requireSingleActiveProject(projects);
 
-String? resolveRoleId(RecordModel user, List<RecordModel> memberships) {
+/// Effective role id: the membership override, else the principal role.
+/// Empty when neither is set.
+String resolveRoleId(User user, List<Membership> memberships) {
   if (memberships.length > 1) throw AuthFailure.other;
   final membershipRole = memberships.isEmpty
-      ? null
-      : memberships.single.data['rol'] as String?;
-  return membershipRole == null || membershipRole.isEmpty
-      ? user.data['rol'] as String?
-      : membershipRole;
+      ? ''
+      : memberships.single.roleId;
+  return membershipRole.isEmpty ? user.roleId : membershipRole;
 }
 
 class AuthService {

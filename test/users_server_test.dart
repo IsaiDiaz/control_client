@@ -104,7 +104,7 @@ void main() {
       final state = container.read(usersProvider(session));
       expect(state.users, isEmpty);
       expect(state.total, isNull);
-      expect(state.error, 'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.');
+      expect(state.listError, 'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.');
     },
   );
 
@@ -119,12 +119,17 @@ void main() {
         }),
       ),
     );
-    final other = RecordModel({'id': 'other', 'carnet_identidad': '123'});
+    final other = User.fromRecord(
+      RecordModel({'id': 'other', 'carnet_identidad': '123'}),
+    );
     expect(
       () => service.changePassword(other, 'short', 'short'),
-      throwsFormatException,
+      throwsA(isA<ValidationError>()),
     );
-    expect(() => service.resetPassword(other), throwsFormatException);
+    expect(
+      () => service.resetPassword(other),
+      throwsA(isA<ValidationError>()),
+    );
     expect(calls, 0);
   });
 
@@ -169,7 +174,7 @@ void main() {
       );
       client.authStore.save('token', RecordModel({'id': 'self'}));
       await UserService(client).resetPassword(
-        RecordModel({'id': 'other', 'carnet_identidad': '12345678'}),
+        User.fromRecord(RecordModel({'id': 'other', 'carnet_identidad': '12345678'})),
       );
       expect(requests.where((r) => r.method == 'PATCH'), hasLength(1));
       expect(jsonDecode(requests.last.body), {
@@ -201,7 +206,7 @@ void main() {
           confirm: 'privateNew123',
         ),
         throwsA(
-          isA<FormatException>().having(
+          isA<ValidationError>().having(
             (e) => e.message,
             'message',
             allOf(contains('incorrecta'), isNot(contains('privateOld123'))),

@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:control_client/core/app_platform.dart';
+import 'package:control_client/core/feedback.dart';
+import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/account/data/account_service.dart';
 import 'package:control_client/features/access/data/access_service.dart';
@@ -250,7 +252,7 @@ void main() {
     client.authStore.save(token, RecordModel({'id': 'self', 'rol': 'regular'}));
     final service = AccountService(client);
     await service.saveIdentity(
-      RecordModel({
+      User.fromRecord(RecordModel({
         'id': 'self',
         'rol': 'regular',
         'primer_nombre': 'A',
@@ -258,7 +260,7 @@ void main() {
         'segundo_apellido': 'C',
         'carnet_identidad': '123',
         'nombre_usuario': 'OLD',
-      }),
+      })),
       {'carnet_identidad': '456', 'nombre_usuario': 'NEW'},
     );
     final patch = requests.singleWhere((r) => r.method == 'PATCH');
@@ -269,7 +271,7 @@ void main() {
     expect(client.authStore.record?.getStringValue('nombre_usuario'), 'NEW');
     await expectLater(
       service.saveIdentity(
-        RecordModel({
+        User.fromRecord(RecordModel({
           'id': 'other',
           'rol': 'regular',
           'primer_nombre': 'A',
@@ -277,10 +279,10 @@ void main() {
           'segundo_apellido': 'C',
           'carnet_identidad': '123',
           'nombre_usuario': 'OLD',
-        }),
+        })),
         {'nombre_usuario': 'NEW'},
       ),
-      throwsStateError,
+      throwsA(isA<ForbiddenError>()),
     );
     expect(requests.where((r) => r.method == 'PATCH'), hasLength(1));
   });
@@ -338,7 +340,7 @@ void main() {
     );
     pb.authStore.save(token, RecordModel({'id': 'self', 'rol': 'admin'}));
     final service = UserService(pb);
-    final original = RecordModel({
+    final original = User.fromRecord(RecordModel({
       'id': 'other',
       'rol': 'regular',
       'primer_nombre': 'A',
@@ -346,12 +348,12 @@ void main() {
       'segundo_apellido': 'C',
       'nombre_usuario': 'OLD',
       'carnet_identidad': '123',
-    });
+    }));
     await expectLater(
       service.saveIdentity(original, {
         'nombre_usuario': 'NEW',
       }, principalRole: 'admin'),
-      throwsStateError,
+      throwsA(isA<ValidationError>()),
     );
     expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
     await service.saveIdentity(original, {
@@ -364,7 +366,13 @@ void main() {
     collision = true;
     await expectLater(
       service.saveIdentity(original, {'nombre_usuario': 'NEW'}),
-      throwsA(isA<ClientException>()),
+      throwsA(
+        isA<ValidationError>().having(
+          (e) => e.fields,
+          'fields',
+          {'nombre_usuario': 'validation_not_unique'},
+        ),
+      ),
     );
     expect(requests.where((r) => r.method == 'POST'), isEmpty);
   });
@@ -428,7 +436,9 @@ void main() {
       } else {
         await expectLater(
           action,
-          mode == 'denied' ? throwsA(isA<ClientException>()) : throwsStateError,
+          mode == 'denied' || mode == 'revoked'
+              ? throwsA(isA<ForbiddenError>())
+              : throwsA(isA<StaleError>()),
         );
       }
       expect(
@@ -479,23 +489,32 @@ void main() {
       );
       pb.authStore.save(token, RecordModel({'id': 'self', 'rol': 'admin'}));
       final c = createUsersController(UserService(pb));
-      c.selected = RecordModel({'id': 'other'});
-      c.membership = RecordModel({
+      c.selected = User.fromRecord(RecordModel({'id': 'other'}));
+      c.membership = Membership.fromRecord(RecordModel({
         'id': 'specific',
         'usuario': 'other',
         'proyecto': 'p1',
-      });
+      }));
       expect(await c.unassignMembership(), !ambiguous);
       expect(requests.where((r) => r.method == 'DELETE'), hasLength(1));
       expect(requests.where((r) => r.method == 'POST'), isEmpty);
       if (ambiguous) {
         expect(await c.unassignMembership(), false);
         expect(requests.where((r) => r.method == 'DELETE'), hasLength(1));
-        expect(c.error, contains('sin verificar'));
+        expect(
+          c.feedback[UsersSurface.account]?.text,
+          contains('sin verificar'),
+        );
+        expect(
+          c.feedback[UsersSurface.account]?.kind,
+          FeedbackKind.uncertain,
+        );
       } else {
         expect(c.membership, isNull);
-        expect(c.memberships.single.getStringValue('proyecto'), 'p2');
-        expect(c.message, contains('desasignado'));
+        expect(c.memberships.single.projectId, 'p2');
+        // The panel closes on success: floating notice only, no inline copy.
+        expect(c.feedback[UsersSurface.account], isNull);
+        expect(noticeFor(c)?.text, contains('desasignado'));
       }
       disposeController(c);
     }

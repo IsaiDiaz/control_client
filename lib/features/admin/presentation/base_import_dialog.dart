@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_theme.dart';
+
 class BaseImportDialog extends StatelessWidget {
   const BaseImportDialog({
     super.key,
@@ -44,9 +46,7 @@ class BaseImportDialog extends StatelessWidget {
     ),
     actions: [
       TextButton(
-        style: TextButton.styleFrom(
-          foregroundColor: Theme.of(context).colorScheme.error,
-        ),
+        style: ActionStyles.cancel,
         onPressed: () => Navigator.pop(context),
         child: const Text('Cerrar'),
       ),

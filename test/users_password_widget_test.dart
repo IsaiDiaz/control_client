@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:control_client/core/app_providers.dart';
+import 'package:control_client/core/feedback.dart';
+import 'package:control_client/core/notices.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/account/application/account_controller.dart';
@@ -12,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pocketbase/pocketbase.dart';
+
+import 'support/provider_harness.dart';
 
 void main() {
   testWidgets(
@@ -124,4 +128,173 @@ void main() {
       expect(find.text('Cambiar mi contraseña'), findsNothing);
     },
   );
+
+  testWidgets(
+    'other account password: failure stays in Credenciales, success closes it',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final writes = <http.Request>[];
+      var deny = true;
+      final self = {'id': 'self', 'nombre_usuario': 'SELF', 'rol': 'admin'};
+      final other = {
+        'id': 'other',
+        'nombre_usuario': 'OTHER',
+        'rol': 'regular',
+        'carnet_identidad': '12345678',
+      };
+      final roles = [
+        {'id': 'admin', 'nombre_rol': 'ADMINISTRADOR'},
+        {'id': 'regular', 'nombre_rol': 'LAPTOP'},
+      ];
+      final client = PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient((request) async {
+          final path = request.url.path;
+          if (request.method == 'PATCH') {
+            writes.add(request);
+            return deny
+                ? http.Response('{"message":"denied"}', 403)
+                : http.Response(jsonEncode(other), 200);
+          }
+          for (final record in [self, other, ...roles]) {
+            if (path.endsWith('/records/${record['id']}')) {
+              return http.Response(jsonEncode(record), 200);
+            }
+          }
+          final items = path.endsWith('/usuario/records')
+              ? [self, other]
+              : path.endsWith('/rol/records')
+              ? roles
+              : <Map<String, dynamic>>[];
+          return http.Response(
+            jsonEncode({
+              'items': items,
+              'page': 1,
+              'perPage': 50,
+              'totalItems': items.length,
+              'totalPages': 1,
+            }),
+            200,
+          );
+        }),
+      );
+      client.authStore.save('token', RecordModel(self));
+      final session = SessionKey(user: 'self', admittedAdmin: true);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentSessionProvider.overrideWithValue(session),
+            userServiceProvider(session).overrideWithValue(UserService(client)),
+            accountServiceProvider(session).overrideWithValue(
+              AccountService(client),
+            ),
+          ],
+          child: MaterialApp(
+            home: UsersPage(session: session, rememberUsername: (_) async {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('account-other')));
+      await tester.tap(find.byKey(const ValueKey('account-other')));
+      await tester.pumpAndSettle();
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(UsersPage)),
+      );
+      await tester.tap(find.text('Credenciales'));
+      await tester.pumpAndSettle();
+      // Empty fields: each one says what is missing, nothing is sent.
+      await tester.tap(find.text('Guardar').last);
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+      expect(find.text('Campo requerido.'), findsNWidgets(2));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nueva contraseña'),
+        'short',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Entre 6 y 71 caracteres.'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nueva contraseña'),
+        'longEnough123',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Confirmar contraseña'),
+        'different123',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
+      await tester.tap(find.text('Guardar').last);
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+      expect(scope.read(usersProvider(session)).feedback, isEmpty);
+      // A server rejection: a band in Credenciales only.
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Confirmar contraseña'),
+        'longEnough123',
+      );
+      await tester.tap(find.text('Guardar').last);
+      await tester.pumpAndSettle();
+      expect(writes, hasLength(1));
+      const failure =
+          'No se guardó el cambio. Tu acceso no está verificado o no tienes permiso.';
+      // Only the Credenciales surface shows it: one band, inside that dialog.
+      expect(
+        scope.read(usersProvider(session)).feedback.keys,
+        [UsersSurface.credentials],
+      );
+      expect(find.text(failure), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.ancestor(
+            of: find.widgetWithText(TextField, 'Nueva contraseña'),
+            matching: find.byType(AlertDialog),
+          ),
+          matching: find.text(failure),
+        ),
+        findsOneWidget,
+      );
+      deny = false;
+      await tester.tap(find.text('Guardar').last);
+      await tester.pumpAndSettle();
+      expect(writes, hasLength(2));
+      expect(find.widgetWithText(TextField, 'Nueva contraseña'), findsNothing);
+      expect(find.text(failure), findsNothing);
+      expect(scope.read(noticeProvider)?.text, 'Contraseña cambiada.');
+      expect(scope.read(usersProvider(session)).feedback, isEmpty);
+    },
+  );
+
+  test('a Credenciales band does not follow to another person', () async {
+    final service = UserService(
+      PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient((request) async {
+          if (request.method == 'PATCH') return http.Response('{}', 500);
+          if (request.url.path.contains('/usuario/records/')) {
+            return http.Response('{"id":"b","rol":""}', 200);
+          }
+          return http.Response(
+            '{"items":[],"page":1,"perPage":500,"totalPages":1,"totalItems":0}',
+            200,
+          );
+        }),
+      ),
+    );
+    final c = createUsersController(service);
+    final a = User.fromRecord(RecordModel({'id': 'a', 'rol': ''}));
+    c.selected = a;
+    expect(await c.changePassword(a, 'longEnough123', 'longEnough123'), false);
+    expect(c.feedback[UsersSurface.credentials]?.kind, FeedbackKind.uncertain);
+    // The same person: the warning stays (an uncertain band is not dismissed).
+    c.dismissFeedback(UsersSurface.credentials);
+    expect(c.feedback[UsersSurface.credentials], isNotNull);
+    // Another person: it goes.
+    await c.select(User.fromRecord(RecordModel({'id': 'b', 'rol': ''})));
+    expect(c.feedback[UsersSurface.credentials], isNull);
+    disposeController(c);
+  });
 }

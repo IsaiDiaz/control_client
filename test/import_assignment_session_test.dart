@@ -46,7 +46,7 @@ void main() {
         return TextButton(
           onPressed: () {
             container.read(usersProvider(session).notifier).projects = [
-              RecordModel({'id': 'p', 'nombre_proyecto': 'Proyecto'}),
+              Project.fromRecord(RecordModel({'id': 'p', 'nombre_proyecto': 'Proyecto'})),
             ];
             showDialog<void>(context: context, builder: (_) => ImportResultDialog(
               session: session, result: result, names: const {},

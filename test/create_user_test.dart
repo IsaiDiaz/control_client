@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:control_client/core/feedback.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,7 +133,7 @@ void main() {
           password: '12345',
           passwordConfirm: '12345',
         ),
-        throwsFormatException,
+        throwsA(isA<ValidationError>()),
       );
       expect(posts, 1);
     },
@@ -175,10 +176,22 @@ void main() {
 
       await expectLater(
         create({...names, 'primer_apellido': ''}, '12345678', '12345678'),
-        throwsFormatException,
+        throwsA(isA<ValidationError>()),
       );
-      await expectLater(create(names, 'short', 'short'), throwsFormatException);
-      await expectLater(create(names, 'short', 'manualpass'), throwsStateError);
+      await expectLater(
+        create(names, 'short', 'short'),
+        throwsA(isA<ValidationError>()),
+      );
+      await expectLater(
+        create(names, 'short', 'manualpass'),
+        throwsA(
+          isA<ValidationError>().having(
+            (e) => e.message,
+            'message',
+            'Rol principal no permitido.',
+          ),
+        ),
+      );
       expect(posts, 0);
     },
   );
@@ -205,25 +218,28 @@ void main() {
       );
       final c = createUsersController(UserService(client));
       expect(
-        await c.createGlobal(
+        (await c.createGlobal(
           names: names,
           ci: '12345678',
           role: 'role',
           password: '12345678',
           passwordConfirm: '12345678',
-        ),
-        false,
+        )).$1,
+        isNull,
       );
-      expect(c.error, contains('Resultado sin verificar'));
       expect(
-        await c.createGlobal(
+        c.feedback[UsersSurface.create],
+        const AppFeedback.uncertain(creationUnverifiedMessage),
+      );
+      expect(
+        (await c.createGlobal(
           names: names,
           ci: '12345678',
           role: 'role',
           password: '12345678',
           passwordConfirm: '12345678',
-        ),
-        false,
+        )).$1,
+        isNull,
       );
       expect(posts, 1);
       disposeController(c);
@@ -250,17 +266,18 @@ void main() {
     );
     final c = createUsersController(UserService(client));
     expect(
-      await c.createGlobal(
+      (await c.createGlobal(
         names: names,
         ci: '12345678',
         role: 'role',
         password: '12345678',
         passwordConfirm: '12345678',
-      ),
-      true,
+      )).$1,
+      isNotNull,
     );
-    expect(c.message, contains('Cuenta creada; no se pudo actualizar'));
-    expect(c.error, isNull);
+    // The account exists; the stale list blocks a repeat of the same CI.
+    expect(c.listError, isNotNull);
+    expect(c.feedback[UsersSurface.create], isNull);
     expect(posts, 1);
     disposeController(c);
   });
@@ -296,28 +313,30 @@ void main() {
     );
     final c = createUsersController(UserService(client));
     expect(
-      await c.createGlobal(
+      (await c.createGlobal(
         names: names,
         ci: '12345678',
         role: 'role',
         password: '12345678',
         passwordConfirm: '12345678',
-      ),
-      false,
+      )).$1,
+      isNull,
     );
     expect(c.creationUnverified, true);
-    expect(await c.checkCreation(), CreationCheck.detected);
+    final (check, found) = await c.checkCreation();
+    expect(check, CreationCheck.detected);
+    expect(found?.id, 'new');
     expect(c.creationUnverified, false);
-    expect(c.message, contains('Cuenta detectada'));
+    expect(c.feedback[UsersSurface.create], isNull);
     expect(
-      await c.createGlobal(
+      (await c.createGlobal(
         names: names,
         ci: '12345678',
         role: 'role',
         password: '12345678',
         passwordConfirm: '12345678',
-      ),
-      false,
+      )).$1,
+      isNull,
     );
     expect(posts, 1);
     disposeController(c);
@@ -345,39 +364,40 @@ void main() {
     );
     final c = createUsersController(UserService(client));
     expect(
-      await c.createGlobal(
+      (await c.createGlobal(
         names: names,
         ci: '12345678',
         role: 'role',
         password: '12345678',
         passwordConfirm: '12345678',
-      ),
-      false,
+      )).$1,
+      isNull,
     );
-    expect(await c.checkCreation(), CreationCheck.uncertain);
+    expect((await c.checkCreation()).$1, CreationCheck.uncertain);
+    expect(c.feedback[UsersSurface.create]?.kind, FeedbackKind.uncertain);
     expect(c.creationUnverified, true);
     c.startDifferentCreation();
     expect(c.creationUnverified, false);
     expect(
-      await c.createGlobal(
+      (await c.createGlobal(
         names: names,
         ci: '12345678',
         role: 'role',
         password: '12345678',
         passwordConfirm: '12345678',
-      ),
-      false,
+      )).$1,
+      isNull,
     );
     expect(posts, 1);
     expect(
-      await c.createGlobal(
+      (await c.createGlobal(
         names: names,
         ci: '87654321',
         role: 'role',
         password: '87654321',
         passwordConfirm: '87654321',
-      ),
-      true,
+      )).$1,
+      isNotNull,
     );
     expect(posts, 2);
     disposeController(c);

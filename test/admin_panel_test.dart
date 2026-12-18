@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:control_client/app.dart';
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/core/theme/app_theme.dart';
+import 'package:control_client/shared/widgets/feedback_band.dart';
 import 'package:control_client/shared/widgets/mosaic_loader.dart';
 
 import 'support/provider_harness.dart';
@@ -146,12 +147,12 @@ void main() {
     expect(action, findsNothing);
   });
 
-  testWidgets('project notices fade and move the panel through expiry', (
+  testWidgets('project bands stay, then fade and move the panel when cleared', (
     tester,
   ) async {
     final controller = await pumpProjects(tester);
     double top() => tester.getTopLeft(find.text('Recargar')).dy;
-    const message = 'BASE cargada.';
+    const message = 'No se guardó el proyecto.';
     double opacity() => tester
         .widget<FadeTransition>(
           find
@@ -164,7 +165,7 @@ void main() {
         .opacity
         .value;
     final initial = top();
-    controller.message = message;
+    controller.report(const AppFeedback.error(message));
     await tester.pump();
     expect(top(), initial);
     await tester.pump(const Duration(milliseconds: 100));
@@ -173,32 +174,36 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     final visible = top();
     expect(entering, inExclusiveRange(initial, visible));
-    expect(visible - initial, tester.getSize(find.text(message)).height + 32);
-    await tester.pump(const Duration(milliseconds: 3699));
-    expect(controller.message, message);
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(controller.message, isNull);
+    expect(visible - initial, tester.getSize(find.byType(FeedbackBand)).height);
+    // No expiry: the band lives until the next action or its X clears it.
+    await tester.pump(const Duration(seconds: 10));
+    expect(controller.feedback, const AppFeedback.error(message));
+    expect(top(), visible);
+    await tester.tap(find.byTooltip('Cerrar aviso'));
+    await tester.pump();
     expect(top(), visible);
     await tester.pump(const Duration(milliseconds: 100));
     expect(opacity(), closeTo(.5, .01));
     expect(top(), inExclusiveRange(initial, visible));
-    expect(find.bySemanticsLabel(message), findsNothing);
+    expect(find.bySemanticsLabel(RegExp(message)), findsNothing);
     await tester.pump(const Duration(milliseconds: 100));
     expect(top(), inExclusiveRange(initial, visible));
     await tester.pump(const Duration(milliseconds: 100));
     expect(top(), initial);
     expect(find.text(message), findsNothing);
 
-    controller.error = 'Primer error';
+    controller.report(const AppFeedback.error('Primer error'));
     await tester.pumpAndSettle();
-    controller.error = 'Otro error';
+    controller.report(const AppFeedback.error('Otro error'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.bySemanticsLabel('Primer error'), findsNothing);
-    expect(find.bySemanticsLabel('Otro error'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Primer error')), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Otro error')), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('Primer error'), findsNothing);
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.text('Otro error'), findsOneWidget);
+    controller.dismissFeedback();
     await tester.pumpAndSettle();
     expect(top(), initial);
   });
@@ -242,13 +247,16 @@ void main() {
           ),
         );
         final initial = tester.getTopLeft(find.text('Recargar'));
-        controller.error = 'Error';
+        controller.report(const AppFeedback.error('Error'));
         await tester.pump();
         expect(
           tester.getTopLeft(find.text('Recargar')).dy - initial.dy,
-          tester.getSize(find.text('Error')).height + 32,
+          tester.getSize(find.byType(FeedbackBand)).height,
         );
-        await tester.pump(const Duration(seconds: 4));
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.text('Error'), findsOneWidget);
+        controller.dismissFeedback();
+        await tester.pump();
         expect(find.text('Error'), findsNothing);
         expect(tester.getTopLeft(find.text('Recargar')), initial);
       },
@@ -466,10 +474,12 @@ void main() {
     expect(find.text('Fila 4: Ya tiene recinto.'), findsOneWidget);
     await tester.tap(find.text('Cerrar'));
     await tester.pumpAndSettle();
+    // The result dialog is the only sink: no inline copy after closing it.
     expect(
       find.text('Completar recintos: Completadas: 2. Omitidas: 1.'),
-      findsOneWidget,
+      findsNothing,
     );
+    expect(find.textContaining('Completadas'), findsNothing);
     expect(tester.widget<ListTile>(other).enabled, isTrue);
     await tester.tap(action);
     await tester.pumpAndSettle();
@@ -537,7 +547,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
     expect(writes, 1);
     expect(reads, 2);
-    expect(find.text('Proyecto guardado.'), findsOneWidget);
+    expect(lastNotice(tester)?.text, 'Proyecto guardado.');
     expect(tester.takeException(), isNull);
   });
 
@@ -584,8 +594,13 @@ void main() {
     await controller.save();
     expect(writes, 1);
     expect(controller.selectedId, 'saved');
-    expect(controller.error, isNull);
-    expect(controller.message, 'Guardado; no se pudo actualizar la lista');
+    expect(noticeFor(controller)?.text, 'Proyecto guardado.');
+    expect(
+      controller.feedback,
+      const AppFeedback.uncertain(
+        'Proyecto guardado, pero no se pudo actualizar la lista. Pulsa Recargar.',
+      ),
+    );
     expect(controller.name, 'Conservar');
     expect(controller.busy, false);
     disposeController(controller);
@@ -605,7 +620,9 @@ void main() {
     await controller.save();
     expect(writes, 1);
     expect(controller.name, 'Borrador');
-    expect(controller.error, contains('Tus cambios se conservan'));
+    expect(controller.feedback?.kind, FeedbackKind.error);
+    expect(controller.feedback?.text, startsWith('No se guardó el proyecto.'));
+    expect(controller.feedback?.text, contains('Tus cambios se conservan'));
     expect(controller.busy, false);
     disposeController(controller);
   });
@@ -642,7 +659,7 @@ void main() {
         );
       }
       fail = true;
-      await expectLater(service.list(), throwsA(isA<ClientException>()));
+      await expectLater(service.list(), throwsA(isA<ForbiddenError>()));
       for (final id in <String?>[null, 'technical-id']) {
         await expectLater(
           service.save(
@@ -652,7 +669,7 @@ void main() {
             printers: '0',
             laptops: '0',
           ),
-          throwsA(isA<ClientException>()),
+          throwsA(isA<ForbiddenError>()),
         );
       }
       expect(logs, [
@@ -723,7 +740,7 @@ void main() {
             laptops: '0',
           ),
         ),
-        throwsFormatException,
+        throwsA(isA<ValidationError>()),
       );
     }
     for (final value in ['0', '101', '1000']) {
@@ -740,7 +757,7 @@ void main() {
             laptops: '0',
           ),
         ),
-        throwsFormatException,
+        throwsA(isA<ValidationError>()),
       );
     }
     for (final name in ['', 'a' * 101]) {
@@ -753,7 +770,7 @@ void main() {
             laptops: '0',
           ),
         ),
-        throwsFormatException,
+        throwsA(isA<ValidationError>()),
       );
     }
     expect(requests, 0);
@@ -798,7 +815,16 @@ void main() {
       'cantidad_laptops': 200,
       'color_pagina_preguntas': 'ROSADO',
     });
-    expect(controller.projects.firstWhere((p) => p.id == 'first').data, first);
+    final listed = controller.projects.firstWhere((p) => p.id == 'first');
+    expect(
+      (listed.name, listed.printers, listed.laptops, listed.color),
+      (
+        first['nombre_proyecto'],
+        first['cantidad_impresora'],
+        first['cantidad_laptops'],
+        first['color_pagina_preguntas'],
+      ),
+    );
     controller.select(null);
     controller.name = 'Nuevo';
     await controller.save();
@@ -845,7 +871,13 @@ void main() {
         controller.printers = '12';
         fail = true;
         await controller.save();
-        expect(controller.error, contains('Tus cambios se conservan'));
+        expect(
+          controller.feedback?.kind,
+          status == 0 || status == 500
+              ? FeedbackKind.uncertain
+              : FeedbackKind.error,
+        );
+        expect(controller.feedback?.text, contains('Tus cambios se conservan'));
         expect(controller.selectedId, 'one');
         expect(controller.name, 'Borrador');
         expect(controller.color, 'CELESTE');
@@ -853,11 +885,11 @@ void main() {
         await controller.reload();
         expect(controller.projects.single.id, 'one');
         expect(controller.name, 'Borrador');
-        expect(controller.error, contains('cargar'));
+        expect(controller.feedback?.text, contains('cargar'));
         fail = false;
         await controller.save();
-        expect(controller.error, isNull);
-        expect(controller.message, 'Proyecto guardado.');
+        expect(controller.feedback, isNull);
+        expect(noticeFor(controller)?.text, 'Proyecto guardado.');
         disposeController(controller);
       }
     },
@@ -882,7 +914,7 @@ void main() {
       controller.name = 'Nuevo';
       final saving = controller.save();
       await controller.save();
-      controller.select(RecordModel(project('other', 'Otro')));
+      controller.select(Project.fromRecord(RecordModel(project('other', 'Otro'))));
       await controller.reload();
       expect(controller.selectedId, isNull);
       pending.complete(json(project('created', 'Nuevo')));
@@ -930,7 +962,7 @@ void main() {
       await tester.ensureVisible(find.text('Guardar proyecto'));
       await tester.tap(find.text('Guardar proyecto'));
       await tester.pumpAndSettle();
-      expect(find.text('Proyecto guardado.'), findsOneWidget);
+      expect(lastNotice(tester)?.text, 'Proyecto guardado.');
       expect(find.text('Editar proyecto'), findsOneWidget);
       fail = true;
       await tester.enterText(find.byType(TextFormField).first, 'Conservar');
@@ -1022,12 +1054,20 @@ void main() {
         await tester.tap(projectsTile);
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Cerrar sesión'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Cerrar sesión'),
+        );
       } else {
         expect(find.byType(AdminPage), findsNothing);
         expect(find.byType(SessionPage), findsOneWidget);
         expect(find.byType(Drawer), findsNothing);
         expect(find.textContaining('Solo perfil personal'), findsOneWidget);
         await tester.tap(find.byTooltip('Cerrar sesión'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Cerrar sesión'),
+        );
       }
       await tester.pumpAndSettle();
       expect(pb.authStore.record, isNull);
@@ -1189,18 +1229,72 @@ void main() {
       find.textContaining('Se conservarán el proyecto y su configuración'),
       findsOneWidget,
     );
+    FilledButton resetButton() => tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Reiniciar'),
+    );
+    expect(resetButton().onPressed, isNull);
     await tester.enterText(find.byType(TextField).last, 'proyecto de prueba');
-    await tester.tap(find.text('Reiniciar').last);
+    await tester.pump();
+    // A mismatch keeps the dialog open with a disabled button and says why.
+    expect(resetButton().onPressed, isNull);
+    expect(find.text('El nombre no coincide.'), findsOneWidget);
+    await tester.tap(find.text('Reiniciar').last, warnIfMissed: false);
     await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
     expect(resetRequests, 0);
+    await tester.tap(find.text('Cancelar').last);
+    await tester.pumpAndSettle();
 
+    // The name to type is the saved one, not the unsaved editor draft.
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Nombre del proyecto'),
+      'Borrador sin guardar',
+    );
     await tester.tap(find.text('Reiniciar proyecto'));
     await tester.pumpAndSettle();
+    expect(
+      find.textContaining('escribe exactamente: Proyecto de prueba'),
+      findsOneWidget,
+    );
     await tester.enterText(find.byType(TextField).last, 'Proyecto de prueba');
+    await tester.pump();
+    expect(find.text('El nombre no coincide.'), findsNothing);
     await tester.tap(find.text('Reiniciar').last);
     await tester.pumpAndSettle();
     expect(resetRequests, 1);
-    expect(find.text('El proyecto se reinició.'), findsOneWidget);
+    expect(lastNotice(tester)?.text, 'El proyecto se reinició.');
     expect(tester.takeException(), isNull);
+  });
+
+  test('a rejected reset is not applied; a dropped one is uncertain', () async {
+    for (final (status, kind) in [
+      (400, FeedbackKind.error),
+      (0, FeedbackKind.uncertain),
+    ]) {
+      final controller = createAdminController(
+        ProjectService(
+          client((request) async {
+            if (request.method == 'GET') {
+              return list([project('one', 'Proyecto')]);
+            }
+            if (status == 0) throw http.ClientException('offline');
+            return json({'message': 'sensitive'}, status);
+          }),
+        ),
+      );
+      await controller.reload();
+      controller.select(controller.projects.single);
+      await controller.resetProject(confirmation: 'Proyecto');
+      expect(controller.feedback?.kind, kind);
+      if (kind == FeedbackKind.error) {
+        expect(controller.feedback?.text, startsWith('No se reinició el proyecto.'));
+        expect(controller.feedback?.text, isNot(contains('No lo repitas')));
+      } else {
+        expect(controller.feedback?.text, contains('No lo repitas'));
+      }
+      expect(controller.feedback?.text, isNot(contains('sensitive')));
+      expect(noticeFor(controller), isNull);
+      disposeController(controller);
+    }
   });
 }

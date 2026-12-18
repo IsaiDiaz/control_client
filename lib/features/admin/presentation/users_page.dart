@@ -1,13 +1,15 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:pocketbase/pocketbase.dart';
 
+import '../../../core/theme/app_theme.dart';
 import 'workspace_header.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../../shared/widgets/account_field_grid.dart';
 import '../../../core/app_providers.dart';
+import '../../../core/notices.dart';
+import '../../../shared/widgets/feedback_band.dart';
 import '../../account/application/account_controller.dart';
 import '../../account/presentation/own_password_dialog.dart';
 
@@ -19,7 +21,6 @@ import '../data/users_export_service.dart';
 import '../data/users_import_service.dart';
 import '../../../core/app_platform.dart';
 import 'users_directory.dart';
-import 'inline_notice.dart';
 import 'user_memberships_summary.dart';
 import 'users_summary.dart';
 import 'create_user_dialog.dart';
@@ -123,8 +124,18 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                       const SizedBox(height: 12),
                       UsersSummary(state: state),
                       const SizedBox(height: 12),
-                      InlineNotice(state.error, error: true),
-                      InlineNotice(state.message),
+                      FeedbackBand(
+                        state.listError == null
+                            ? null
+                            : AppFeedback.error(state.listError!),
+                        padding: 6,
+                      ),
+                      FeedbackBand(
+                        state.feedback[UsersSurface.directory],
+                        onDismiss: () =>
+                            controller.dismissFeedback(UsersSurface.directory),
+                        padding: 6,
+                      ),
                       const SizedBox(height: 12),
                       SizedBox(
                         height: height,
@@ -186,13 +197,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 ),
                 actions: [
                   TextButton(
+                    style: ActionStyles.cancel,
                     onPressed: () => Navigator.pop(context),
-                    child: Text(
-                      'Cerrar',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
+                    child: const Text('Cerrar'),
                   ),
                 ],
               );
@@ -202,10 +209,12 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       );
     } finally {
       _accountOpen = false;
+      // Results shown in the panel belong to it; do not leave them behind.
+      if (mounted) controller.dismissFeedback(UsersSurface.account);
     }
   }
 
-  Future<void> _selectUser(RecordModel user) async {
+  Future<void> _selectUser(User user) async {
     if (controller.busy) return;
     if (controller.selected?.id == user.id) return;
     if (!_canAct) return;
@@ -213,7 +222,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     await controller.select(user);
   }
 
-  Future<void> _openUser(RecordModel user) async {
+  Future<void> _openUser(User user) async {
     if (_accountOpen || controller.busy) return;
     if (controller.selected?.id != user.id) await _selectUser(user);
     if (mounted && controller.selected?.id == user.id) await _openAccount();
@@ -260,11 +269,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       ),
       actions: [
         TextButton(
+          style: ActionStyles.cancel,
           onPressed: () => Navigator.pop(context, false),
-          child: Text(
-            'Cerrar',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
+          child: const Text('Cerrar'),
         ),
         if (retryable)
           FilledButton(
@@ -294,10 +301,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo abrir el selector de archivos.'),
-          ),
+        controller.report(
+          const AppFeedback.error('No se pudo abrir el selector de archivos.'),
         );
       }
       return;
@@ -305,10 +310,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     if (picked == null || !mounted) return;
     if (await picked.length() > maxImportBytes) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('El archivo supera el límite de 100 MB.'),
-          ),
+        controller.report(
+          const AppFeedback.error('El archivo supera el límite de 100 MB.'),
         );
       }
       return;
@@ -352,8 +355,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         await controller.load();
         if (!mounted) return;
         final names = {
-          for (final user in controller.census)
-            user.id: user.getStringValue('nombre_usuario'),
+          for (final user in controller.census) user.id: user.username,
         };
         await showDialog<void>(
           context: context,
@@ -397,10 +399,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 for (final p in state.projects)
                   DropdownMenuItem(
                     value: p.id,
-                    child: Text(
-                      p.getStringValue('nombre_proyecto'),
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: Text(p.name, overflow: TextOverflow.ellipsis),
                   ),
               ],
               onChanged: (value) => setDialogState(() => scope = value),
@@ -408,11 +407,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           ),
           actions: [
             TextButton(
+              style: ActionStyles.cancel,
               onPressed: () => Navigator.pop(context),
-              child: Text(
-                'Cancelar',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+              child: const Text('Cancelar'),
             ),
             FilledButton(
               style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
@@ -435,44 +432,20 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                 .export(projectId: chosen == allUsersFilter ? null : chosen),
       );
       if (mounted && saved == true) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            elevation: 0,
-            shape: Theme.of(context).cardTheme.shape,
-            scrollable: true,
-            title: const Text('Exportar Excel'),
-            content: const Text('Lista exportada con éxito.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(
-                  'Cerrar',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            ],
-          ),
-        );
+        ref.read(noticeProvider.notifier).success('Lista exportada.');
       }
     } on UsersExportSaveException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
-      }
+      if (mounted) controller.report(AppFeedback.error(error.message));
     } on UsersExcelException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(exportErrorMessage(error))));
+        controller.report(AppFeedback.error(exportErrorMessage(error)));
       }
-    } catch (_) {
+    } catch (e) {
+      // An export never changes data: any failure is "not exported".
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No se pudo exportar la lista. Revisa la conexión e inténtalo de nuevo.',
-            ),
+        controller.report(
+          AppFeedback.error(
+            e is AppError ? 'No se exportó la lista. ${appErrorReason(e)}' : 'No se pudo exportar la lista. Revisa la conexión e inténtalo de nuevo.',
           ),
         );
       }
@@ -522,12 +495,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                     size: 18,
                   ),
                 if (p.id == state.projectFilter) const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    p.getStringValue('nombre_proyecto'),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+                Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis)),
               ],
             ),
           ),
@@ -546,16 +514,19 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       ),
       onPressed: state.busy || !state.catalogsReady || !_canAct
           ? null
-          : () => showDialog<void>(
-              context: context,
-              builder: (_) => UncontrolledProviderScope(
-                container: ProviderScope.containerOf(context),
-                child: CreateUserDialog(
-                  session: widget.session,
-                  canAct: () => _canAct,
+          : () {
+              controller.dismissFeedback(UsersSurface.create);
+              showDialog<void>(
+                context: context,
+                builder: (_) => UncontrolledProviderScope(
+                  container: ProviderScope.containerOf(context),
+                  child: CreateUserDialog(
+                    session: widget.session,
+                    canAct: () => _canAct,
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
       icon: const Icon(Icons.person_add_alt_1_outlined),
       label: const Text('Crear usuario'),
     );
@@ -597,7 +568,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         IconButton(
           tooltip: 'Recargar',
           constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-          onPressed: state.busy ? null : controller.initialize,
+          onPressed: state.busy ? null : controller.reload,
           icon: const Icon(Icons.refresh),
         ),
       ],
@@ -671,7 +642,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             color: value == false
                 ? colors.error
                 : value == true
-                ? const Color(0xFF16522F)
+                ? FeedbackColors.success
                 : colors.onSurface,
             fontWeight: FontWeight.bold,
           ),
@@ -695,7 +666,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       state(
         'Disponible',
         c.disponible,
-        c.membership?.data['disponible'],
+        c.membership?.available,
         'LIBRE',
         'OCUPADO',
         (v) => c.setMembershipState(disponible: v),
@@ -716,12 +687,14 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InlineNotice(c.error, error: true),
-        InlineNotice(c.message),
+        FeedbackBand(
+          c.feedback[UsersSurface.account],
+          onDismiss: () => c.dismissFeedback(UsersSurface.account),
+        ),
         _section('Datos personales'),
         if (!c.editable || c.own)
           Text(
-            'Rol principal: ${c.roles.where((r) => r.id == user.getStringValue('rol')).map((r) => r.getStringValue('nombre_rol')).where((name) => name.isNotEmpty).firstOrNull ?? 'No disponible'}',
+            'Rol principal: ${c.roles.where((r) => r.id == user.roleId).map((r) => r.name).where((name) => name.isNotEmpty).firstOrNull ?? 'No disponible'}',
           ),
         if (c.editable && !c.own)
           DropdownButtonFormField<String>(
@@ -730,15 +703,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Rol principal'),
             items: [
-              for (final r in c.roles.where(
-                (r) => r.getStringValue('nombre_rol') != 'ADMINISTRADOR',
-              ))
+              for (final r in c.roles.where((r) => r.name != 'ADMINISTRADOR'))
                 DropdownMenuItem(
                   value: r.id,
-                  child: Text(
-                    r.getStringValue('nombre_rol'),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  child: Text(r.name, overflow: TextOverflow.ellipsis),
                 ),
             ],
             onChanged: c.busy
@@ -756,24 +724,27 @@ class _UsersPageState extends ConsumerState<UsersPage> {
           children: [
             OutlinedButton.icon(
               onPressed: c.editable && !c.busy && _canAct
-                  ? () => showDialog<void>(
-                      context: context,
-                      builder: (_) => UncontrolledProviderScope(
-                        container: ProviderScope.containerOf(context),
-                        child: c.own
-                            ? OwnPasswordDialog(
-                                controller: ref.read(
-                                  accountProvider(widget.session),
+                  ? () {
+                      c.dismissFeedback(UsersSurface.credentials);
+                      showDialog<void>(
+                        context: context,
+                        builder: (_) => UncontrolledProviderScope(
+                          container: ProviderScope.containerOf(context),
+                          child: c.own
+                              ? OwnPasswordDialog(
+                                  controller: ref.read(
+                                    accountProvider(widget.session),
+                                  ),
+                                  onChanged: () => widget.onLogout?.call(),
+                                )
+                              : _PasswordDialog(
+                                  session: widget.session,
+                                  user: user,
+                                  canAct: () => _canAct,
                                 ),
-                                onChanged: () => widget.onLogout?.call(),
-                              )
-                            : _PasswordDialog(
-                                session: widget.session,
-                                user: user,
-                                canAct: () => _canAct,
-                              ),
-                      ),
-                    )
+                        ),
+                      );
+                    }
                   : null,
               icon: const Icon(Icons.key_outlined),
               label: const Text('Credenciales'),
@@ -817,7 +788,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                         'La identidad y, si corresponde, el rol principal cambiarán en todos los proyectos. Cambiar el CI no cambia la contraseña. ¿Guardar?',
                       ) &&
                       _canAct) {
-                    final previous = user.getStringValue('nombre_usuario');
+                    final previous = user.username;
                     if (c.own) {
                       try {
                         final saved = await ref
@@ -829,8 +800,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                                 'nombre_usuario',
                               ])
                                 field:
-                                    c.draft[field] ??
-                                    user.getStringValue(field),
+                                    c.draft[field] ?? user.accountValue(field),
                             });
                         c.acceptOwnIdentity(saved);
                       } catch (error) {
@@ -840,14 +810,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                     } else {
                       await c.saveIdentity();
                     }
-                    if (mounted &&
-                        c.error == null &&
-                        c.own &&
-                        c.selected?.getStringValue('nombre_usuario') !=
-                            previous) {
-                      await widget.rememberUsername(
-                        c.selected!.getStringValue('nombre_usuario'),
-                      );
+                    // Own identity: a failure returned above.
+                    if (mounted && c.own && c.selected?.username != previous) {
+                      await widget.rememberUsername(c.selected!.username);
                       widget.onLogout?.call();
                     }
                   }
@@ -869,10 +834,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
             for (final p in c.projects)
               DropdownMenuItem(
                 value: p.id,
-                child: Text(
-                  p.getStringValue('nombre_proyecto'),
-                  overflow: TextOverflow.ellipsis,
-                ),
+                child: Text(p.name, overflow: TextOverflow.ellipsis),
               ),
           ],
           onChanged: c.busy
@@ -920,9 +882,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
               ),
               if (c.role.isNotEmpty &&
                   !c.roles.any(
-                    (r) =>
-                        r.id == c.role &&
-                        r.getStringValue('nombre_rol') != 'ADMINISTRADOR',
+                    (r) => r.id == c.role && r.name != 'ADMINISTRADOR',
                   ))
                 DropdownMenuItem(
                   value: c.role,
@@ -931,15 +891,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                     'Elige el rol principal u otro rol disponible',
                   ),
                 ),
-              for (final r in c.roles.where(
-                (r) => r.getStringValue('nombre_rol') != 'ADMINISTRADOR',
-              ))
+              for (final r in c.roles.where((r) => r.name != 'ADMINISTRADOR'))
                 DropdownMenuItem(
                   value: r.id,
-                  child: Text(
-                    r.getStringValue('nombre_rol'),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  child: Text(r.name, overflow: TextOverflow.ellipsis),
                 ),
             ],
             onChanged: c.busy || c.own || !c.catalogsReady
@@ -956,11 +911,11 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                       final projectId = project!;
                       final projectName = c.projects
                           .firstWhere((p) => p.id == projectId)
-                          .getStringValue('nombre_proyecto');
+                          .name;
                       final name = fullName(user);
                       if (await confirm(
                             'Asignar usuario al proyecto',
-                            '¿Asignar $name (${user.getStringValue('nombre_usuario')}) a $projectName? La cuenta global no cambia.',
+                            '¿Asignar $name (${user.username}) a $projectName? La cuenta global no cambia.',
                           ) &&
                           _canAct) {
                         await c.assignMembership(projectId);
@@ -973,19 +928,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         if (c.membership != null) ...[
           const SizedBox(height: 24),
           OutlinedButton.icon(
-            style:
-                OutlinedButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.error,
-                ).copyWith(
-                  side: WidgetStateProperty.resolveWith(
-                    (states) => BorderSide(
-                      color: states.contains(WidgetState.disabled)
-                          ? Theme.of(context).colorScheme.onSurface
-                                .withValues(alpha: 0.12)
-                          : Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
+            style: ActionStyles.destructiveOutlined,
             onPressed: c.busy || c.own || !_canAct
                 ? null
                 : () async {
@@ -1049,11 +992,11 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                             width: 190,
                             child: Tooltip(
                               message: [
-                                permission.getStringValue('nombre_permiso'),
-                                permission.getStringValue('codigo_permiso'),
+                                permission.name,
+                                permission.code,
                               ].where((value) => value.isNotEmpty).join(' · '),
                               child: Text(
-                                permission.getStringValue('nombre_permiso'),
+                                permission.name,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -1159,7 +1102,7 @@ class _PasswordDialog extends ConsumerStatefulWidget {
     required this.canAct,
   });
   final SessionKey session;
-  final RecordModel user;
+  final User user;
   final bool Function() canAct;
 
   @override
@@ -1169,8 +1112,8 @@ class _PasswordDialog extends ConsumerStatefulWidget {
 class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
   final password = TextEditingController();
   final confirm = TextEditingController();
+  final form = GlobalKey<FormState>();
   bool saving = false;
-  String? error;
 
   @override
   void dispose() {
@@ -1183,7 +1126,11 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    Widget input(String label, TextEditingController field) => TextField(
+    Widget input(
+      String label,
+      TextEditingController field,
+      FormFieldValidator<String> validator,
+    ) => TextFormField(
       controller: field,
       obscureText: true,
       enableSuggestions: false,
@@ -1191,6 +1138,8 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       maxLength: maxPasswordLength,
       enabled: !saving,
       decoration: InputDecoration(labelText: label),
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      validator: validator,
     );
     return AlertDialog(
       backgroundColor: Theme.of(context).colorScheme.surface,
@@ -1200,45 +1149,41 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              input('Nueva contraseña', password),
-              const SizedBox(height: 16),
-              input('Confirmar contraseña', confirm),
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.error,
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                input('Nueva contraseña', password, validateNewPassword),
+                const SizedBox(height: 16),
+                input(
+                  'Confirmar contraseña',
+                  confirm,
+                  (value) => validatePasswordConfirm(value, password.text),
                 ),
-                onPressed: saving ? null : () => _submit(reset: true),
-                child: const Text('Restablecer al CI'),
-              ),
-              if (error != null)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
+                TextButton(
+                  style: ActionStyles.destructiveText,
+                  onPressed: saving ? null : () => _submit(reset: true),
+                  child: const Text('Restablecer al CI'),
                 ),
-            ],
+                FeedbackBand(
+                  ref
+                      .watch(usersProvider(widget.session))
+                      .feedback[UsersSurface.credentials],
+                  onDismiss: () => ref
+                      .read(usersProvider(widget.session).notifier)
+                      .dismissFeedback(UsersSurface.credentials),
+                ),
+              ],
+            ),
           ),
         ),
       ),
       actions: [
         TextButton(
+          style: ActionStyles.cancel,
           onPressed: saving ? null : () => Navigator.pop(context),
-          child: Text(
-            'Cancelar',
-            style: TextStyle(
-              color: saving
-                  ? Theme.of(context).colorScheme.onSurface
-                        .withValues(alpha: .38)
-                  : Theme.of(context).colorScheme.error,
-            ),
-          ),
+          child: const Text('Cancelar'),
         ),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
@@ -1251,25 +1196,22 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
 
   Future<void> _submit({required bool reset}) async {
     if (!widget.canAct()) return;
-    setState(() {
-      saving = true;
-      error = null;
-    });
+    // Restablecer al CI needs no input; a new password is checked per field.
+    if (!reset && !form.currentState!.validate()) return;
+    setState(() => saving = true);
     final controller = ref.read(usersProvider(widget.session).notifier);
-    if (reset) {
-      await controller.resetPassword(widget.user);
-    } else {
-      await controller.changePassword(widget.user, password.text, confirm.text);
-    }
+    final ok = reset
+        ? await controller.resetPassword(widget.user)
+        : await controller.changePassword(
+            widget.user,
+            password.text,
+            confirm.text,
+          );
     if (!mounted) return;
-    final state = ref.read(usersProvider(widget.session));
-    if (state.error != null || state.message == null) {
-      setState(() {
-        saving = false;
-        error = state.error ?? 'No se pudo confirmar el cambio.';
-      });
-      return;
+    if (ok) {
+      Navigator.pop(context);
+    } else {
+      setState(() => saving = false);
     }
-    Navigator.pop(context);
   }
 }

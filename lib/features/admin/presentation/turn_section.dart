@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/notices.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
+import '../../../shared/widgets/feedback_band.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../application/turn_controller.dart';
 import '../data/turn_service.dart';
-import 'inline_notice.dart';
 
 class TurnSection extends StatefulWidget {
   const TurnSection({
@@ -164,10 +165,10 @@ class _TurnSectionState extends State<TurnSection> {
               label: const Text('Generar bloques'),
             ),
             if (c.generating && !open) const Center(child: MosaicLoader()),
-            InlineNotice(
+            FeedbackBand(
               c.blockError,
               padding: 8,
-              error: c.blockError != TurnController.noNewBlocks,
+              onDismiss: () => setState(() => c.blockError = null),
             ),
           ],
         ],
@@ -176,7 +177,6 @@ class _TurnSectionState extends State<TurnSection> {
   }
 
   Widget _body(bool enabled) {
-    final theme = Theme.of(context);
     if (!open && (_reduced || c.saved == null && c.notice == null)) {
       return const SizedBox.shrink();
     }
@@ -187,19 +187,9 @@ class _TurnSectionState extends State<TurnSection> {
         children: [
           if (c.busy) const Center(child: MosaicLoader()),
           if (c.notice != null)
-            Semantics(
-              liveRegion: true,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  c.notice!,
-                  style: TextStyle(
-                    color: c.saved == null
-                        ? theme.colorScheme.error
-                        : theme.colorScheme.onSurface,
-                  ),
-                ),
-              ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: FeedbackBand(c.notice),
             ),
           if (c.saved case final saved?)
             if (saved.seats.isEmpty)
@@ -350,9 +340,8 @@ class _TurnSectionState extends State<TurnSection> {
                     c.cancel();
                     _update();
                   },
-            style: TextButton.styleFrom(
-              foregroundColor: error,
-              minimumSize: const Size(64, 48),
+            style: ActionStyles.cancel.copyWith(
+              minimumSize: const WidgetStatePropertyAll(Size(64, 48)),
             ),
             child: const Text('Cancelar'),
           ),

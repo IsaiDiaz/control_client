@@ -2,8 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import '../../../shared/account_fields.dart';
+import '../../../shared/data/app_errors.dart';
+import '../../../shared/data/models.dart';
 
 export '../../../shared/account_fields.dart';
+export '../../../shared/data/app_errors.dart';
+export '../../../shared/data/models.dart';
 
 class AccountService {
   AccountService(this.client, {this.canWrite});
@@ -13,7 +17,7 @@ class AccountService {
 
   void _requireAccess() {
     if (canWrite != null && !canWrite!()) {
-      throw StateError('Access unknown or revoked');
+      throw const ForbiddenError();
     }
   }
 
@@ -23,45 +27,45 @@ class AccountService {
       final result = await action();
       if (kDebugMode) debugPrint('[account] $operation success');
       return result;
-    } catch (error) {
+    } catch (error, stack) {
       if (kDebugMode) {
         debugPrint('[account] $operation error type=${error.runtimeType}');
       }
-      rethrow;
+      Error.throwWithStackTrace(toAppError(error), stack);
     }
   }
 
-  Future<RecordModel> saveIdentity(
-    RecordModel original,
+  Future<User> saveIdentity(
+    User original,
     Map<String, String> draft,
   ) => _run('Identity update', () async {
     _requireAccess();
     final id = client.authStore.record?.id;
-    if (id == null) throw StateError('No authenticated user');
-    if (original.id != id) throw StateError('Not own account');
+    if (id == null) throw const ForbiddenError();
+    if (original.id != id) throw const ForbiddenError();
     final latest = await client.collection('usuario').getOne(id);
     final body = <String, dynamic>{};
     for (final field in identityFields) {
-      final value = (draft[field] ?? original.getStringValue(field)).trim();
+      final value = (draft[field] ?? original.accountValue(field)).trim();
       if (value.length > 100 || (field != 'segundo_nombre' && value.isEmpty)) {
-        throw const AccountValidation('Revisa los nombres y apellidos.');
+        throw const ValidationError('Revisa los nombres y apellidos.');
       }
-      if (value != original.getStringValue(field)) body[field] = value;
+      if (value != original.accountValue(field)) body[field] = value;
     }
     for (final field in ['carnet_identidad', 'nombre_usuario']) {
-      final value = (draft[field] ?? original.getStringValue(field)).trim();
+      final value = (draft[field] ?? original.accountValue(field)).trim();
       if (value.isEmpty || value.length > 100) {
-        throw const AccountValidation('Revisa el CI y el nombre de usuario.');
+        throw const ValidationError('Revisa el CI y el nombre de usuario.');
       }
-      if (value != original.getStringValue(field)) body[field] = value;
+      if (value != original.accountValue(field)) body[field] = value;
     }
-    if (body.isEmpty) return latest;
+    if (body.isEmpty) return User.fromRecord(latest);
     _requireAccess();
     final saved = await client.collection('usuario').update(id, body: body);
     if (client.authStore.token.isNotEmpty) {
       client.authStore.save(client.authStore.token, saved);
     }
-    return saved;
+    return User.fromRecord(saved);
   });
 
   Future<void> changeOwnPassword({
@@ -71,13 +75,13 @@ class AccountService {
   }) => _run('Own password', () async {
     _requireAccess();
     if (current.isEmpty) {
-      throw const AccountValidation('Introduce tu contraseña actual.');
+      throw const ValidationError('Introduce tu contraseña actual.');
     }
     if (!validPassword(password) || password != confirm) {
-      throw const AccountValidation('Revisa la nueva contraseña.');
+      throw const ValidationError('Revisa la nueva contraseña.');
     }
     final id = client.authStore.record?.id;
-    if (id == null) throw StateError('No authenticated user');
+    if (id == null) throw const ForbiddenError();
     try {
       await client.collection('usuario').update(
         id,
@@ -87,15 +91,13 @@ class AccountService {
           'passwordConfirm': confirm,
         },
       );
-    } on ClientException catch (e) {
-      final data = e.response['data'];
-      final old = data is Map ? data['oldPassword'] : null;
-      if (e.statusCode == 400 &&
-          old is Map &&
-          old['code'] == 'validation_invalid_old_password') {
-        throw const AccountValidation('Contraseña actual incorrecta.');
+    } catch (e) {
+      final error = toAppError(e);
+      if (error is ValidationError &&
+          error.fields['oldPassword'] == 'validation_invalid_old_password') {
+        throw const ValidationError('Contraseña actual incorrecta.');
       }
-      rethrow;
+      throw error;
     }
   });
 

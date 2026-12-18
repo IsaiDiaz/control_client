@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:pocketbase/pocketbase.dart';
 
+import '../../../core/theme/app_theme.dart';
+import '../../../shared/data/models.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../application/users_controller.dart';
 
@@ -13,15 +14,17 @@ Widget membershipStateBadge(
     ? Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: attention ? const Color(0xFFF8DBDE) : const Color(0xFFD8F0DF),
+          color: attention
+              ? FeedbackColors.errorContainer
+              : FeedbackColors.successContainer,
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
           label,
           style: TextStyle(
             color: attention
-                ? const Color(0xFF8C1F29)
-                : const Color(0xFF16522F),
+                ? FeedbackColors.onErrorContainer
+                : FeedbackColors.success,
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -50,8 +53,8 @@ class UsersDirectory extends StatefulWidget {
   final bool showLoader;
   final ValueChanged<int> onGroup;
   final void Function(UsersColumn, bool) onSort;
-  final ValueChanged<RecordModel> onSelect;
-  final ValueChanged<RecordModel> onOpen;
+  final ValueChanged<User> onSelect;
+  final ValueChanged<User> onOpen;
 
   @override
   State<UsersDirectory> createState() => _UsersDirectoryState();
@@ -85,7 +88,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                       child: Text(
                         state.loading
                             ? 'Cargando usuarios…'
-                            : state.error != null
+                            : state.listError != null
                             ? 'No se pudo cargar la lista.'
                             : 'Sin resultados.',
                       ),
@@ -204,7 +207,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                   columnSpacing: 20,
                   headingRowHeight: 48 * scale,
                   dataRowMinHeight: 56,
-                  dataRowMaxHeight: 100 * scale,
+                  dataRowMaxHeight: 56 * scale,
                   headingRowColor: WidgetStatePropertyAll(
                     Theme.of(context).colorScheme.primaryContainer,
                   ),
@@ -297,16 +300,16 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                               width: 160 * scale,
                               child:
                                   duplicates.contains(
-                                    user.getStringValue('carnet_identidad'),
+                                    user.document,
                                   )
                                   ? _attentionCell(
                                       context,
-                                      user.getStringValue('carnet_identidad'),
+                                      user.document,
                                       icon: Icons.warning_amber,
                                       semanticLabel: 'CI repetido',
                                     )
                                   : Text(
-                                      user.getStringValue('carnet_identidad'),
+                                      user.document,
                                     ),
                             ),
                           ),
@@ -314,7 +317,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                             SizedBox(
                               width: 130 * scale,
                               child: Text(
-                                user.getStringValue('nombre_usuario'),
+                                user.username,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -348,7 +351,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                                 state.scopeLabel(user.id),
                                 state
                                         .assignmentFor(user.id)
-                                        ?.data['disponible'] ==
+                                        ?.available ==
                                     false,
                               ),
                             ),
@@ -356,7 +359,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                             IconButton(
                               key: ValueKey('account-${user.id}'),
                               tooltip:
-                                  'Abrir cuenta y permisos de ${user.getStringValue('nombre_usuario')}',
+                                  'Abrir cuenta y permisos de ${user.username}',
                               onPressed: state.busy
                                   ? null
                                   : () => widget.onOpen(user),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:control_client/core/feedback.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,12 +53,12 @@ UsersController editor(
       canWrite: () => canWrite,
     ),
   );
-  c.selected = RecordModel({'id': 'other', 'rol': 'role'});
+  c.selected = User.fromRecord(RecordModel({'id': 'other', 'rol': 'role'}));
   c.roles = [
-    RecordModel({'id': 'role', 'nombre_rol': 'SUPERVISOR'}),
+    Role.fromRecord(RecordModel({'id': 'role', 'nombre_rol': 'SUPERVISOR'})),
   ];
   c.catalogsReady = true;
-  c.memberships = [RecordModel(membership(states: states))];
+  c.memberships = [Membership.fromRecord(RecordModel(membership(states: states)))];
   c.selectMembership('p');
   return c;
 }
@@ -75,7 +76,8 @@ void main() {
       'permisos_revocados': [],
       'disponible': false,
     });
-    expect(c.error, isNull);
+    expect(c.feedback[UsersSurface.account], isNull);
+    expect(noticeFor(c)?.text, 'Cambios guardados.');
     expect(c.disponible, isFalse);
     c.selectMembership('p');
     expect(c.disponible, isFalse);
@@ -124,8 +126,8 @@ test('unchanged availability is not sent', () async {
       c.setMembershipState(disponible: false);
       await c.saveMembership();
       expect(requests.where((r) => r.method == 'PATCH').length, 1);
-      expect(c.error, isNotNull);
-      expect(c.message, isNull);
+      expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.uncertain);
+      expect(noticeFor(c), isNull);
       expect(c.disponible, isFalse);
       disposeController(c);
     },
@@ -150,7 +152,7 @@ test('unchanged availability is not sent', () async {
     final requests = <http.Request>[];
     final c = editor(requests);
     c.memberships = [
-      RecordModel({...membership(), 'disponible': 1}),
+      Membership.fromRecord(RecordModel({...membership(), 'disponible': 1})),
     ];
     c.selectMembership('p');
     expect(c.disponible, isNull);
@@ -168,10 +170,10 @@ test('unchanged availability is not sent', () async {
     final c = editor(requests, confirmStates: false);
     c.setMembershipState(disponible: false);
     await c.saveMembership();
-    expect(c.error, isNotNull);
-    expect(c.message, isNull);
+    expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.uncertain);
+    expect(noticeFor(c), isNull);
     expect(c.disponible, isFalse);
-    expect(c.membership!.data['disponible'], isTrue);
+    expect(c.membership!.available, isTrue);
     disposeController(c);
   });
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:control_client/features/account/application/account_controller.dart';
 import 'package:control_client/features/account/data/account_service.dart';
 import 'package:control_client/features/account/presentation/identity_dialog.dart';
+import 'package:control_client/shared/widgets/feedback_band.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -44,7 +45,7 @@ void main() {
                     context: context,
                     builder: (_) => IdentityDialog(
                       controller: AccountController(AccountService(pb)),
-                      user: user,
+                      user: User.fromRecord(user),
                       onSaved: (_) {},
                       onLogout: () {},
                       rememberUsername: (_) async {},
@@ -114,7 +115,7 @@ void main() {
                       controller: AccountController(
                         AccountService(pb, canWrite: () => allowed),
                       ),
-                      user: user,
+                      user: User.fromRecord(user),
                       onSaved: (_) {},
                       onLogout: () => logouts++,
                       rememberUsername: (_) async {},
@@ -147,7 +148,15 @@ void main() {
       await tester.tap(find.text('Guardar').last);
       await tester.pumpAndSettle();
       expect(writes, isEmpty);
-      expect(find.text('Revisa la nueva contraseña.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(FeedbackBand),
+          matching: find.text(
+            'No se cambió la contraseña. Revisa la nueva contraseña.',
+          ),
+        ),
+        findsOneWidget,
+      );
       await tester.enterText(password, 'newPassword123');
       await tester.enterText(confirm, 'newPassword123');
       allowed = false;
@@ -165,7 +174,10 @@ void main() {
         'password': 'newPassword123',
         'passwordConfirm': 'newPassword123',
       });
-      expect(find.text('Contraseña actual incorrecta.'), findsOneWidget);
+      expect(
+        find.text('No se cambió la contraseña. Contraseña actual incorrecta.'),
+        findsOneWidget,
+      );
       expect(find.text('Borrador', skipOffstage: false), findsOneWidget);
       expect(pb.authStore.record?.id, 'self');
       expect(
@@ -187,4 +199,70 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a rejected username shows a closable red band', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final pb = PocketBase(
+      'http://example.test',
+      httpClientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          return http.Response(jsonEncode(user.toJson()), 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'message': 'server text',
+            'data': {
+              'nombre_usuario': {'code': 'validation_not_unique'},
+            },
+          }),
+          400,
+        );
+      }),
+    );
+    pb.authStore.save(token, user);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => IdentityDialog(
+                  controller: AccountController(AccountService(pb)),
+                  user: User.fromRecord(user),
+                  onSaved: (_) {},
+                  onLogout: () {},
+                  rememberUsername: (_) async {},
+                ),
+              ),
+              child: const Text('Abrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Abrir'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Nombre de usuario'),
+      'OTRO',
+    );
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    const text = 'Nombre de usuario rechazado o ya utilizado.';
+    expect(
+      find.descendant(
+        of: find.byType(FeedbackBand),
+        matching: find.text(text),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('server text'), findsNothing);
+    await tester.tap(find.byTooltip('Cerrar aviso'));
+    await tester.pumpAndSettle();
+    expect(find.text(text), findsNothing);
+  });
 }

@@ -54,7 +54,7 @@ class FakeAccessService extends AccessService {
   @override
   Future<AccessSnapshot> read({
     String? selectedProjectId,
-    Future<void> Function(RecordModel user, RecordModel principal)?
+    Future<void> Function(User user, Role principal)?
     onPrincipalVerified,
   }) async {
     reads++;

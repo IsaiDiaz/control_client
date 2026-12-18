@@ -1,6 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
+import '../../../shared/data/app_errors.dart';
+
+export '../../../shared/data/app_errors.dart';
+
 typedef Turn = ({String id, int order, int start, int end, bool locked});
 typedef BlockPreview = ({
   String project,
@@ -26,7 +30,7 @@ class TurnService {
     final method = version == null ? 'GET' : 'POST';
     if (kDebugMode) debugPrint('[blocks] $method start');
     try {
-      if (canWrite?.call() == false) throw StateError('Access revoked');
+      if (canWrite?.call() == false) throw const ForbiddenError();
       final data = await client.send<Map<String, dynamic>>(
         '/api/control/proyectos/${Uri.encodeComponent(project)}/bloques',
         method: method,
@@ -50,11 +54,11 @@ class TurnService {
       }
       if (kDebugMode) debugPrint('[blocks] $method success');
       return result;
-    } catch (error) {
+    } catch (error, stack) {
       if (kDebugMode) {
         debugPrint('[blocks] $method failed ${error.runtimeType}');
       }
-      rethrow;
+      Error.throwWithStackTrace(_blocksError(error), stack);
     }
   }
 
@@ -62,7 +66,7 @@ class TurnService {
     final method = turns == null ? 'GET' : 'PUT';
     if (kDebugMode) debugPrint('[turns] $method start');
     try {
-      if (canWrite?.call() == false) throw StateError('Access revoked');
+      if (canWrite?.call() == false) throw const ForbiddenError();
       final data = await client.send<Map<String, dynamic>>(
         '/api/control/proyectos/${Uri.encodeComponent(project)}/turnos',
         method: method,
@@ -98,9 +102,25 @@ class TurnService {
       );
       if (kDebugMode) debugPrint('[turns] $method success');
       return result;
-    } catch (error) {
+    } catch (error, stack) {
       if (kDebugMode) debugPrint('[turns] $method failed ${error.runtimeType}');
-      rethrow;
+      Error.throwWithStackTrace(toAppError(error), stack);
     }
   }
+}
+
+/// The blocks route answers 400/403/409 with a diagnostic written for the
+/// person (for example, how to join the project). It is the only route whose
+/// server text is shown; every other failure goes through [toAppError].
+AppError _blocksError(Object error) {
+  if (error is ClientException &&
+      const {400, 403, 409}.contains(error.statusCode)) {
+    final message = error.response['message'];
+    return ValidationError(
+      message is String && message.isNotEmpty
+          ? message
+          : 'Revisa la BASE, los turnos y tu participación.',
+    );
+  }
+  return toAppError(error);
 }

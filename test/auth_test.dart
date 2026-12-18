@@ -101,9 +101,9 @@ void main() {
       unsubscribeStarted,
       releaseUnsubscribe,
     )..reader = () async => AccessSnapshot(
-      user: RecordModel({'id': 'user-1', 'rol': 'role-1'}),
-      principalRole: RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'}),
-      role: RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'}),
+      user: User.fromRecord(RecordModel({'id': 'user-1', 'rol': 'role-1'})),
+      principalRole: Role.fromRecord(RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'})),
+      role: Role.fromRecord(RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'})),
     );
     final auth = _LifecycleAuthService(
       accessService.client,
@@ -179,9 +179,9 @@ void main() {
       releaseUnsubscribe,
     )
       ..reader = (() async => AccessSnapshot(
-        user: RecordModel({'id': 'user-1', 'rol': 'role-1'}),
-        principalRole: RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'}),
-        role: RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'}),
+        user: User.fromRecord(RecordModel({'id': 'user-1', 'rol': 'role-1'})),
+        principalRole: Role.fromRecord(RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'})),
+        role: Role.fromRecord(RecordModel({'id': 'role-1', 'nombre_rol': 'LAPTOP'})),
       ))
       ..blockSubscribe = true
       ..subscribeStarted = subscribeStarted

@@ -50,13 +50,13 @@ void main() {
     service.reader = () async {
       reads++;
       return AccessSnapshot(
-        user: RecordModel({'id': 'self', 'rol': 'r'}),
-        principalRole: RecordModel({'id': 'r', 'nombre_rol': 'LAPTOP'}),
-        role: RecordModel({'id': 'r', 'nombre_rol': 'LAPTOP'}),
+        user: User.fromRecord(RecordModel({'id': 'self', 'rol': 'r'})),
+        principalRole: Role.fromRecord(RecordModel({'id': 'r', 'nombre_rol': 'LAPTOP'})),
+        role: Role.fromRecord(RecordModel({'id': 'r', 'nombre_rol': 'LAPTOP'})),
         assignedProjects: [
-          RecordModel({'id': 'p1', 'nombre_proyecto': 'Proyecto 1'}),
+          Project.fromRecord(RecordModel({'id': 'p1', 'nombre_proyecto': 'Proyecto 1'})),
           if (reads > 1)
-            RecordModel({'id': 'p2', 'nombre_proyecto': 'Proyecto 2'}),
+            Project.fromRecord(RecordModel({'id': 'p2', 'nombre_proyecto': 'Proyecto 2'})),
         ],
       );
     };
@@ -79,11 +79,11 @@ void main() {
       MaterialApp(
         home: SessionPage(
           onLogout: () {},
-          user: RecordModel({'id': 'self'}),
+          user: User.fromRecord(RecordModel({'id': 'self'})),
           accountOnly: true,
           assignedProjects: [
-            RecordModel({'id': 'p1', 'nombre_proyecto': 'Proyecto 1'}),
-            RecordModel({'id': 'p2', 'nombre_proyecto': 'Proyecto 2'}),
+            Project.fromRecord(RecordModel({'id': 'p1', 'nombre_proyecto': 'Proyecto 1'})),
+            Project.fromRecord(RecordModel({'id': 'p2', 'nombre_proyecto': 'Proyecto 2'})),
           ],
           onSelectProject: (id) => selected = id,
         ),

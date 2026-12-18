@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:control_client/core/app_error.dart';
 import 'package:control_client/features/admin/data/base_import_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -88,7 +89,7 @@ void main() {
         bytes: Uint8List(1),
         filename: 'base.xlsx',
       ),
-      throwsStateError,
+      throwsA(isA<ForbiddenError>()),
     );
     expect(sent, isFalse);
   });

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../shared/widgets/coming_soon.dart';
+import '../../../shared/widgets/logout_button.dart';
 import '../application/access_controller.dart';
 import '../application/navigation_catalog.dart';
 import 'navigation_menu.dart';
@@ -17,7 +19,6 @@ class WorkInProgressPage extends ConsumerWidget {
     required this.onNavigate,
     required this.onProfile,
     required this.onLogout,
-    this.selectedPermission,
   });
   final String title;
   final SessionKey session;
@@ -26,7 +27,6 @@ class WorkInProgressPage extends ConsumerWidget {
   final ValueChanged<NavigationRoute> onNavigate;
   final VoidCallback? onProfile;
   final VoidCallback onLogout;
-  final String? selectedPermission;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -55,17 +55,16 @@ class WorkInProgressPage extends ConsumerWidget {
             onPressed: onProfile,
             icon: const Icon(Icons.account_circle_outlined),
           ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            onPressed: onLogout,
-            icon: const Icon(Icons.logout),
+          LogoutButton(
+            user: () => ref.read(accessProvider(session)).snapshot?.user,
+            onLogout: onLogout,
           ),
         ],
       ),
       drawer: Drawer(
         child: NavigationMenu(
           routes: routes,
-          selectedPermission: selectedPermission ?? permission,
+          selectedPermission: permission,
           onSelected: blocked ? (_) {} : onNavigate,
         ),
       ),
@@ -84,16 +83,7 @@ class WorkInProgressPage extends ConsumerWidget {
               absorbing: blocked,
               child: blocked
                   ? const SizedBox.expand()
-                  : const Center(
-                      child: Tooltip(
-                        message: 'No disponible',
-                        child: Icon(
-                          Icons.block,
-                          size: 40,
-                          semanticLabel: 'No disponible',
-                        ),
-                      ),
-                    ),
+                  : const ComingSoon(),
             ),
           if (blocked)
             AccessRecovery(

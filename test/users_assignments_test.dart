@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:control_client/core/feedback.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,9 @@ import 'package:http/testing.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 import 'support/provider_harness.dart';
+
+String? picker(UsersController c) => c.feedback[UsersSurface.picker]?.text;
+String? account(UsersController c) => c.feedback[UsersSurface.account]?.text;
 
 http.Response list(List<Map<String, dynamic>> values) => http.Response(
   jsonEncode({'items': values, 'page': 1, 'perPage': 500}),
@@ -36,11 +40,11 @@ void main() {
     );
     final controller = createUsersController(UserService(client));
     controller.census = [
-      RecordModel({'id': 'u', 'nombre_usuario': 'usuario'}),
+      User.fromRecord(RecordModel({'id': 'u', 'nombre_usuario': 'usuario'})),
     ];
     controller.projects = [
-      RecordModel({'id': 'project-a', 'nombre_proyecto': 'A'}),
-      RecordModel({'id': 'project-b', 'nombre_proyecto': 'B'}),
+      Project.fromRecord(RecordModel({'id': 'project-a', 'nombre_proyecto': 'A'})),
+      Project.fromRecord(RecordModel({'id': 'project-b', 'nombre_proyecto': 'B'})),
     ];
     controller.filterProject('project-a');
     await Future<void>.delayed(Duration.zero);
@@ -50,7 +54,7 @@ void main() {
       'u',
     ]);
     expect(await controller.assignSelected(targetProjectId: 'project-b'), isTrue);
-    expect(controller.message, isNull);
+    expect(picker(controller), isNull);
     expect(noticeFor(controller)?.text, 'Asignación completada.');
     expect(posts, ['project-b']);
     expect(controller.state.projectFilter, 'project-a');
@@ -96,14 +100,14 @@ void main() {
     );
     final controller = createUsersController(UserService(client));
     controller.census = [
-      RecordModel({'id': 'eligible-b', 'nombre_usuario': 'Elegible'}),
-      RecordModel({'id': 'already-b', 'nombre_usuario': 'Ya asignado'}),
+      User.fromRecord(RecordModel({'id': 'eligible-b', 'nombre_usuario': 'Elegible'})),
+      User.fromRecord(RecordModel({'id': 'already-b', 'nombre_usuario': 'Ya asignado'})),
     ];
     controller.filterProject('project-a');
     await Future<void>.delayed(Duration.zero);
     await controller.load();
     expect(controller.state.assignments, contains(
-      isA<RecordModel>().having((m) => m.getStringValue('usuario'), 'user', 'already-b'),
+      isA<Membership>().having((m) => m.userId, 'user', 'already-b'),
     ));
     expect(controller.state.eligibleUsersFor('project-a').map((u) => u.id), [
       'eligible-b',
@@ -153,18 +157,18 @@ void main() {
       }),
     );
     final controller = createUsersController(UserService(client));
-    controller.selected = RecordModel({'id': 'a', 'rol': 'role'});
+    controller.selected = User.fromRecord(RecordModel({'id': 'a', 'rol': 'role'}));
     controller.roles = [
-      RecordModel({'id': 'role', 'nombre_rol': 'LAPTOP'}),
+      Role.fromRecord(RecordModel({'id': 'role', 'nombre_rol': 'LAPTOP'})),
     ];
     controller.catalogsReady = true;
     await controller.assignMembership('p');
-    expect(controller.error, contains('no se pudo actualizar'));
+    expect(account(controller), contains('no se pudo actualizar'));
     expect(controller.membership?.id, 'response');
     await controller.assignMembership('p');
     expect(posts, 1);
-    expect(controller.error, isNull);
-    expect(controller.message, contains('seleccionado'));
+    expect(account(controller), isNull);
+    expect(noticeFor(controller)?.text, contains('seleccionado'));
     expect(controller.membership?.id, 'canonical');
     expect(controller.memberships.map((m) => m.id), contains('canonical'));
     expect(
@@ -201,8 +205,8 @@ void main() {
     );
     final controller = createUsersController(UserService(client));
     controller.users = [
-      RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
-      RecordModel({'id': 'b', 'nombre_usuario': 'B'}),
+      User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'A'})),
+      User.fromRecord(RecordModel({'id': 'b', 'nombre_usuario': 'B'})),
     ];
     final candidates = controller.users;
     controller.filterProject('p');
@@ -213,11 +217,11 @@ void main() {
     await controller.assignSelected();
     expect(postsA, 1);
     expect(postsB, 1);
-    expect(controller.message, contains('Asignados: A'));
-    expect(controller.message, contains('Fallidos: B'));
-    expect(controller.message, isNot(contains('Fallidos: A')));
+    expect(picker(controller), contains('Asignados: A'));
+    expect(picker(controller), contains('Fallidos: B'));
+    expect(picker(controller), isNot(contains('Fallidos: A')));
     expect(controller.bulkSelection, {'b'});
-    expect(controller.error, contains('No se pudieron asignar: B'));
+    expect(picker(controller), contains('No se pudieron asignar: B'));
     await controller.assignSelected();
     expect(postsA, 1);
     disposeController(controller);
@@ -244,8 +248,8 @@ void main() {
     );
     final controller = createUsersController(UserService(client));
     controller.users = [
-      RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
-      RecordModel({'id': 'b', 'nombre_usuario': 'B'}),
+      User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'A'})),
+      User.fromRecord(RecordModel({'id': 'b', 'nombre_usuario': 'B'})),
     ];
     final candidates = controller.users;
     controller.filterProject('p');
@@ -257,7 +261,7 @@ void main() {
     await controller.assignSelected();
     expect(posts, ['b']);
     expect(controller.bulkSelection, isEmpty);
-    expect(controller.message, isNull);
+    expect(picker(controller), isNull);
     expect(noticeFor(controller)?.text, 'Asignación completada.');
     disposeController(controller);
   });
@@ -276,7 +280,7 @@ void main() {
       );
       final controller = createUsersController(UserService(client));
       controller.users = [
-        RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
+        User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'a'})),
       ];
       final candidates = controller.users;
       controller.filterProject('p');
@@ -285,8 +289,8 @@ void main() {
       controller.toggleBulk('a');
       await controller.assignSelected();
       expect(posts, 1);
-      expect(controller.error, contains('No se pudo verificar asignación'));
-      expect(controller.message, contains('Fallidos: ninguno'));
+      expect(picker(controller), contains('No se pudo verificar asignación'));
+      expect(picker(controller), contains('Fallidos: ninguno'));
       await controller.assignSelected();
       expect(posts, 1);
       disposeController(controller);
@@ -298,33 +302,33 @@ void main() {
     () {
       final state = UsersState(
         users: [
-          RecordModel({'id': 'u', 'disponible': false}),
-          RecordModel({'id': 'none'}),
+          User.fromRecord(RecordModel({'id': 'u', 'disponible': false})),
+          User.fromRecord(RecordModel({'id': 'none'})),
         ],
         census: [
-          RecordModel({'id': 'u'}),
-          RecordModel({'id': 'none'}),
+          User.fromRecord(RecordModel({'id': 'u'})),
+          User.fromRecord(RecordModel({'id': 'none'})),
         ],
         projects: [
-          RecordModel({
+          Project.fromRecord(RecordModel({
             'id': 'p',
             'nombre_proyecto': 'Proyecto P',
-          }),
-          RecordModel({'id': 'q', 'nombre_proyecto': 'Otro'}),
+          })),
+          Project.fromRecord(RecordModel({'id': 'q', 'nombre_proyecto': 'Otro'})),
         ],
         assignments: [
-          RecordModel({
+          Membership.fromRecord(RecordModel({
             'id': 'a',
             'usuario': 'u',
             'proyecto': 'p',
             'disponible': true,
-          }),
-          RecordModel({
+          })),
+          Membership.fromRecord(RecordModel({
             'id': 'b',
             'usuario': 'u',
             'proyecto': 'q',
             'disponible': false,
-          }),
+          })),
         ],
       );
       expect(state.projectsFor('none'), isEmpty);
@@ -335,14 +339,14 @@ void main() {
       expect(state.assignmentFor('none'), isNull);
       final selected = state.copyWith(projectFilter: 'p');
       expect(selected.projectUsers.map((u) => u.id), ['u']);
-      expect(selected.assignmentFor('u')!.data['disponible'], true);
+      expect(selected.assignmentFor('u')!.available, true);
       expect(selected.assignedToSelectedProject('u'), true);
       final filtered = state.copyWith(projectFilter: 'q');
       expect(filtered.projectsFor('u').map((p) => p.id), ['p', 'q']);
       expect(filtered.projectUsers.map((u) => u.id), ['u']);
       expect(filtered.assignedToSelectedProject('u'), true);
       expect(filtered.projectsFor('none'), isEmpty);
-      expect(filtered.assignmentFor('u')!.data['disponible'], false);
+      expect(filtered.assignmentFor('u')!.available, false);
       expect(filtered.assignmentFor('none'), isNull);
       expect(state.copyWith(projects: []).assignmentFor('u'), isNull);
       expect(
@@ -396,7 +400,7 @@ void main() {
     final controller = createUsersController(UserService(client));
     controller.users = [
       for (final id in ['a', 'b', 'c'])
-        RecordModel({'id': id, 'nombre_usuario': id}),
+        User.fromRecord(RecordModel({'id': id, 'nombre_usuario': id})),
     ];
     final candidates = controller.users;
     controller.filterProject('p');
@@ -408,17 +412,17 @@ void main() {
     records.add({'id': 'old', 'usuario': 'a', 'proyecto': 'p'});
     await controller.assignSelected();
     expect(posted, ['b', 'c']);
-    expect(controller.message, contains('Asignados: c'));
-    expect(controller.message, contains('Ya asignados: 1'));
-    expect(controller.message, contains('Fallidos: b'));
+    expect(picker(controller), contains('Asignados: c'));
+    expect(picker(controller), contains('Ya asignados: 1'));
+    expect(picker(controller), contains('Fallidos: b'));
     expect(noticeFor(controller), isNull);
-    expect(controller.error, contains('No se pudieron asignar: b'));
-    expect(controller.error, isNot(contains('c')));
+    expect(picker(controller), contains('No se pudieron asignar: b.'));
+    expect(picker(controller), isNot(contains('No se pudieron asignar: b, c')));
     expect(controller.census.length, 3);
     failB = false;
     await controller.assignSelected();
     expect(posted, ['b', 'c', 'b']);
-    expect(controller.message, isNull);
+    expect(picker(controller), isNull);
     expect(noticeFor(controller)?.text, 'Asignación completada.');
     disposeController(controller);
   });
@@ -442,7 +446,7 @@ void main() {
       UserService(client, canWrite: () => allowed),
     );
     controller.users = [
-      RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
+      User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'a'})),
     ];
     final candidates = controller.users;
     controller.filterProject('p');
@@ -452,7 +456,7 @@ void main() {
     revoke = true;
     await controller.assignSelected();
     expect(writes, 0);
-    expect(controller.message, contains('Acceso revocado'));
+    expect(picker(controller), contains('Acceso revocado'));
     disposeController(controller);
   });
 
@@ -481,8 +485,8 @@ void main() {
         UserService(client, canWrite: () => allowed),
       );
       controller.users = [
-        RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
-        RecordModel({'id': 'b', 'nombre_usuario': 'b'}),
+        User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'a'})),
+        User.fromRecord(RecordModel({'id': 'b', 'nombre_usuario': 'b'})),
       ];
       final candidates = controller.users;
       controller.filterProject('p');
@@ -492,7 +496,7 @@ void main() {
       controller.toggleBulk('b');
       await controller.assignSelected();
       expect(posts, ['a']);
-      expect(controller.message, contains('Acceso revocado'));
+      expect(picker(controller), contains('Acceso revocado'));
       expect(controller.bulkSelection, {'b'});
       disposeController(controller);
     },
@@ -523,7 +527,7 @@ void main() {
     );
     final controller = createUsersController(UserService(client));
     controller.users = [
-      RecordModel({'id': 'a', 'nombre_usuario': 'a'}),
+      User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'a'})),
     ];
     final candidates = controller.users;
     controller.filterProject('p');
@@ -531,8 +535,8 @@ void main() {
     controller.census = candidates;
     controller.toggleBulk('a');
     await controller.assignSelected();
-    expect(controller.message, isNull);
-    expect(controller.error, contains('sin verificar'));
+    expect(picker(controller), isNot(contains('Asignados:')));
+    expect(picker(controller), contains('sin verificar'));
     expect(controller.bulkSelection, {'a'});
     disposeController(controller);
   });
@@ -559,7 +563,7 @@ void main() {
     );
     final controller = createUsersController(UserService(client));
     controller.users = [
-      RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
+      User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'A'})),
     ];
     final candidates = controller.users;
     controller.filterProject('p');
@@ -569,13 +573,22 @@ void main() {
     controller.toggleBulk('a');
     await controller.assignSelected();
     expect(posts, 1);
-    expect(controller.message, isNot(contains('Asignados: A')));
-    expect(controller.error, contains('No se pudo verificar asignación'));
+    expect(picker(controller), isNot(contains('Asignados: A')));
+    expect(picker(controller), contains('No se pudo verificar asignación'));
     expect(controller.bulkSelection, {'a'});
     await controller.assignSelected();
     expect(posts, 1);
     expect(controller.bulkSelection, {'a'});
-    expect(controller.error, contains('No se pudo verificar asignación'));
+    expect(picker(controller), contains('No se pudo verificar asignación'));
+    // Opening Agregar usuarios again (any project) starts without that band;
+    // the session lock still refuses a blind repeat.
+    controller.openPicker();
+    expect(picker(controller), isNull);
+    expect(controller.bulkSelection, isEmpty);
+    controller.toggleBulk('a');
+    await controller.assignSelected();
+    expect(posts, 1);
+    expect(picker(controller), contains('No se pudo verificar asignación'));
     disposeController(controller);
   });
 
@@ -607,7 +620,7 @@ void main() {
       }),
     );
     final controller = createUsersController(UserService(client));
-    controller.users = [RecordModel({'id': 'a', 'nombre_usuario': 'A'})];
+    controller.users = [User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'A'}))];
     controller.filterProject('p');
     await Future<void>.delayed(Duration.zero);
     await controller.load();
@@ -654,8 +667,8 @@ void main() {
     );
     final controller = createUsersController(UserService(client));
     controller.users = [
-      RecordModel({'id': 'a', 'nombre_usuario': 'A'}),
-      RecordModel({'id': 'b', 'nombre_usuario': 'B'}),
+      User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'A'})),
+      User.fromRecord(RecordModel({'id': 'b', 'nombre_usuario': 'B'})),
     ];
     final candidates = controller.users;
     controller.filterProject('p');
@@ -665,9 +678,9 @@ void main() {
     controller.toggleBulk('b');
     await controller.assignSelected();
     expect(posted, ['a', 'b']);
-    expect(controller.message, contains('Asignados: A.'));
-    expect(controller.message, isNot(contains('Asignados: A, B')));
-    expect(controller.error, contains('No se pudo verificar asignación: B'));
+    expect(picker(controller), contains('Asignados: A.'));
+    expect(picker(controller), isNot(contains('Asignados: A, B')));
+    expect(picker(controller), contains('No se pudo verificar asignación: B'));
     expect(controller.bulkSelection, {'b'});
     await controller.assignSelected();
     expect(posted, ['a', 'b']);
@@ -694,20 +707,45 @@ void main() {
       }),
     );
     final controller = createUsersController(UserService(client));
-    controller.selected = RecordModel({'id': 'a', 'rol': 'role'});
+    controller.selected = User.fromRecord(RecordModel({'id': 'a', 'rol': 'role'}));
     controller.roles = [
-      RecordModel({'id': 'role', 'nombre_rol': 'LAPTOP'}),
+      Role.fromRecord(RecordModel({'id': 'role', 'nombre_rol': 'LAPTOP'})),
     ];
     controller.catalogsReady = true;
     await controller.assignMembership('p');
     expect(posts, 1);
     expect(
-      controller.error,
+      account(controller),
       contains('La asignación se guardó, pero no se pudo actualizar'),
     );
-    expect(controller.error, isNot(contains('No se pudo asignar')));
+    expect(account(controller), isNot(contains('No se pudo asignar')));
     await controller.assignMembership('p');
     expect(posts, 1);
+    disposeController(controller);
+  });
+
+  test('a directory error clears when the view changes; uncertain stays', () async {
+    final controller = createUsersController(
+      UserService(
+        PocketBase(
+          'http://example.test',
+          httpClientFactory: () => MockClient((_) async => list([])),
+        ),
+      ),
+    );
+    String? directory() => controller.feedback[UsersSurface.directory]?.text;
+    for (final change in <Future<void> Function()>[
+      () async => controller.filterProject(allUsersFilter),
+      () async => controller.query('ana'),
+      () => controller.sortBy(UsersColumn.name, true),
+    ]) {
+      controller.report(const AppFeedback.error('No se exportó la lista.'));
+      await change();
+      expect(directory(), isNull);
+    }
+    controller.report(const AppFeedback.uncertain('Comprueba.'));
+    controller.query('luis');
+    expect(directory(), 'Comprueba.');
     disposeController(controller);
   });
 }

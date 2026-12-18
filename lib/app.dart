@@ -20,6 +20,7 @@ Widget buildAdminPage({
   required VoidCallback onLogout,
   required List<NavigationRoute> operationRoutes,
   required Set<String> adminPermissions,
+  required String activePermission,
   required ValueChanged<NavigationRoute> onNavigate,
   required Future<void> Function(String username) rememberUsername,
 }) => AdminPage(
@@ -27,6 +28,7 @@ Widget buildAdminPage({
   onLogout: onLogout,
   operationRoutes: operationRoutes,
   adminPermissions: adminPermissions,
+  activePermission: activePermission,
   onNavigate: onNavigate,
   rememberUsername: rememberUsername,
 );

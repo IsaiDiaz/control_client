@@ -1,16 +1,15 @@
+import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/shared/widgets/confirmation_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('accept returns true and cancel returns false in error color', (
+  testWidgets('accept returns true and cancel returns false in cancel red', (
     tester,
   ) async {
-    const error = Color(0xffc43b42);
     bool? result;
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData(colorScheme: ColorScheme.light(error: error)),
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(
@@ -35,7 +34,10 @@ void main() {
       TextButton,
       'Cancelar',
     ));
-    expect((cancel.child as Text).style!.color, error);
+    expect(
+      cancel.style!.foregroundColor!.resolve({}),
+      ActionColors.cancel,
+    );
     await tester.tap(find.text('Aceptar'));
     await tester.pumpAndSettle();
     expect(result, isTrue);
