@@ -121,7 +121,9 @@ class LoginController extends Notifier<LoginState> {
       if (!_current(generation)) return;
       final loopbackHost =
           platform == AppPlatform.windowsDesktop ||
-              platform == AppPlatform.macosDesktopDev && role == 'ADMINISTRADOR'
+              (platform == AppPlatform.macosDesktopDev ||
+                      platform == AppPlatform.linuxDesktopDev) &&
+                  role == 'ADMINISTRADOR'
           ? await service.isLoopbackHost
           : false;
       if (!_current(generation)) return;
@@ -129,7 +131,8 @@ class LoginController extends Notifier<LoginState> {
         roleDeniedMessage =
             role == 'ADMINISTRADOR' &&
                 (platform == AppPlatform.windowsDesktop ||
-                    platform == AppPlatform.macosDesktopDev) &&
+                    platform == AppPlatform.macosDesktopDev ||
+                    platform == AppPlatform.linuxDesktopDev) &&
                 !loopbackHost
             ? 'El rol ADMINISTRADOR solo puede iniciar sesión desde el PC anfitrión.'
             : 'El rol $role no puede iniciar sesión desde ${_platformName(platform)}.';
@@ -244,6 +247,7 @@ String _platformName(AppPlatform platform) => switch (platform) {
   AppPlatform.windowsDesktop => 'Windows',
   AppPlatform.androidMobile => 'Android',
   AppPlatform.macosDesktopDev => 'macOS',
+  AppPlatform.linuxDesktopDev => 'Linux',
   AppPlatform.unsupported => 'esta plataforma',
 };
 
@@ -257,7 +261,9 @@ bool roleAllowed(AppPlatform platform, String role, bool loopbackHost) =>
         'TECNICO',
         'INVITADO',
       }.contains(role),
-      AppPlatform.windowsDesktop || AppPlatform.macosDesktopDev =>
+      AppPlatform.windowsDesktop ||
+      AppPlatform.macosDesktopDev ||
+      AppPlatform.linuxDesktopDev =>
         role == 'ADMINISTRADOR' && loopbackHost || role == 'LAPTOP',
       AppPlatform.unsupported => false,
     };
