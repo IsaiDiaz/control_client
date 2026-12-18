@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
+import '../../../core/app_platform.dart';
 import '../../access/application/access_controller.dart';
 import '../../account/application/account_controller.dart';
 import '../../account/presentation/identity_dialog.dart';
@@ -405,6 +406,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 _controller.service.canWrite,
               ),
               enabled: visible && !_importingBase && !_controller.busy,
+              allowGeneration: switch (ref.watch(platformProvider)) {
+                AppPlatform.windowsDesktop || AppPlatform.macosDesktopDev => true,
+                _ => false,
+              },
               afterImport: visible ? _afterImport : null,
               onDraft: (value) {
                 if (mounted && value != _turnDraft) {
