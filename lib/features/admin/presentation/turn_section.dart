@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/notices.dart';
+import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../application/turn_controller.dart';
 import '../data/turn_service.dart';
+import 'inline_notice.dart';
 
 class TurnSection extends StatefulWidget {
   const TurnSection({
@@ -12,11 +14,13 @@ class TurnSection extends StatefulWidget {
     required this.service,
     required this.onDraft,
     required this.enabled,
+    this.allowGeneration = false,
     this.afterImport,
   });
   final TurnService service;
   final ValueChanged<bool> onDraft;
   final bool enabled;
+  final bool allowGeneration;
   final String? afterImport;
 
   @override
@@ -63,9 +67,52 @@ class _TurnSectionState extends State<TurnSection> {
     if (!confirmed || !mounted || widget.service.project != c.service.project) {
       return;
     }
-    ProviderScope.containerOf(context, listen: false)
-        .read(noticeProvider.notifier)
-        .success('Turnos guardados.');
+    ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(noticeProvider.notifier).success('Turnos guardados.');
+  }
+
+  bool get _current =>
+      mounted &&
+      widget.enabled &&
+      widget.allowGeneration &&
+      widget.service.project == c.service.project &&
+      widget.service.canWrite?.call() != false;
+
+  Future<void> _generate() async {
+    if (!_current || c.busy || c.dirty) return;
+    final confirmed = await c.generate((preview) async {
+      if (!_current) return false;
+      const labels = {
+        'IMPRESION_SOBRES': 'Sobres',
+        'IMPRESION_ORIGINAL': 'Original',
+        'IMPRESION_COPIA': 'Copia',
+        'IMPRESION_PREGUNTAS': 'Preguntas',
+      };
+      final accepted = await showConfirmationDialog(
+        context: context,
+        title: 'Generar bloques',
+        content: [
+          'Proyecto: ${preview.project}',
+          'Turnos: ${preview.turns.join(', ')}',
+          '',
+          for (final entry in preview.counts.entries)
+            '${labels[entry.key] ?? entry.key}: ${entry.value}',
+          'Total de bloques nuevos: ${preview.total}',
+          '',
+          'Los turnos con bloques ya no se podrán editar.',
+        ].join('\n'),
+        cancelLabel: 'Cancelar',
+        confirmLabel: 'Confirmar',
+      );
+      return accepted == true && _current;
+    });
+    if (!confirmed || !mounted || !_current) return;
+    ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(noticeProvider.notifier).success('Bloques generados.');
   }
 
   @override
@@ -109,6 +156,20 @@ class _TurnSectionState extends State<TurnSection> {
             ),
           ),
           _body(enabled),
+          if (widget.allowGeneration) ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: enabled && !c.dirty ? () => _run(_generate()) : null,
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Generar bloques'),
+            ),
+            if (c.generating && !open) const Center(child: MosaicLoader()),
+            InlineNotice(
+              c.blockError,
+              padding: 8,
+              error: c.blockError != TurnController.noNewBlocks,
+            ),
+          ],
         ],
       ),
     );

@@ -2,6 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'package:pocketbase/pocketbase.dart';
 
 typedef Turn = ({String id, int order, int start, int end, bool locked});
+typedef BlockPreview = ({
+  String project,
+  String version,
+  List<int> turns,
+  Map<String, int> counts,
+  int total,
+});
 typedef TurnSnapshot = ({
   String version,
   int limit,
@@ -14,6 +21,42 @@ class TurnService {
   final PocketBase client;
   final String project;
   final bool Function()? canWrite;
+
+  Future<BlockPreview> blocks({String? version}) async {
+    final method = version == null ? 'GET' : 'POST';
+    if (kDebugMode) debugPrint('[blocks] $method start');
+    try {
+      if (canWrite?.call() == false) throw StateError('Access revoked');
+      final data = await client.send<Map<String, dynamic>>(
+        '/api/control/proyectos/${Uri.encodeComponent(project)}/bloques',
+        method: method,
+        body: version == null ? const {} : {'version': version},
+      );
+      final result = (
+        project: data['proyecto'] as String,
+        version: data['version'] as String,
+        turns: [for (final row in data['turnos'] as List) row['orden'] as int],
+        counts: {
+          for (final s in data['sectores'] as List)
+            s['nombre'] as String: s['cantidad'] as int,
+        },
+        total: data['total'] as int,
+      );
+      if (result.version.isEmpty ||
+          version != null && result.version != version ||
+          result.counts.length != 4 ||
+          result.counts.values.fold(0, (sum, n) => sum + n) != result.total) {
+        throw const FormatException('Invalid block summary');
+      }
+      if (kDebugMode) debugPrint('[blocks] $method success');
+      return result;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('[blocks] $method failed ${error.runtimeType}');
+      }
+      rethrow;
+    }
+  }
 
   Future<TurnSnapshot> request({String? version, List<Turn>? turns}) async {
     final method = turns == null ? 'GET' : 'PUT';

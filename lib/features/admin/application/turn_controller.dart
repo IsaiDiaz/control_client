@@ -33,6 +33,9 @@ class TurnController {
   final rows = <TurnDraft>[];
   bool busy = false, dirty = false;
   String? notice;
+  String? blockError;
+  static const noNewBlocks = 'No hay bloques nuevos para generar.';
+  bool generating = false;
   int revision = 0;
 
   void cancel() {
@@ -54,6 +57,7 @@ class TurnController {
   }
 
   void changed() {
+    blockError = null;
     dirty = true;
     notice = null;
   }
@@ -195,6 +199,45 @@ class TurnController {
       return false;
     } finally {
       busy = false;
+    }
+  }
+
+  Future<bool> generate(Future<bool> Function(BlockPreview) confirm) async {
+    if (dirty || busy) return false;
+    generating = busy = true;
+    blockError = null;
+    var submitted = false;
+    try {
+      final preview = await service.blocks();
+      if (preview.total == 0) {
+        blockError = noNewBlocks;
+        await load();
+        return false;
+      }
+      if (!await confirm(preview)) return false;
+      submitted = true;
+      await service.blocks(version: preview.version);
+      await load();
+      if (saved == null) {
+        blockError = 'Vuelve a abrir Turnos para comprobar los bloqueos.';
+      }
+      return true;
+    } catch (error) {
+      if (error is ClientException &&
+          const {400, 403, 409}.contains(error.statusCode)) {
+        if (error.statusCode == 409) await load();
+        final message = error.response['message'];
+        blockError = message is String && message.isNotEmpty
+            ? message
+            : 'Revisa la BASE, los turnos y tu participación.';
+      } else {
+        blockError = submitted
+            ? 'Resultado por verificar. Comprueba los turnos antes de repetir.'
+            : 'No se pudo consultar la generación. Revisa la conexión.';
+      }
+      return false;
+    } finally {
+      generating = busy = false;
     }
   }
 }

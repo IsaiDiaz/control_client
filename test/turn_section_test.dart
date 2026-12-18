@@ -32,6 +32,38 @@ void main() {
         'http://example.test',
         httpClientFactory: () => MockClient((req) async {
           requests.add(req);
+          if (req.url.path == '/api/control/proyectos/a/bloques') {
+            if (req.method == 'POST') {
+              expect(jsonDecode(req.body), {'version': 'preview'});
+              if (conflict) {
+                return http.Response('{"message":"Datos cambiaron."}', 409);
+              }
+              turns = [
+                {
+                  'id': 'saved',
+                  'orden': 1,
+                  'inicio': 1,
+                  'fin': 9,
+                  'bloqueado': true,
+                },
+              ];
+            }
+            return http.Response(
+              jsonEncode({
+                'proyecto': 'Proyecto A',
+                'version': 'preview',
+                'turnos': [
+                  {'orden': 1},
+                ],
+                'sectores': [
+                  for (final s in ['SOBRES', 'ORIGINAL', 'COPIA', 'PREGUNTAS'])
+                    {'nombre': 'IMPRESION_$s', 'cantidad': 1},
+                ],
+                'total': 4,
+              }),
+              200,
+            );
+          }
           expect(req.url.path, '/api/control/proyectos/a/turnos');
           if (req.method == 'PUT') {
             if (conflict) return http.Response('{"message":"conflict"}', 409);
@@ -60,6 +92,68 @@ void main() {
       'a',
       () => true,
     );
+  });
+
+  testWidgets('generación plegada: cancelar, conflicto y confirmar una vez', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: ToastificationWrapper(
+          child: MaterialApp(
+            theme: appTheme,
+            builder: (_, child) => NoticeHost(child: child!),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: TurnSection(
+                  service: service,
+                  enabled: true,
+                  allowGeneration: true,
+                  onDraft: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Generar bloques');
+    expect(find.textContaining('Proyecto A'), findsOneWidget);
+    expect(find.textContaining('Preguntas: 1'), findsOneWidget);
+    expect(find.textContaining('Total de bloques nuevos: 4'), findsOneWidget);
+    await tap('Cancelar');
+    expect(requests.single.method, 'GET');
+    conflict = true;
+    await tap('Generar bloques');
+    await tap('Confirmar');
+    expect(find.text('Datos cambiaron.'), findsOneWidget);
+    expect(find.text('Bloques generados.'), findsNothing);
+    expect(requests.last.url.path, endsWith('/turnos'));
+    conflict = false;
+    await tester.tap(find.text('Generar bloques'));
+    await tester.tap(find.text('Generar bloques'));
+    await tester.pumpAndSettle();
+    await tap('Confirmar');
+    expect(requests.map((r) => r.method), [
+      'GET',
+      'GET',
+      'POST',
+      'GET',
+      'GET',
+      'POST',
+      'GET',
+    ]);
+    expect(find.text('Bloques generados.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Bloques generados.'), findsNothing);
+    await tap('Turnos');
+    expect(find.text('Con bloques'), findsOneWidget);
   });
 
   test('coverage counts real seats, supports unit ranges, rejects overlap and refreshes stale edits', () async {
@@ -292,6 +386,7 @@ void main() {
                     service: service,
                     enabled: true,
                     afterImport: 'cargar',
+                    allowGeneration: true,
                     onDraft: (value) => draft = value,
                   ),
                 ),
@@ -302,6 +397,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(draft, isTrue);
+      await tester.tap(find.text('Generar bloques'));
+      await tester.pumpAndSettle();
       expect(requests.single.method, 'GET');
       expect(find.text('9'), findsOneWidget);
       await tester.tap(find.text('Cancelar'));
