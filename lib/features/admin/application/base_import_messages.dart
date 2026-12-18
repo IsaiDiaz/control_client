@@ -38,6 +38,7 @@ String? baseDetail(String? reason) {
     'Número de butaca duplicado en el archivo.',
     'Número de butaca duplicado en el proyecto.',
     'La butaca ya existe; se omitió.',
+    'La butaca nueva pertenece a un turno con bloques.',
     'La butaca no existe en el proyecto.',
     'La butaca ya tiene recinto.',
     'Recinto vacío.',

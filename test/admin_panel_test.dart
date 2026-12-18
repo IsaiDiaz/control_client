@@ -12,6 +12,7 @@ import 'support/provider_harness.dart';
 import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/application/admin_controller.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
+import 'package:control_client/features/admin/presentation/turn_section.dart';
 import 'package:control_client/features/access/presentation/session_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -290,6 +291,95 @@ void main() {
       await tester.pumpAndSettle();
     }
   });
+
+  testWidgets(
+    'BASE opens an unsaved turn proposal scoped to the selected project',
+    (tester) async {
+      final calls = <String>[];
+      final service = ProjectService(
+        client((request) async {
+          if (request.url.path.endsWith('/turnos')) {
+            calls.add('${request.method} ${request.url.path}');
+            return json({
+              'version': 'v1',
+              'limite': 20,
+              'butacas': [2, 7],
+              'turnos': [],
+            });
+          }
+          if (request.method == 'POST') {
+            expect(request.url.path, '/api/control/proyectos/a/base');
+            return json({'created': 2, 'omitted': 0, 'rows': []});
+          }
+          return list([project('a', 'Destino'), project('b', 'Otro')]);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: adminPage(
+            service: service,
+            onLogout: () {},
+            pickFile: ({required acceptedTypeGroups}) async =>
+                XFile.fromData(Uint8List(1), name: 'base.xlsx'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['Destino', 'Cargar BASE', 'Continuar', 'Cerrar']) {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(calls, ['GET /api/control/proyectos/a/turnos']);
+      expect(find.text('Turnos · Sin guardar'), findsOneWidget);
+      final other = find.byKey(const ValueKey('b'));
+      final section = find.byType(TurnSection);
+      final fields = find.descendant(
+        of: section,
+        matching: find.byType(TextFormField),
+      );
+      await tester.enterText(fields.last, '6');
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      for (final width in [1440.0, 768.0]) {
+        tester.view.physicalSize = Size(width, 1000);
+        await tester.pumpAndSettle();
+        final bounds = tester.getRect(section);
+        expect(
+          bounds.top,
+          greaterThan(tester.getBottomLeft(find.text('Completar recintos')).dy),
+        );
+        expect(
+          bounds.bottom,
+          lessThan(tester.getTopLeft(find.text('Reiniciar proyecto')).dy),
+        );
+        expect(bounds.bottom, lessThan(tester.getTopLeft(other).dy));
+        final editor = tester.getTopLeft(find.text('Editar proyecto'));
+        if (width == 1440) {
+          expect(editor.dx, greaterThan(bounds.right));
+        } else {
+          expect(editor.dy, greaterThan(bounds.bottom));
+        }
+        expect(
+          find.descendant(of: section, matching: find.text('6')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+      expect(tester.widget<ListTile>(other).enabled, isFalse);
+      await tester.ensureVisible(find.text('Cancelar'));
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(other).enabled, isTrue);
+      await tester.ensureVisible(other);
+      await tester.tap(other);
+      await tester.pumpAndSettle();
+      expect(find.text('Guardar turnos'), findsNothing);
+      expect(calls.length, 1);
+    },
+  );
 
   testWidgets('Completar recintos locks the target and shows omissions', (
     tester,

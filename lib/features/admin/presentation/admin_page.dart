@@ -17,6 +17,8 @@ import '../application/base_import_messages.dart';
 import '../application/users_controller.dart';
 import '../data/base_import_service.dart';
 import '../data/project_service.dart';
+import '../data/turn_service.dart';
+import 'turn_section.dart';
 import 'base_import_dialog.dart';
 import 'inline_notice.dart';
 import 'users_page.dart';
@@ -51,11 +53,16 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   AdminController get _controller =>
       ref.read(adminProvider(widget.session).notifier);
   final _form = GlobalKey<FormState>();
+  // Reparent the live draft across PC/tablet and reduced-motion layouts.
+  final _turnSection = GlobalKey();
   bool _users = false;
   bool _visitedUsers = false;
   bool _importingBase = false;
   bool _uploadingUsers = false;
-  bool get _projectBusy => _importingBase || _controller.busy;
+  bool _turnDraft = false;
+  int _turnRevision = 0;
+  String? _afterImport;
+  bool get _projectBusy => _importingBase || _controller.busy || _turnDraft;
 
   @override
   void initState() {
@@ -261,7 +268,13 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 label: const Text('Recargar'),
               ),
               TextButton.icon(
-                onPressed: _projectBusy ? null : () => _controller.select(null),
+                onPressed: _projectBusy
+                    ? null
+                    : () {
+                        if (_projectBusy) return;
+                        _afterImport = null;
+                        _controller.select(null);
+                      },
                 icon: const Icon(Icons.add),
                 label: const Text('Nuevo proyecto'),
               ),
@@ -311,7 +324,11 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                             ? null
                             : () => _addProjectUsers(project.id),
                       ),
-                      onTap: () => _controller.select(project),
+                      onTap: () {
+                        if (_projectBusy) return;
+                        _afterImport = null;
+                        _controller.select(project);
+                      },
                     ),
                 ],
               ),
@@ -328,7 +345,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     VoidCallback? guarded(VoidCallback action) {
       if (_projectBusy) return null;
       return () {
-        if (visible && _controller.selectedId == projectId) action();
+        if (!_projectBusy && visible && _controller.selectedId == projectId) {
+          action();
+        }
       };
     }
 
@@ -375,6 +394,25 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             );
           },
         ),
+        if (widget.session.admittedAdmin)
+          KeyedSubtree(
+            key: _turnSection,
+            child: TurnSection(
+              key: ValueKey((widget.session, projectId, _turnRevision)),
+              service: TurnService(
+                _controller.service.client,
+                projectId ?? '',
+                _controller.service.canWrite,
+              ),
+              enabled: visible && !_importingBase && !_controller.busy,
+              afterImport: visible ? _afterImport : null,
+              onDraft: (value) {
+                if (mounted && value != _turnDraft) {
+                  setState(() => _turnDraft = value);
+                }
+              },
+            ),
+          ),
         const Divider(height: 32),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
@@ -627,6 +665,16 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           details: details,
         ),
       );
+      if (mounted &&
+          controller == _controller &&
+          controller.selectedId == projectId &&
+          mode != 'completar_recintos' &&
+          result.created > 0) {
+        setState(() {
+          _afterImport = mode;
+          _turnRevision++;
+        });
+      }
     } on BaseImportException catch (failure) {
       if (!mounted) return;
       final details = AdminController.importDetails(failure.rows);
@@ -665,7 +713,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Se eliminarán los bloques, eventos, butacas, casos especiales, '
+                'Se eliminarán los bloques, eventos, butacas, turnos, casos especiales, '
                 'comentarios, observaciones, asignaciones de usuarios y mensajes de este proyecto. '
                 'Se conservarán el proyecto y su configuración, las cuentas, los catálogos compartidos y los archivos. '
                 '\n\nEsta acción no se puede deshacer. '
@@ -705,5 +753,11 @@ class _AdminPageState extends ConsumerState<AdminPage> {
       return;
     }
     await _controller.resetProject(confirmation: enteredName);
+    if (mounted && _controller.selectedId == projectId) {
+      setState(() {
+        _afterImport = null;
+        _turnRevision++;
+      });
+    }
   }
 }
