@@ -2,27 +2,31 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:pocketbase/pocketbase.dart' show UnsubscribeFunc;
+import 'package:pocketbase/pocketbase.dart'
+    show ClientException, UnsubscribeFunc;
 
 import '../data/access_service.dart';
 import '../../../core/app_platform.dart';
 import '../../../core/app_providers.dart';
-import '../../auth/application/login_controller.dart';
+import '../../../core/admission_policy.dart';
 
 final accessProvider = NotifierProvider.autoDispose
     .family<AccessController, AccessState, SessionKey>(AccessController.new);
 
 class AccessState {
   const AccessState({
+    this.policy = const AdmissionPolicy.production(),
     this.snapshot,
     this.principalAdministrator,
     this.known = false,
     this.refreshing = false,
+    this.disconnected = false,
     this.error,
   });
+  final AdmissionPolicy policy;
   final AccessSnapshot? snapshot;
   final bool? principalAdministrator;
-  final bool known, refreshing;
+  final bool known, refreshing, disconnected;
   final String? error;
   bool get administrator =>
       principalAdministrator != false && snapshot?.administrator == true;
@@ -30,14 +34,17 @@ class AccessState {
       canNavigate(platform, admittedAdmin) &&
       (administrator || (!snapshot!.accountOnly && snapshot!.projectHasBase));
 
-  bool canNavigate(AppPlatform platform, bool admittedAdmin) {
+  bool canNavigate(AppPlatform platform, bool admittedAdmin) =>
+      known && canDisplay(platform, admittedAdmin);
+
+  bool canDisplay(AppPlatform platform, bool admittedAdmin) {
     final current = snapshot;
-    if (!known || current == null) return false;
+    if (current == null) return false;
     if (current.administrator && !administrator) return false;
     if (current.administrator && !admittedAdmin) return false;
     final role = current.principalRole.name;
     if (!current.administrator && role == 'ADMINISTRADOR') return false;
-    return roleAllowed(platform, role, admittedAdmin);
+    return policy.allows(platform, role, admittedAdmin);
   }
 }
 
@@ -52,6 +59,7 @@ class AccessController extends Notifier<AccessState> {
   bool _resetSignaled = false;
   bool _resetAttempted = false;
   bool _reconnecting = false;
+  Stopwatch? _outage;
   String? _lastMembershipProjectId;
   bool _disposed = false, _running = false, _pending = false;
   int _generation = 0;
@@ -106,11 +114,14 @@ class AccessController extends Notifier<AccessState> {
     _started = true;
     service.onDisconnect(() {
       if (!_alive) return;
+      if (kDebugMode) _outage ??= Stopwatch()..start();
       ++_generation;
       _pending = false;
       state = AccessState(
         snapshot: snapshot,
+        policy: state.policy,
         principalAdministrator: principalAdministrator,
+        disconnected: true,
         error: 'Conexión interrumpida. Reintenta para verificar tu acceso.',
       );
     });
@@ -121,7 +132,9 @@ class AccessController extends Notifier<AccessState> {
     if (!_alive) return;
     ++_generation;
     state = AccessState(
-      snapshot: snapshot,
+      snapshot: _resetSignaled ? null : snapshot,
+      policy: state.policy,
+      disconnected: state.disconnected,
       principalAdministrator: principalAdministrator,
       refreshing: true,
     );
@@ -168,6 +181,19 @@ class AccessController extends Notifier<AccessState> {
     onPrincipalVerified: (user, principal) async {
       if (!_current(generation)) return;
       if (user.id != session.user) throw StateError('Session identity changed');
+      final admin = principal.name == 'ADMINISTRADOR';
+      final previous = snapshot?.principalRole;
+      if (principalAdministrator != admin ||
+          previous != null &&
+              (previous.id != principal.id ||
+                  previous.name != principal.name)) {
+        state = AccessState(principalAdministrator: admin, refreshing: true);
+        if (kDebugMode) {
+          debugPrint(
+            '[access] Verified principal authority administrator=$admin',
+          );
+        }
+      }
       if (!_resetAttempted) {
         final unsubscribe = await service.watchProjectReset(user.id, (
           projectId,
@@ -189,21 +215,6 @@ class AccessController extends Notifier<AccessState> {
         _resetAttempted = true;
         _resetSubscription = unsubscribe;
       }
-      final admin = principal.name == 'ADMINISTRADOR';
-      if (principalAdministrator != admin) {
-        state = AccessState(
-          snapshot: snapshot,
-          principalAdministrator: admin,
-          known: known,
-          refreshing: state.refreshing,
-          error: error,
-        );
-        if (kDebugMode) {
-          debugPrint(
-            '[access] Verified principal authority administrator=$admin',
-          );
-        }
-      }
       final authority = (principal.id, admin);
       if (_authoritySubscriptions != authority) {
         await _syncTopics({
@@ -215,6 +226,23 @@ class AccessController extends Notifier<AccessState> {
     },
   );
 
+  void _discardRevokedGrant(AccessSnapshot next) {
+    final previous = snapshot;
+    if (previous == null) return;
+    if (!previous.accountOnly &&
+            (previous.project?.id != next.project?.id ||
+                previous.membership?.id != next.membership?.id ||
+                previous.role.id != next.role.id ||
+                previous.role.name != next.role.name ||
+                previous.projectHasBase && !next.projectHasBase) ||
+        !next.permissionCodes.containsAll(previous.permissionCodes)) {
+      state = AccessState(
+        principalAdministrator: principalAdministrator,
+        refreshing: true,
+      );
+    }
+  }
+
   Future<void> resync() async {
     if (!_alive) return;
     _pending = true;
@@ -224,6 +252,8 @@ class AccessController extends Notifier<AccessState> {
     var attemptGeneration = _generation;
     state = AccessState(
       snapshot: snapshot,
+      policy: state.policy,
+      disconnected: state.disconnected,
       principalAdministrator: principalAdministrator,
       refreshing: true,
     );
@@ -240,6 +270,11 @@ class AccessController extends Notifier<AccessState> {
         final unsubscribe = await service.watch('PB_CONNECT', () {
           // Initial sync already awaits this POST; invalidate only on reconnect.
           if (_connect == null || !_alive) return;
+          if (kDebugMode && _outage != null) {
+            debugPrint(
+              '[access] PB_CONNECT +${_outage!.elapsedMilliseconds}ms',
+            );
+          }
           _reconnecting = true;
           invalidate();
         });
@@ -261,19 +296,19 @@ class AccessController extends Notifier<AccessState> {
           if (!_current(generation)) continue;
         }
         var next = await _read(generation);
-        if (!_alive) return;
         if (!_current(generation)) continue;
+        _discardRevokedGrant(next);
         final topics = service.topics(next);
         await _syncTopics(topics, generation);
         if (!_current(generation)) continue;
         // Subscribe first, then reread to close the initial read/subscribe race.
         next = await _read(generation);
-        if (!_alive) return;
+        if (!_current(generation)) continue;
+        _discardRevokedGrant(next);
         if (!mapEquals(topics, service.topics(next))) {
           _pending = true;
           continue;
         }
-        if (generation != _generation) continue;
         if (!service.connected) throw StateError('Disconnected');
         if (!next.administrator &&
             !session.projectChosen &&
@@ -310,12 +345,19 @@ class AccessController extends Notifier<AccessState> {
         }
         state = AccessState(
           snapshot: next,
+          policy: AdmissionPolicy.forApi(service.client.baseURL),
           principalAdministrator: principalAdministrator,
           known: true,
           error: _selectionRejected
               ? 'No se pudo seleccionar el proyecto. Selecciona otro o reintenta.'
               : null,
         );
+        if (kDebugMode && _outage != null) {
+          debugPrint(
+            '[access] synchronized +${_outage!.elapsedMilliseconds}ms',
+          );
+          _outage = null;
+        }
       }
     } catch (failure) {
       if (attemptGeneration == _generation) _pending = false;
@@ -325,11 +367,19 @@ class AccessController extends Notifier<AccessState> {
           session.candidateProjectId = null;
           _selectionRejected = true;
           _pending = true;
+          return;
         }
+        final denied =
+            failure is InvalidProjectRole ||
+            failure is ClientException &&
+                const {401, 403, 404}.contains(failure.statusCode);
         state = AccessState(
-          snapshot: snapshot,
+          snapshot: denied ? null : snapshot,
+          policy: state.policy,
           principalAdministrator: principalAdministrator,
-          error: 'No se pudo verificar tu acceso. Reintenta cuando tengas conexión.',
+          error: denied
+              ? 'No se pudo confirmar tu autorización. Reintenta o cierra sesión.'
+              : 'No se pudo verificar tu acceso. Reintenta cuando tengas conexión.',
         );
       }
     } finally {

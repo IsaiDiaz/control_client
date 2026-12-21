@@ -429,6 +429,7 @@ class _LifecycleAccessService extends FakeAccessService {
     String topic,
     VoidCallback callback, {
     String? filter,
+    String? fields,
   }) async {
     events.add('subscribe:$topic');
     if (blockSubscribe) {

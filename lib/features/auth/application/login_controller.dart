@@ -2,10 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/admission_policy.dart';
 import '../../../core/app_platform.dart';
 import '../../../core/app_providers.dart';
 import '../data/auth_service.dart';
 import '../../access/application/access_controller.dart';
+
+export '../../../core/admission_policy.dart' show roleAllowed;
 
 final loginProvider = NotifierProvider<LoginController, LoginState>(
   LoginController.new,
@@ -119,15 +122,16 @@ class LoginController extends Notifier<LoginState> {
       if (user == null) throw AuthFailure.other;
       final (project, role) = await service.resolveProjectRole();
       if (!_current(generation)) return;
-      final loopbackHost =
+      final policy = AdmissionPolicy.forApi(service.client.baseURL);
+      final needsProbe =
           platform == AppPlatform.windowsDesktop ||
-              (platform == AppPlatform.macosDesktopDev ||
-                      platform == AppPlatform.linuxDesktopDev) &&
-                  role == 'ADMINISTRADOR'
-          ? await service.isLoopbackHost
-          : false;
+          (platform == AppPlatform.macosDesktopDev ||
+                  platform == AppPlatform.linuxDesktopDev) &&
+              role == 'ADMINISTRADOR';
+      final loopbackHost =
+          !policy.testing && needsProbe && await service.isLoopbackHost;
       if (!_current(generation)) return;
-      if (!roleAllowed(platform, role, loopbackHost)) {
+      if (!policy.allows(platform, role, loopbackHost)) {
         roleDeniedMessage =
             role == 'ADMINISTRADOR' &&
                 (platform == AppPlatform.windowsDesktop ||
@@ -250,20 +254,3 @@ String _platformName(AppPlatform platform) => switch (platform) {
   AppPlatform.linuxDesktopDev => 'Linux',
   AppPlatform.unsupported => 'esta plataforma',
 };
-
-bool roleAllowed(AppPlatform platform, String role, bool loopbackHost) =>
-    switch (platform) {
-      AppPlatform.androidMobile => const {
-        'ADMINISTRADOR',
-        'SUPERVISOR',
-        'IMPRESOR',
-        'ENSOBRADOR',
-        'TECNICO',
-        'INVITADO',
-      }.contains(role),
-      AppPlatform.windowsDesktop ||
-      AppPlatform.macosDesktopDev ||
-      AppPlatform.linuxDesktopDev =>
-        role == 'ADMINISTRADOR' && loopbackHost || role == 'LAPTOP',
-      AppPlatform.unsupported => false,
-    };

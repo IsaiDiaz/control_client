@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/notices.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
+import '../../../shared/widgets/sync_barrier.dart';
 import '../../account/application/account_controller.dart';
 import '../application/access_controller.dart';
 import '../application/navigation_catalog.dart';
@@ -74,7 +75,8 @@ class _AccessPageState extends ConsumerState<AccessPage> {
         setState(() => _activePermission = null);
       }
       if (mounted &&
-          (next.known &&
+          (previous?.known == true && !next.known ||
+              next.known &&
                   previous?.snapshot?.membership != null &&
                   next.snapshot?.membership == null ||
               next.principalAdministrator == false &&
@@ -103,58 +105,70 @@ class _AccessPageState extends ConsumerState<AccessPage> {
   Widget build(BuildContext context) {
     final access = ref.watch(accessProvider(widget.session));
     final controller = ref.read(accessProvider(widget.session).notifier);
-    final snapshot = access.snapshot;
-    final blocked = !access.canNavigate(
-      ref.watch(platformProvider),
-      widget.session.admittedAdmin,
-    );
+    final platform = ref.watch(platformProvider);
+    final snapshot = access.canDisplay(platform, widget.session.admittedAdmin)
+        ? access.snapshot
+        : null;
+    final blocked = !access.known;
+    if (snapshot == null) {
+      if (blocked && access.error == null) {
+        return const Center(child: MosaicLoader());
+      }
+      final recovery = AccessRecovery(
+        message: access.error ?? 'No se pudo confirmar el acceso a esta plataforma. Reintenta o cierra sesión.',
+        retry: controller.resync,
+        logout: widget.onLogout,
+      );
+      return access.disconnected
+          ? DelayedStatus(
+              placeholder: const Center(child: MosaicLoader()),
+              child: recovery,
+            )
+          : recovery;
+    }
     // The admin tabs this role may open. The admin workspace exists only when
     // there is at least one, so its default tab below always has a value.
     final adminPermissions = {
       for (final route in authorizedRoutes(
         adminRoutes,
-        snapshot?.permissionCodes ?? const {},
+        snapshot.permissionCodes,
       ))
         route.permission,
     };
-    final admin =
-        snapshot?.administrator == true &&
-        widget.session.admittedAdmin &&
-        adminPermissions.isNotEmpty &&
-        (access.principalAdministrator != false || !access.known);
-    final routes = snapshot != null && !snapshot.accountOnly
+    final admin = access.administrator && adminPermissions.isNotEmpty;
+    final routes = !snapshot.accountOnly
         ? authorizedRoutes([
             ...operationRoutes,
             if (admin) ...adminRoutes,
           ], snapshot.permissionCodes)
         : const <NavigationRoute>[];
-    final profile = access.known
-        ? () => showDialog<void>(
-            context: context,
-            builder: (_) {
-              final current = snapshot!;
-              final membership = current.membership;
-              return IdentityDialog(
-                controller: ref.read(accountProvider(widget.session)),
-                user: current.user,
-                roleDescription:
-                    membership == null ||
-                        membership.roleId.isEmpty
-                    ? '${current.principalRole.name} (principal${membership == null ? '' : ', heredado'})'
-                    : '${current.role.name} (del proyecto)',
-                onLogout: widget.onLogout,
-                rememberUsername: widget.rememberUsername,
-                onSaved: (changed) {
-                  if (changed) {
-                    widget.onLogout();
-                  } else {
-                    controller.invalidate();
-                  }
-                },
-              );
+    void profile() {
+      if (!controller.known || controller.snapshot != snapshot) return;
+      showDialog<void>(
+        context: context,
+        builder: (_) {
+          final current = snapshot;
+          final membership = current.membership;
+          return IdentityDialog(
+            controller: ref.read(accountProvider(widget.session)),
+            user: current.user,
+            roleDescription: membership == null || membership.roleId.isEmpty
+                ? '${current.principalRole.name} (principal${membership == null ? '' : ', heredado'})'
+                : '${current.role.name} (del proyecto)',
+            onLogout: widget.onLogout,
+            rememberUsername: widget.rememberUsername,
+            onSaved: (changed) {
+              if (changed) {
+                widget.onLogout();
+              } else {
+                controller.invalidate();
+              }
             },
-          )
-        : null;
+          );
+        },
+      );
+    }
+
     void navigate(NavigationRoute route) {
       final currentAccess = ref.read(accessProvider(widget.session));
       if (!mounted ||
@@ -172,7 +186,7 @@ class _AccessPageState extends ConsumerState<AccessPage> {
     final operation = operationRoutes
         .where((route) => route.permission == _activePermission)
         .firstOrNull;
-    final adminPage = snapshot != null && admin
+    final adminPage = admin
         ? widget.adminPageBuilder(
             session: widget.session,
             onLogout: widget.onLogout,
@@ -188,142 +202,88 @@ class _AccessPageState extends ConsumerState<AccessPage> {
             rememberUsername: widget.rememberUsername,
           )
         : null;
-    return Stack(
-      children: [
-        if (adminPage != null)
-          Positioned.fill(
-            child: Offstage(
-              offstage: operation != null,
-              child: ExcludeFocus(
-                excluding: blocked,
-                child: AbsorbPointer(absorbing: blocked, child: adminPage),
-              ),
-            ),
-          ),
-        Positioned.fill(
-          child: operation != null
-              ? WorkInProgressPage(
-                  title: operation.title,
-                  session: widget.session,
-                  permission: operation.permission,
-                  routes: routes,
-                  onNavigate: navigate,
-                  onProfile: profile,
-                  onLogout: widget.onLogout,
-                )
-              : !access.known && snapshot == null
-              ? access.error == null
-                    ? const Center(child: MosaicLoader())
-                    : AccessRecovery(
-                        message: access.error!,
-                        retry: controller.resync,
-                        logout: widget.onLogout,
-                      )
-              : blocked && !admin
-              ? AccessRecovery(
-                  message: 'No se pudo confirmar el acceso a esta plataforma. Reintenta o cierra sesión.',
-                  retry: controller.resync,
-                  logout: widget.onLogout,
-                )
-              : snapshot == null
-              ? const Center(child: MosaicLoader())
-              : ExcludeFocus(
-                  excluding: blocked,
-                  child: AbsorbPointer(
-                    absorbing: blocked,
-                    child:
-                        admin && access.principalAdministrator != false
-                        ? const SizedBox.shrink()
-                        : SessionPage(
-                            user: snapshot.user,
-                            accountOnly: snapshot.accountOnly,
-                            assignedProjects: snapshot.assignedProjects,
-                            onSelectProject:
-                                access.known &&
-                                    controller.canSelectProject &&
-                                    snapshot.assignedProjects.isNotEmpty
-                                ? controller.selectProject
-                                : null,
-                            projectName: snapshot.project?.name,
-                            role: snapshot.role.name,
-                            roleDescription: snapshot.membership == null
-                                ? 'principal'
-                                : snapshot.membership!
-                                      .roleId
-                                      .isEmpty
-                                ? 'heredado'
-                                : 'del proyecto',
-                            permissions: access.known && !snapshot.accountOnly
-                                ? snapshot.permissions
-                                : null,
-                            routes: routes,
-                            onNavigate: navigate,
-                            onLogout: widget.onLogout,
-                            onProfile: profile,
+    return SyncBarrier(
+      blocked: blocked,
+      connectionLost: access.disconnected,
+      immediate: access.error != null && !access.disconnected,
+      status: blocked && access.error != null
+          ? AccessRecovery(
+              message: access.error!,
+              retry: controller.resync,
+              logout: widget.onLogout,
+            )
+          : blocked || access.error != null
+          ? SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 8,
+                      children: [
+                        if (blocked && (adminPage == null || operation != null))
+                          const MosaicLoader(),
+                        Flexible(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(access.error ?? 'Verificando acceso…'),
                           ),
-                  ),
-                ),
-        ),
-        if (snapshot != null &&
-            (access.refreshing ||
-                access.error != null ||
-                blocked && !access.known))
-          Positioned(
-            top: 8,
-            right: 8,
-            child: Card(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Admin shows its own progress below this recovery panel.
-                          if (access.refreshing &&
-                              (adminPage == null || operation != null))
-                            const Padding(
-                              padding: EdgeInsets.only(right: 8),
-                              child: MosaicLoader(),
-                            ),
-                          Flexible(
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                access.error ?? 'Verificando acceso…',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (blocked)
-                        Wrap(
-                          runSpacing: 16,
-                          alignment: WrapAlignment.end,
-                          children: [
-                            TextButton(
-                              onPressed: controller.resync,
-                              child: const Text('Reintentar'),
-                            ),
-                            TextButton(
-                              onPressed: widget.onLogout,
-                              child: const Text('Cerrar sesión'),
-                            ),
-                          ],
                         ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
+            )
+          : null,
+      child: Stack(
+        children: [
+          if (adminPage != null)
+            Positioned.fill(
+              child: Offstage(offstage: operation != null, child: adminPage),
             ),
+          Positioned.fill(
+            child: operation != null
+                ? WorkInProgressPage(
+                    title: operation.title,
+                    session: widget.session,
+                    permission: operation.permission,
+                    routes: routes,
+                    onNavigate: navigate,
+                    onProfile: profile,
+                    onLogout: widget.onLogout,
+                  )
+                : admin
+                ? const SizedBox.shrink()
+                : SessionPage(
+                    user: snapshot.user,
+                    accountOnly: snapshot.accountOnly,
+                    assignedProjects: snapshot.assignedProjects,
+                    onSelectProject:
+                        !widget.session.projectChosen &&
+                            snapshot.assignedProjects.isNotEmpty
+                        ? controller.selectProject
+                        : null,
+                    projectName: snapshot.project?.name,
+                    role: snapshot.role.name,
+                    roleDescription: snapshot.membership == null
+                        ? 'principal'
+                        : snapshot.membership!.roleId.isEmpty
+                        ? 'heredado'
+                        : 'del proyecto',
+                    permissions: !snapshot.accountOnly
+                        ? snapshot.permissions
+                        : null,
+                    routes: routes,
+                    onNavigate: navigate,
+                    onLogout: widget.onLogout,
+                    onProfile: profile,
+                  ),
           ),
-      ],
+        ],
+      ),
     );
   }
 }

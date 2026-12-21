@@ -16,12 +16,14 @@ class TurnSection extends StatefulWidget {
     required this.onDraft,
     required this.enabled,
     this.allowGeneration = false,
+    this.onGenerated,
     this.afterImport,
   });
   final TurnService service;
   final ValueChanged<bool> onDraft;
   final bool enabled;
   final bool allowGeneration;
+  final VoidCallback? onGenerated;
   final String? afterImport;
 
   @override
@@ -114,6 +116,7 @@ class _TurnSectionState extends State<TurnSection> {
       context,
       listen: false,
     ).read(noticeProvider.notifier).success('Bloques generados.');
+    widget.onGenerated?.call();
   }
 
   @override

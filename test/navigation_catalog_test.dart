@@ -83,7 +83,7 @@ void main() {
     expect(find.byType(Divider), findsNWidgets(2));
   });
 
-  testWidgets('operation entries sit under process subheadings; Archivos is plain', (
+  testWidgets('drawer keeps legacy area order with full and partial access', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(800, 2400);
@@ -100,24 +100,22 @@ void main() {
     ));
     double y(Finder finder) => tester.getTopLeft(finder).dy;
     Finder tile(String code) => find.byKey(ValueKey(code));
-    final production = find.text('PRODUCCIÓN');
-    final handover = find.text('TRASPASOS');
-    final tracking = find.text('SEGUIMIENTO');
     final order = [
-      production,
+      find.text('Administración'),
+      tile('PANTALLA_PROYECTOS'),
+      tile('PANTALLA_USUARIOS'),
+      find.text('Operación'),
       tile('PANTALLA_IMPRESION'),
+      tile('PANTALLA_ENTREGA_SUP'),
       tile('PANTALLA_REVISION'),
       tile('PANTALLA_DOBLADO'),
       tile('PANTALLA_ENSOBRADO'),
       tile('PANTALLA_CONTROL_CALIDAD_1'),
       tile('PANTALLA_CONTROL_CALIDAD_2'),
       tile('PANTALLA_DIVISION'),
-      tile('PANTALLA_REHACER'),
-      handover,
-      tile('PANTALLA_ENTREGA_SUP'),
       tile('PANTALLA_ENTREGA'),
       tile('PANTALLA_RECEPCION'),
-      tracking,
+      tile('PANTALLA_REHACER'),
       tile('PANTALLA_MONITOR'),
       tile('PANTALLA_CASOS_ESPECIALES'),
       tile('PANTALLA_ARCHIVOS'),
@@ -126,22 +124,35 @@ void main() {
       expect(y(order[i]), greaterThan(y(order[i - 1])), reason: '$i');
     }
     expect(find.text('Operación'), findsOneWidget);
+    for (final heading in ['PRODUCCIÓN', 'TRASPASOS', 'SEGUIMIENTO']) {
+      expect(find.text(heading), findsNothing);
+    }
     // Archivos is a plain entry: no heading of its own.
     expect(find.text('Archivos'), findsOneWidget);
     expect(find.byType(ExpansionTile), findsNWidgets(2));
 
-    // Permission filtering hides a subheading with no visible entries.
+    const partial = [
+      'PANTALLA_ENTREGA_SUP',
+      'PANTALLA_REVISION',
+      'PANTALLA_RECEPCION',
+      'PANTALLA_REHACER',
+      'PANTALLA_MONITOR',
+    ];
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: NavigationMenu(
-          routes: authorizedRoutes(operationRoutes, {'PANTALLA_MONITOR'}),
+          routes: authorizedRoutes(operationRoutes, partial.reversed.toSet()),
+          selectedPermission: 'PANTALLA_REVISION',
           onSelected: (_) {},
         ),
       ),
     ));
-    expect(tracking, findsOneWidget);
-    expect(production, findsNothing);
-    expect(handover, findsNothing);
+    expect(find.text('Operación'), findsOneWidget);
+    expect(find.byType(ListTile), findsNWidgets(partial.length + 1));
+    for (var i = 1; i < partial.length; i++) {
+      expect(y(tile(partial[i])), greaterThan(y(tile(partial[i - 1]))));
+    }
+    expect(tester.widget<ListTile>(tile('PANTALLA_REVISION')).selected, isTrue);
     expect(find.byType(Divider), findsNothing);
   });
 

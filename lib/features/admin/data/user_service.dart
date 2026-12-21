@@ -294,6 +294,22 @@ class UserService {
   Future<List<Membership>> allAssignments() =>
       _run('All assignments', _memberships);
 
+  Future<Set<String>> occupiedMemberships(String project) =>
+      _run('Project occupancy', () async {
+        _requireAccess();
+        final data = await client.send<Map<String, dynamic>>(
+          '/api/control/proyectos/${Uri.encodeComponent(project)}/ocupacion',
+          method: 'GET',
+        ).timeout(const Duration(seconds: 15));
+        _requireAccess();
+        final ids = data['ocupados'];
+        if (ids is! List ||
+            ids.any((id) => id is! String || id.isEmpty || id.trim() != id)) {
+          throw const FormatException();
+        }
+        return ids.cast<String>().toSet();
+      });
+
   Future<User> user(String id) => _run(
     'Detail',
     () async => User.fromRecord(await client.collection('usuario').getOne(id)),

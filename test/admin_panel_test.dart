@@ -1246,6 +1246,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // The name to type is the saved one, not the unsaved editor draft.
+    expect(find.text('Color de página de copia'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Nombre del proyecto'),
       'Borrador sin guardar',

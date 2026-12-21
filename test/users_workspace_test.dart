@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
+import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/admin/presentation/users_directory.dart';
 import 'package:control_client/features/admin/presentation/user_memberships_summary.dart';
@@ -63,6 +65,7 @@ http.Response _list(
 
 UserService _service(
   List<http.Request> requests, {
+  Future<http.Response> Function(String)? occupancy,
   bool allowMembershipPatch = false,
   String membershipRole = '',
   List<Map<String, dynamic>>? users,
@@ -130,6 +133,13 @@ UserService _service(
         throw StateError('Pending action attempted a write');
       }
       final path = r.url.path;
+      if (path.endsWith('/ocupacion')) {
+        final project = r.url.pathSegments[3];
+        expect(path, '/api/control/proyectos/$project/ocupacion');
+        return occupancy == null
+            ? _json({'ocupados': []})
+            : await occupancy(project);
+      }
       if (path.endsWith('/usuario/records')) {
         final params = r.url.queryParameters;
         final idsOnly = params['fields'] == 'id';
@@ -255,6 +265,7 @@ Future<void> _mount(
   Size size,
   List<http.Request> requests, {
   double scale = 1,
+  Future<http.Response> Function(String)? occupancy,
   bool disableAnimations = true,
   bool allowMembershipPatch = false,
   String membershipRole = '',
@@ -285,6 +296,7 @@ Future<void> _mount(
         platform: platform,
         service: _service(
           requests,
+          occupancy: occupancy,
           allowMembershipPatch: allowMembershipPatch,
           membershipRole: membershipRole,
           users: users ?? _users,
@@ -522,8 +534,8 @@ void main() {
     await tester.tap(find.text('Proyecto Norte').last);
     await tester.pumpAndSettle();
     expect(table().sortColumnIndex, isNull);
-    expect(find.text('Disponible'), findsOneWidget);
-    await tester.tap(find.text('Disponible'));
+    expect(find.text('Pausa manual'), findsOneWidget);
+    await tester.tap(find.text('Pausa manual'));
     await tester.pumpAndSettle();
     expect(table().rows, hasLength(10));
     expect(table().rows.first.key, const ValueKey('user-row-user19'));
@@ -567,7 +579,10 @@ void main() {
       );
       await _select(tester);
       await _membership(tester);
-      final available = find.widgetWithText(SwitchListTile, 'Disponible');
+      final available = find.widgetWithText(
+        SwitchListTile,
+        'Permitir nuevas asignaciones',
+      );
       expect(tester.widget<SwitchListTile>(available).onChanged, isNotNull);
       expect(
         find.text('Guardar permisos y estados del proyecto'),
@@ -576,7 +591,7 @@ void main() {
       await tester.ensureVisible(available);
       await tester.tap(available);
       await tester.pumpAndSettle();
-      expect(find.text('OCUPADO · Sin guardar'), findsOneWidget);
+      expect(find.text('EN PAUSA · Sin guardar'), findsOneWidget);
     },
   );
 
@@ -600,7 +615,7 @@ void main() {
     );
     await _select(tester);
     await _membership(tester);
-    for (final label in ['Disponible']) {
+    for (final label in ['Permitir nuevas asignaciones']) {
       expect(
         tester
             .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, label))
@@ -726,7 +741,7 @@ void main() {
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(find.text('Rol en este proyecto: SUPERVISOR'), findsOneWidget);
-      for (final label in ['LIBRE', 'OCUPADO']) {
+      for (final label in ['SIN PAUSA', 'EN PAUSA']) {
         final text = find
             .descendant(
               of: find.byType(UserMembershipsSummary),
@@ -735,7 +750,7 @@ void main() {
             .last;
         expect(
           tester.widget<Text>(text).style?.color,
-          label == 'LIBRE' ? const Color(0xFF16522F) : const Color(0xFF8C1F29),
+          label == 'SIN PAUSA' ? const Color(0xFF16522F) : const Color(0xFF8C1F29),
         );
         final badge = tester.widget<Container>(
           find.ancestor(of: text, matching: find.byType(Container)).first,
@@ -743,7 +758,7 @@ void main() {
         final color = (badge.decoration! as BoxDecoration).color;
         expect(
           color,
-          label == 'LIBRE' ? const Color(0xFFD8F0DF) : const Color(0xFFF8DBDE),
+          label == 'SIN PAUSA' ? const Color(0xFFD8F0DF) : const Color(0xFFF8DBDE),
         );
       }
     },
@@ -783,6 +798,118 @@ void main() {
     });
   }
 
+  testWidgets('returning to Usuarios resumes project occupancy immediately', (
+    tester,
+  ) async {
+    var reads = 0;
+    final service = _service(
+      [],
+      users: [{..._user(0), 'rol': 'supervisor'}],
+      occupancy: (_) async => _json({
+        'ocupados': ++reads == 1 ? [] : ['membership-user0'],
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: adminPage(
+          service: ProjectService(service.client),
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> navigate(String permission) async {
+      await tester.tap(find.byTooltip('Navegación'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey(permission)));
+      await tester.pumpAndSettle();
+    }
+
+    await navigate('PANTALLA_USUARIOS');
+    await tester.tap(find.byKey(const Key('directory-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Proyecto Norte').last);
+    await tester.pumpAndSettle();
+    expect(find.text('LIBRE'), findsOneWidget);
+    await navigate('PANTALLA_PROYECTOS');
+    await tester.pump(const Duration(seconds: 20));
+    expect(reads, 1);
+    await navigate('PANTALLA_USUARIOS');
+    expect(reads, 2);
+    expect(find.text('OCUPADO'), findsOneWidget);
+  });
+
+  testWidgets('occupancy follows only current project, not manual pause', (
+    tester,
+  ) async {
+    final old = Completer<http.Response>();
+    final calls = <String>[];
+    final membership = <String, dynamic>{
+      'id': 'south',
+      'usuario': 'user0',
+      'proyecto': 'other-project',
+      'disponible': true,
+    };
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      [],
+      users: [{..._user(0), 'rol': 'supervisor'}],
+      assignments: [
+        {'id': 'north', 'usuario': 'user0', 'proyecto': 'project'},
+        membership,
+      ],
+      occupancy: (project) async {
+        calls.add(project);
+        if (project == 'project') return old.future;
+        return switch (calls.length) {
+          2 || 3 => _json({'ocupados': ['south']}),
+          4 => http.Response('{}', 403),
+          5 => _json({'ocupados': [null]}),
+          _ => _json({'ocupados': []}),
+        };
+      },
+    );
+    Future<void> choose(String label) async {
+      await tester.tap(find.byKey(const Key('directory-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    expect(calls, isEmpty);
+    expect(find.text('Ocupación'), findsNothing);
+    await choose('Proyecto Norte');
+    expect(find.text('LIBRE'), findsNothing);
+    await choose('Proyecto Sur');
+    old.complete(_json({'ocupados': []}));
+    await tester.pumpAndSettle();
+    expect(calls, ['project', 'other-project']);
+    expect(find.text('OCUPADO'), findsOneWidget);
+    expect(find.text('SIN PAUSA'), findsOneWidget);
+    membership['disponible'] = false;
+    await tester.tap(find.byTooltip('Recargar'));
+    await tester.pumpAndSettle();
+    expect(find.text('EN PAUSA'), findsOneWidget);
+    expect(find.text('OCUPADO'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.text('LIBRE'), findsNothing);
+      expect(find.text('OCUPADO'), findsNothing);
+      expect(find.text('—'), findsOneWidget);
+    }
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('LIBRE'), findsOneWidget);
+    expect(find.text('EN PAUSA'), findsOneWidget);
+    await choose('Todos los usuarios');
+    await tester.pump(const Duration(seconds: 20));
+    expect(calls, hasLength(6));
+    expect(find.text('Ocupación'), findsNothing);
+  });
+
   testWidgets(
     'project switch scopes summary and rows without a global project',
     (tester) async {
@@ -813,7 +940,7 @@ void main() {
         table.columns.map(
           (column) => column.label is Text ? (column.label as Text).data : null,
         ),
-        contains('Disponible'),
+        containsAll(['Pausa manual', 'Ocupación']),
       );
       expect(
         table.columns.map(
@@ -847,7 +974,8 @@ void main() {
             .map((r) => r.key),
         [const ValueKey('user-row-user1')],
       );
-      expect(find.text('OCUPADO'), findsOneWidget);
+      expect(find.text('EN PAUSA'), findsOneWidget);
+      expect(find.text('LIBRE'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byKey(const Key('users-summary')),
@@ -870,7 +998,7 @@ void main() {
         table.columns.map(
           (column) => column.label is Text ? (column.label as Text).data : null,
         ),
-        isNot(contains('Disponible')),
+        isNot(contains('Ocupación')),
       );
       expect(
         table.rows.map((r) => r.key),
@@ -914,7 +1042,7 @@ void main() {
     await tester.tap(find.text('Proyecto Norte').last);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('users-table')), findsOneWidget);
-    expect(find.text('Disponible'), findsOneWidget);
+    expect(find.text('Pausa manual'), findsOneWidget);
     expect(find.text('—'), findsWidgets);
   });
 
@@ -1055,8 +1183,9 @@ void main() {
         ),
         findsNothing,
       );
-      expect(find.text('Disponible'), findsOneWidget);
-      expect(find.text('OCUPADO'), findsOneWidget);
+      expect(find.text('Pausa manual'), findsOneWidget);
+      expect(find.text('EN PAUSA'), findsOneWidget);
+      expect(find.text('LIBRE'), findsOneWidget);
     },
   );
 
@@ -1457,8 +1586,8 @@ void main() {
     await tester.pumpAndSettle();
     // Estados: color de celda + texto.
     expect(find.text('LIBRE'), findsWidgets);
-    expect(find.text('OCUPADO'), findsWidgets);
-    expect(find.text('OCUPADO'), findsNWidgets(17));
+    expect(find.text('SIN PAUSA'), findsWidgets);
+    expect(find.text('EN PAUSA'), findsNWidgets(17));
     // Estados negativos usan fondo de atención; CI repetido conserva el acento.
     expect(
       find.descendant(
@@ -1470,7 +1599,7 @@ void main() {
                   const Color(0xFFF8DBDE),
         ),
       ),
-      findsNWidgets(find.text('OCUPADO').evaluate().length),
+      findsNWidgets(find.text('EN PAUSA').evaluate().length),
     );
 
     await tester.ensureVisible(find.text('Siguiente'));

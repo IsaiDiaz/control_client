@@ -30,11 +30,13 @@ class UsersPage extends ConsumerStatefulWidget {
   const UsersPage({
     super.key,
     required this.session,
+    this.visible = true,
     this.onImportProgress,
     this.onLogout,
     required this.rememberUsername,
   });
   final SessionKey session;
+  final bool visible;
   final ValueChanged<bool>? onImportProgress;
   static const importMessage = 'Importando usuarios… No cierres la aplicación.';
   final VoidCallback? onLogout;
@@ -91,6 +93,10 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(usersProvider(widget.session));
+    final project = state.statusProject;
+    final occupancy = widget.visible && project != null && _canAct
+        ? ref.watch(occupancyProvider((widget.session, project)))
+        : null;
     final page = Material(
       color: Theme.of(context).scaffoldBackgroundColor,
       child: SafeArea(
@@ -123,6 +129,14 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                       ),
                       const SizedBox(height: 12),
                       UsersSummary(state: state),
+                      FeedbackBand(
+                        occupancy?.hasValue == true && occupancy?.value == null
+                            ? const AppFeedback.error(
+                                'No se pudo consultar la ocupación. Pulsa Recargar.',
+                              )
+                            : null,
+                        padding: 6,
+                      ),
                       const SizedBox(height: 12),
                       FeedbackBand(
                         state.listError == null
@@ -141,6 +155,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                         height: height,
                         child: UsersDirectory(
                           state: state,
+                          occupied: occupancy?.value,
                           showLoader: !_excel.progressOpen,
                           onGroup: controller.showGroup,
                           onSort: controller.sortBy,
@@ -664,11 +679,11 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     return [
       const SizedBox(height: 20),
       state(
-        'Disponible',
+        'Permitir nuevas asignaciones',
         c.disponible,
         c.membership?.available,
-        'LIBRE',
-        'OCUPADO',
+        'SIN PAUSA',
+        'EN PAUSA',
         (v) => c.setMembershipState(disponible: v),
       ),
       if (c.fieldErrors['disponible'] != null)

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pocketbase/pocketbase.dart';
 import 'package:toastification/toastification.dart';
 
+import 'core/admission_policy.dart';
 import 'core/app.dart';
 import 'core/app_platform.dart';
 import 'core/app_providers.dart';
@@ -73,7 +74,32 @@ class ControlApp extends StatelessWidget {
         child: MaterialApp(
           theme: appTheme,
           home: LoginPage(adminPageBuilder: adminPageBuilder),
-          builder: (context, child) => NoticeHost(child: child!),
+          builder: (context, child) {
+            final content = NoticeHost(child: child!);
+            if (!AdmissionPolicy.forApi(service.client.baseURL).testing) {
+              return content;
+            }
+            return Column(
+              children: [
+                SafeArea(
+                  bottom: false,
+                  child: ColoredBox(
+                    color: FeedbackColors.uncertainContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        'PRUEBAS',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: FeedbackColors.onContainer,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(child: content),
+              ],
+            );
+          },
         ),
       ),
     ),

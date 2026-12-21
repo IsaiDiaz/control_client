@@ -27,8 +27,12 @@ Map<String, Object?> accessRow({
 
 class FakeAccessService extends AccessService {
   FakeAccessService(super.client);
+  late final channel = FakeAccessService(client);
+  @override
+  AccessService separateChannel() => channel;
   final callbacks = <String, VoidCallback>{};
   final filters = <String, String?>{};
+  final projections = <String, String?>{};
   final removed = <String>[];
   VoidCallback? disconnected;
   void Function(String projectId)? resetCallback;
@@ -75,10 +79,12 @@ class FakeAccessService extends AccessService {
     String topic,
     VoidCallback callback, {
     String? filter,
+    String? fields,
   }) async {
     if (failWatch) throw StateError('Subscription denied');
     callbacks[topic] = callback;
     filters[topic] = filter;
+    projections[topic] = fields;
     return () async {
       removed.add(topic);
       if (callbacks[topic] == callback) callbacks.remove(topic);

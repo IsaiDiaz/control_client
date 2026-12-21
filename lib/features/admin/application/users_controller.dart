@@ -22,6 +22,22 @@ enum UsersSurface { directory, account, create, picker, credentials }
 final usersProvider = NotifierProvider.autoDispose
     .family<UsersController, UsersState, SessionKey>(UsersController.new);
 
+// Una lectura por proyecto visible, sin compartir el canal de acceso.
+final occupancyProvider = FutureProvider.autoDispose
+    .family<Set<String>?, (SessionKey, String)>((ref, scope) async {
+      final service = ref.watch(userServiceProvider(scope.$1));
+      try {
+        return await service.occupiedMemberships(scope.$2);
+      } on AppError {
+        return null;
+      } finally {
+        if (ref.mounted) {
+          final timer = Timer(const Duration(seconds: 10), ref.invalidateSelf);
+          ref.onDispose(timer.cancel);
+        }
+      }
+    });
+
 // In-memory only; a new admitted session discards the previous session's locks.
 final importedAssignmentLocksProvider = Provider<Map<String, Set<String>>>((
   ref,
@@ -333,8 +349,8 @@ class UsersState {
     if (!allUsers) {
       return stateLabel(
         assignmentFor(id)?.available,
-        yes: 'LIBRE',
-        no: 'OCUPADO',
+        yes: 'SIN PAUSA',
+        no: 'EN PAUSA',
       );
     }
     final ids = _byUser[id]?.map((m) => m.projectId).toSet();
@@ -345,6 +361,12 @@ class UsersState {
         .where((name) => name.isNotEmpty)
         .join(', ');
     return names.isEmpty ? '—' : names;
+  }
+
+  bool? occupied(String userId, Set<String>? ids) {
+    final id = assignmentFor(userId)?.id;
+    if (id == null || id.isEmpty || id.trim() != id) return null;
+    return ids?.contains(id);
   }
 
   String directoryLabel(User user, UsersColumn column) {
@@ -364,7 +386,9 @@ class UsersState {
   List<User> orderedMatches(Set<String>? matches) => orderUsers(
     projectUsers.where((u) => matches == null || matches.contains(u.id)),
     order!,
-    (u) => directoryLabel(u, order!.column),
+    (u) => order!.column == UsersColumn.scope && !allUsers
+        ? stateLabel(assignmentFor(u.id)?.available, yes: '0', no: '1')
+        : directoryLabel(u, order!.column),
   );
 
   int _rank(User user) {
@@ -590,6 +614,8 @@ class UsersController extends Notifier<UsersState> {
   /// Recargar is the verification step, so it also clears an uncertain band.
   Future<void> reload() async {
     if (!_alive || busy) return;
+    final project = _view.statusProject;
+    if (project != null) ref.invalidate(occupancyProvider((session, project)));
     _report(UsersSurface.directory, null);
     await initialize();
   }

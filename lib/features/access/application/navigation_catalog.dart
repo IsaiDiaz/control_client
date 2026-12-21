@@ -1,16 +1,11 @@
-/// Where a route sits in the side menu, in display order. Sections that share
-/// a [group] sit under one collapsible heading; [heading] is the subheading
-/// inside it. A null [group] is a plain entry with no heading (Archivos).
+/// Side menu groups in display order. Archivos is a plain entry.
 enum NavigationSection {
-  administration('Administración', null),
-  production('Operación', 'Producción'),
-  handover('Operación', 'Traspasos'),
-  tracking('Operación', 'Seguimiento'),
-  files(null, null);
+  administration('Administración'),
+  operation('Operación'),
+  files(null);
 
-  const NavigationSection(this.group, this.heading);
+  const NavigationSection(this.group);
   final String? group;
-  final String? heading;
 }
 
 class NavigationRoute {
@@ -33,56 +28,56 @@ const adminRoutes = [
   ),
 ];
 
-/// Process order; the menu groups them by [NavigationRoute.section].
+/// Legacy area order, followed by Archivos.
 const operationRoutes = [
   NavigationRoute(
     'Impresión',
     'PANTALLA_IMPRESION',
-    NavigationSection.production,
+    NavigationSection.operation,
   ),
   NavigationRoute(
     'Entrega supervisor',
     'PANTALLA_ENTREGA_SUP',
-    NavigationSection.handover,
+    NavigationSection.operation,
   ),
   NavigationRoute(
     'Revisión',
     'PANTALLA_REVISION',
-    NavigationSection.production,
+    NavigationSection.operation,
   ),
-  NavigationRoute('Doblado', 'PANTALLA_DOBLADO', NavigationSection.production),
+  NavigationRoute('Doblado', 'PANTALLA_DOBLADO', NavigationSection.operation),
   NavigationRoute(
     'Ensobrado',
     'PANTALLA_ENSOBRADO',
-    NavigationSection.production,
+    NavigationSection.operation,
   ),
   NavigationRoute(
     'Control de calidad 1',
     'PANTALLA_CONTROL_CALIDAD_1',
-    NavigationSection.production,
+    NavigationSection.operation,
   ),
   NavigationRoute(
     'Control de calidad 2',
     'PANTALLA_CONTROL_CALIDAD_2',
-    NavigationSection.production,
+    NavigationSection.operation,
   ),
   NavigationRoute(
     'División',
     'PANTALLA_DIVISION',
-    NavigationSection.production,
+    NavigationSection.operation,
   ),
-  NavigationRoute('Entrega', 'PANTALLA_ENTREGA', NavigationSection.handover),
+  NavigationRoute('Entrega', 'PANTALLA_ENTREGA', NavigationSection.operation),
   NavigationRoute(
     'Recepción',
     'PANTALLA_RECEPCION',
-    NavigationSection.handover,
+    NavigationSection.operation,
   ),
-  NavigationRoute('Rehacer', 'PANTALLA_REHACER', NavigationSection.production),
-  NavigationRoute('Monitor', 'PANTALLA_MONITOR', NavigationSection.tracking),
+  NavigationRoute('Rehacer', 'PANTALLA_REHACER', NavigationSection.operation),
+  NavigationRoute('Monitor', 'PANTALLA_MONITOR', NavigationSection.operation),
   NavigationRoute(
     'Casos especiales',
     'PANTALLA_CASOS_ESPECIALES',
-    NavigationSection.tracking,
+    NavigationSection.operation,
   ),
   NavigationRoute('Archivos', 'PANTALLA_ARCHIVOS', NavigationSection.files),
 ];
