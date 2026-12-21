@@ -33,7 +33,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(find.text('Cambios guardados.'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Cambios guardados.'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(find.text('Cambios guardados.'), findsNothing);
     },
@@ -75,7 +77,7 @@ void main() {
     );
     expect(paragraph.didExceedMaxLines, isFalse);
     expect(paragraph.size.height, greaterThan(2 * 17));
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
   });
 }

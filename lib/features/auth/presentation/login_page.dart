@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app.dart';
 import '../../../core/app_platform.dart';
+import '../../../shared/widgets/feedback_band.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../../access/presentation/access_page.dart';
 import '../application/login_controller.dart';
@@ -96,7 +97,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 700;
-          final width = math.min(1080.0, constraints.maxWidth - 48);
+          final margin = math.min(24.0, constraints.maxWidth / 16);
+          final width = math.min(1080.0, constraints.maxWidth - 2 * margin);
           final panelWidth = wide ? width / 2 : width;
           final contentWidth = math.max(0.0, panelWidth - 64);
           final mosaicColumns = ((contentWidth + 8) / 44).floor().clamp(1, 10);
@@ -161,16 +163,12 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               : null,
                           onFieldSubmitted: (_) => _login(),
                         ),
-                        if (_controller.error != null) ...[
-                          const SizedBox(height: 16),
-                          Text(
-                            _controller.error!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                            semanticsLabel: _controller.error,
-                          ),
-                        ],
+                        FeedbackBand(
+                          login.error == null
+                              ? null
+                              : AppFeedback.error(login.error!),
+                          padding: 8,
+                        ),
                         const SizedBox(height: 24),
                         FilledButton(
                           onPressed:
@@ -179,13 +177,31 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   unsupported
                               ? null
                               : _login,
-                          child: Text(
-                            login.loggingOut
-                                ? 'Cerrando sesión…'
-                                : _controller.loading
-                                ? 'Iniciando sesión…'
-                                : 'Entrar',
-                          ),
+                          style: login.loading
+                              ? FilledButton.styleFrom(
+                                  disabledForegroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface,
+                                )
+                              : null,
+                          child: login.loading
+                              ? const Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  children: [
+                                    MosaicLoader(),
+                                    Text(
+                                      'Iniciando sesión…',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
+                                )
+                              : Text(
+                                  login.loggingOut
+                                      ? 'Cerrando sesión…'
+                                      : 'Entrar',
+                                ),
                         ),
                       ],
                     ),
@@ -199,20 +215,29 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               constraints: BoxConstraints(minHeight: constraints.maxHeight),
               child: Center(
                 child: Padding(
-                  padding: const EdgeInsets.all(24),
+                  padding: EdgeInsets.all(margin),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1080),
                     child: Card(
                       clipBehavior: Clip.antiAlias,
+                      // Measure the wrapped error before stretching the identity panel.
                       child: wide
-                          ? IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(child: identity),
-                                  Expanded(child: form),
-                                ],
-                              ),
+                          ? Table(
+                              defaultVerticalAlignment:
+                                  TableCellVerticalAlignment.middle,
+                              children: [
+                                TableRow(
+                                  children: [
+                                    TableCell(
+                                      verticalAlignment:
+                                          TableCellVerticalAlignment
+                                              .intrinsicHeight,
+                                      child: identity,
+                                    ),
+                                    form,
+                                  ],
+                                ),
+                              ],
                             )
                           : Column(children: [identity, form]),
                     ),
@@ -258,7 +283,10 @@ class _IdentityPanel extends StatelessWidget {
                     ?.copyWith(color: Colors.white),
               ),
               const SizedBox(height: 24),
-              Center(child: _BlockMosaic(columns: mosaicColumns)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _BlockMosaic(columns: mosaicColumns),
+              ),
             ],
           ),
         ),

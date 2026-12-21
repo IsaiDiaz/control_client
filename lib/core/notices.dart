@@ -45,7 +45,7 @@ class _NoticeHostState extends ConsumerState<NoticeHost> {
         alignment: Alignment.topRight,
         type: ToastificationType.success,
         style: ToastificationStyle.flat,
-        primaryColor: FeedbackColors.success,
+        primaryColor: Theme.of(context).colorScheme.primary,
         // The package cuts the title at two lines; the description is whole.
         description: Semantics(
           liveRegion: true,
@@ -54,7 +54,7 @@ class _NoticeHostState extends ConsumerState<NoticeHost> {
             style: const TextStyle(color: FeedbackColors.onContainer),
           ),
         ),
-        autoCloseDuration: const Duration(seconds: 4),
+        autoCloseDuration: const Duration(seconds: 3),
         showProgressBar: false,
       );
     });

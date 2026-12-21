@@ -73,6 +73,33 @@ Estas instrucciones describen comandos disponibles; no se afirma que hayan sido 
 
 Los PR hacia `develop` ejecutan análisis y pruebas sin acceso al environment. Los push a `develop` intentan compilar Android y Windows y publicar una prerelease; las ejecuciones se agrupan y **no se garantiza una prerelease por cada push exitoso**. No se publica desde `main`. En GitHub configura el environment `develop_environments` y su variable no vacía `API_BASE_URL`. La URL se incluye públicamente en ambos ejecutables: nunca incluyas secretos. Si el environment requiere aprobación, las compilaciones esperan esa aprobación.
 
+### Acceso exclusivo para pruebas
+
+1. En el repositorio, abre **Settings → Environments → develop_environments → Environment variables**. Configura `API_BASE_URL` con la URL pública de una API **exclusivamente de pruebas**. No uses credenciales ni apuntes a producción: el cliente no puede comprobar qué datos sirve esa URL.
+2. En **Add environment variable**, crea `APP_ENV` con el valor exacto `pruebas` (minúsculas, sin espacios). No definas `APP_ENV` a nivel de organización ni de repositorio: GitHub puede heredar esas variables si falta la del environment.
+3. El próximo push a `develop` usará estas variables para el APK y Windows. Para volver a producción, establece `APP_ENV=produccion` y recompila. La aplicación no consulta GitHub; cambiar variables no actualiza artefactos anteriores.
+
+Solo se muestra **PRUEBAS** cuando el modo compilado es `pruebas` y la URL de `.env` coincide exactamente con la URL no vacía fijada al compilar. Cualquier otro valor, la ausencia de configuración de pruebas o una URL distinta conserva las restricciones de producción, incluso en debug. Editar `.env` no convierte una compilación de producción en una de pruebas.
+
+En pruebas, Windows, Android, Linux y macOS admiten los roles conocidos de ambas plataformas sin comprobar el PC anfitrión. No cambian la autenticación, los permisos, la autoridad del administrador, el proyecto, el rol efectivo ni los controles del servidor.
+
+Para compilar localmente, usa la misma URL de pruebas en `.env` y en el siguiente comando (Base64 URL-safe de los bytes UTF-8, con relleno, no es cifrado):
+
+```sh
+python -c "import base64; print(base64.urlsafe_b64encode('http://qa.test:8090'.encode()).decode())"
+```
+
+Sustituye la URL de ejemplo y reemplaza el valor de `TEST_API_BASE64` por el resultado en cada comando. Ejecuta el de Windows desde Windows:
+
+```sh
+flutter build apk --release --dart-define=APP_ENV=pruebas --dart-define=TEST_API_BASE64=aHR0cDovL3FhLnRlc3Q6ODA5MA==
+flutter build windows --release --dart-define=APP_ENV=pruebas --dart-define=TEST_API_BASE64=aHR0cDovL3FhLnRlc3Q6ODA5MA==
+```
+
+Para producción omite ambos `--dart-define`. HTTP local sigue admitido.
+
+### Versionado y distribución
+
 Las etiquetas son `develop-vX.Y.Z`: la primera es `0.0.1`, después cambios breaking incrementan major, `feat` minor y los demás patch. El número de build es el número de commits alcanzables y ambos artefactos comparten versión. GitHub Actions puede reemplazar ejecuciones pendientes y una ejecución cuyo SHA ya no es la punta de `develop` se detiene: los commits pueden agruparse en la siguiente prerelease, en lugar de publicar una por cada push. Un conflicto de etiqueta/release también se detiene sin sobrescribir; revisa y resuelve manualmente cualquier release incompleta.
 
 El APK release usa la firma debug predeterminada de Gradle, generada en cada runner: es solo para pruebas, no para distribución estable ni actualizaciones confiables entre builds. El ZIP de Windows contiene todo el directorio release y debe extraerse completo. Flutter está fijado a 3.47.9.

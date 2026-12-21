@@ -16,16 +16,14 @@ class NavigationMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Visible sections in catalog order, folded into their menu groups.
-    final groups =
-        <String?, List<(NavigationSection, List<NavigationRoute>)>>{};
+    final groups = <String?, List<NavigationRoute>>{};
     for (final section in NavigationSection.values) {
       final visible = [
         for (final route in routes)
           if (route.section == section) route,
       ];
       if (visible.isEmpty) continue;
-      groups.putIfAbsent(section.group, () => []).add((section, visible));
+      groups[section.group] = visible;
     }
     Widget tile(NavigationRoute route) => ListTile(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -39,22 +37,6 @@ class NavigationMenu extends StatelessWidget {
         onSelected(route);
       },
     );
-    List<Widget> sectionTiles(
-      (NavigationSection, List<NavigationRoute>) entry,
-    ) => [
-      if (entry.$1.heading != null)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Text(
-            entry.$1.heading!.toUpperCase(),
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              letterSpacing: .8,
-            ),
-          ),
-        ),
-      for (final route in entry.$2) tile(route),
-    ];
     return SafeArea(
       child: ListView(
         children: [
@@ -83,9 +65,7 @@ class NavigationMenu extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final entry in group.value) ...sectionTiles(entry),
-                  ],
+                  children: group.value.map(tile).toList(),
                 ),
               )
             else
@@ -97,9 +77,7 @@ class NavigationMenu extends StatelessWidget {
                 childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                 initiallyExpanded: true,
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final entry in group.value) ...sectionTiles(entry),
-                ],
+                children: group.value.map(tile).toList(),
               ),
           ],
         ],

@@ -64,6 +64,8 @@ class AccessSnapshot {
 class AccessService {
   AccessService(this.client);
   final PocketBase client;
+  // Topic-wide unsubscribe must not remove a different screen's listener/filter.
+  AccessService separateChannel() => AccessService(client);
   // Keep the shared client's auth/transport, but never reuse another session's SSE map.
   late final _realtime = RealtimeService(client);
   bool get connected => _realtime.clientId.isNotEmpty;
@@ -87,10 +89,13 @@ class AccessService {
     String topic,
     SubscriptionFunc listener, {
     String? filter,
+    String? fields,
   }) async {
+    Future<UnsubscribeFunc> subscribe() =>
+        _realtime.subscribe(topic, listener, filter: filter, fields: fields);
     try {
       if (connected) {
-        await _realtime.subscribe(topic, listener, filter: filter);
+        await subscribe();
       } else {
         // SDK 0.26 throws failed PB_CONNECT POSTs from an async SSE listener
         // instead of completing subscribe(). Closing SSE drains its pending connect.
@@ -98,7 +103,7 @@ class AccessService {
         ClientException? connectError;
         runZonedGuarded(() async {
           try {
-            await _realtime.subscribe(topic, listener, filter: filter);
+            await subscribe();
             ready.complete();
           } catch (error, stack) {
             ready.completeError(connectError ?? error, stack);
@@ -138,6 +143,7 @@ class AccessService {
     String topic,
     VoidCallback callback, {
     String? filter,
+    String? fields,
   }) async {
     if (kDebugMode) debugPrint('[access] Subscribe start');
     void listener(dynamic _) => callback();
@@ -146,6 +152,7 @@ class AccessService {
         topic,
         listener,
         filter: filter,
+        fields: fields,
       );
       if (kDebugMode) debugPrint('[access] Subscribe success');
       return unsubscribe;

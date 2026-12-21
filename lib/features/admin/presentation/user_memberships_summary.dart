@@ -36,7 +36,7 @@ class UserMembershipsSummary extends StatelessWidget {
                 Text('Rol: ${state.membershipRoleLabel(m)}'),
                 membershipStateBadge(
                   context,
-                  stateLabel(m.available, yes: 'LIBRE', no: 'OCUPADO'),
+                  stateLabel(m.available, yes: 'SIN PAUSA', no: 'EN PAUSA'),
                   m.available == false,
                 ),
               ],

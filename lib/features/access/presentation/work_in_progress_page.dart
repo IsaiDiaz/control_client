@@ -6,8 +6,10 @@ import '../../../shared/widgets/coming_soon.dart';
 import '../../../shared/widgets/logout_button.dart';
 import '../application/access_controller.dart';
 import '../application/navigation_catalog.dart';
+import '../../admin/application/admin_controller.dart';
+import '../../printing/data/printing_service.dart';
+import '../../printing/presentation/printing_page.dart';
 import 'navigation_menu.dart';
-import 'access_recovery.dart';
 
 class WorkInProgressPage extends ConsumerWidget {
   const WorkInProgressPage({
@@ -36,7 +38,12 @@ class WorkInProgressPage extends ConsumerWidget {
         !access.canNavigate(platform, session.admittedAdmin) ||
         access.snapshot?.accountOnly != false ||
         access.snapshot?.permissionCodes.contains(permission) != true;
-    final waiting = !blocked && !access.allows(platform, session.admittedAdmin);
+    final waiting =
+        !access.administrator && access.snapshot?.projectHasBase == false;
+    final printing = permission == 'PANTALLA_IMPRESION';
+    final project = printing && session.admittedAdmin
+        ? ref.watch(adminProvider(session).select((s) => s.selectedId))
+        : access.snapshot?.project?.id;
     return Scaffold(
       appBar: AppBar(
         leading: Builder(
@@ -68,33 +75,43 @@ class WorkInProgressPage extends ConsumerWidget {
           onSelected: blocked ? (_) {} : onNavigate,
         ),
       ),
-      body: Stack(
-        children: [
-          if (waiting)
-            const Center(
+      body: waiting
+          ? const Center(
               child: Text(
                 'El proyecto aún no ha iniciado.',
                 textAlign: TextAlign.center,
               ),
             )
-          else
-            AbsorbPointer(
+          : AbsorbPointer(
               key: const Key('operation-content'),
               absorbing: blocked,
-              child: blocked
-                  ? const SizedBox.expand()
+              child: printing && project != null && access.snapshot != null
+                  ? PrintingPage(
+                      key: ValueKey((
+                        session,
+                        project,
+                        access.snapshot!.membership?.id,
+                        access.snapshot!.role.id,
+                        access.snapshot!.role.name,
+                      )),
+                      session: session,
+                      active: !blocked,
+                      service: PrintingService(
+                        ref
+                            .watch(accessServiceProvider(session))
+                            .separateChannel(),
+                        project,
+                        access.snapshot!.user.id,
+                      ),
+                    )
+                  : printing
+                  ? const Center(
+                      child: Text(
+                        'Selecciona un proyecto en Proyectos y vuelve a Impresión.',
+                      ),
+                    )
                   : const ComingSoon(),
             ),
-          if (blocked)
-            AccessRecovery(
-              message: !access.known
-                  ? access.error ?? 'No se pudo verificar tu acceso. Reintenta.'
-                  : 'El acceso a esta pantalla ya no está disponible.',
-              retry: ref.read(accessProvider(session).notifier).resync,
-              logout: onLogout,
-            ),
-        ],
-      ),
     );
   }
 }

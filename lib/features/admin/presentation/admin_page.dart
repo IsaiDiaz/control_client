@@ -223,6 +223,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 if (_visitedUsers &&
                     widget.adminPermissions.contains('PANTALLA_USUARIOS'))
                   UsersPage(
+                    visible:
+                        _users &&
+                        context.findAncestorWidgetOfExactType<Offstage>()?.offstage != true,
                     session: widget.session,
                     onImportProgress: (active) =>
                         setState(() => _uploadingUsers = active),
@@ -402,6 +405,14 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 _ => false,
               },
               afterImport: visible ? _afterImport : null,
+              onGenerated: () {
+                final route = widget.operationRoutes
+                    .where((r) => r.permission == 'PANTALLA_IMPRESION')
+                    .firstOrNull;
+                if (route != null && _controller.selectedId == projectId) {
+                  widget.onNavigate(route);
+                }
+              },
               onDraft: (value) {
                 if (mounted && value != _turnDraft) {
                   setState(() => _turnDraft = value);
@@ -513,7 +524,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                   : null,
               isExpanded: true,
               decoration: const InputDecoration(
-                labelText: 'Color de página de preguntas',
+                labelText: 'Color de página de copia',
               ),
               items: [
                 for (final color in ProjectService.colors)

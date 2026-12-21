@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/core/app_platform.dart';
+import 'package:control_client/core/admission_policy.dart';
 import 'package:control_client/features/admin/application/admin_controller.dart';
 import 'package:control_client/shared/widgets/mosaic_loader.dart';
 import 'package:control_client/features/admin/presentation/admin_page.dart';
@@ -22,6 +23,7 @@ import 'package:control_client/app.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pocketbase/pocketbase.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:toastification/toastification.dart';
 
 import 'support/access_fake.dart';
@@ -71,6 +73,100 @@ Future<void> settle() async {
 }
 
 void main() {
+  for (final (platform, roleName) in [
+    (AppPlatform.windowsDesktop, 'LAPTOP'),
+    (AppPlatform.androidMobile, 'IMPRESOR'),
+    if (AdmissionPolicy.forApi('http://127.0.0.1').testing)
+      (AppPlatform.windowsDesktop, 'IMPRESOR'),
+  ]) {
+    testWidgets('$platform $roleName: selección y reconexión sin falsa pérdida de acceso', (tester) async {
+      final auth = RealtimeTestAuth(PocketBase('http://127.0.0.1'));
+      final role = Role.fromRecord(record('r', {'nombre_rol': roleName}));
+      final projects = [
+        for (final id in ['A', 'B'])
+          Project.fromRecord(record(id, {'nombre_proyecto': 'Proyecto $id'})),
+      ];
+      AccessSnapshot result(bool selected) => AccessSnapshot(
+        user: User.fromRecord(record('self')),
+        principalRole: role,
+        role: role,
+        assignedProjects: projects,
+        project: selected ? projects.last : null,
+        membership: selected ? Membership.fromRecord(record('m', {'proyecto': 'B'})) : null,
+        projectHasBase: selected,
+      );
+      auth.access.reader = () async => result(false);
+      await tester.pumpWidget(MaterialApp(home: accessPage(
+        service: auth, platform: platform, onLogout: () {},
+      )));
+      await tester.pumpAndSettle();
+      final page = tester.element(find.byType(AccessPage));
+      final session = (page.widget as AccessPage).session;
+      final controller = ProviderScope.containerOf(page, listen: false)
+          .read(accessProvider(session).notifier);
+      final pending = Completer<AccessSnapshot>();
+      auth.access.reader = () => pending.future;
+      await tester.tap(find.text('Proyecto B'));
+      expect(controller.known, isFalse);
+      await tester.pump();
+      expect(find.text('Reintentar'), findsNothing);
+      expect(find.text('Proyecto B'), findsOneWidget);
+      expect(find.text('Proyecto A').hitTestable(), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Verificando acceso…'), findsOneWidget);
+      expect(find.text('Reintentar'), findsNothing);
+      expect(session.candidateProjectId, 'B');
+      pending.complete(result(true));
+      await tester.pumpAndSettle();
+      expect(session.selectedProjectId, 'B');
+      final screen = tester.element(find.byType(SessionPage));
+      auth.access.disconnected!();
+      expect(controller.allows(platform, false), isFalse);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('interrumpida'), findsNothing);
+      expect(tester.element(find.byType(SessionPage)), same(screen));
+      final verified = Completer<AccessSnapshot>();
+      auth.access.reader = () => verified.future;
+      auth.access.callbacks['PB_CONNECT']!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byIcon(Icons.sync), findsOneWidget);
+      expect(controller.allows(platform, false), isFalse);
+      expect(find.text('Reintentar'), findsNothing);
+      verified.complete(result(true));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.sync), findsNothing);
+      expect(controller.allows(platform, false), isTrue);
+      expect(tester.element(find.byType(SessionPage)), same(screen));
+      auth.access.disconnected!();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.textContaining('interrumpida'), findsOneWidget);
+      expect(find.text('Reintentar').hitTestable(), findsOneWidget);
+      auth.access.failRead = true;
+      auth.access.callbacks['PB_CONNECT']!();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No se pudo verificar tu acceso'), findsOneWidget);
+      expect(find.text('Reintentar').hitTestable(), findsOneWidget);
+      expect(controller.allows(platform, false), isFalse);
+      auth.access.failRead = false;
+      final reread = Completer<AccessSnapshot>();
+      var reads = 0;
+      auth.access.reader = () async => ++reads == 1 ? result(false) : reread.future;
+      await tester.tap(find.text('Reintentar'));
+      await tester.pump();
+      await tester.pump();
+      expect(controller.known, isFalse);
+      expect(find.text('Proyecto: Proyecto B'), findsNothing);
+      reread.complete(result(false));
+      await tester.pumpAndSettle();
+      expect(find.text('Proyecto: Proyecto B'), findsNothing);
+      expect(controller.allows(platform, false), isFalse);
+      expect(find.text('Reintentar'), findsNothing);
+    });
+  }
+
   test('only a 403 from the optional reset subscription is classified as optional', () {
     expect(isOptionalResetSubscriptionDenied(ClientException(statusCode: 403)), isTrue);
     expect(isOptionalResetSubscriptionDenied(ClientException(statusCode: 500)), isFalse);
@@ -199,7 +295,10 @@ void main() {
       offline = true;
       auth.access.callbacks['usuario/self']!();
       await tester.pump();
+      expect(find.text('Verificando acceso…'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
       expect(find.text('Verificando acceso…'), findsOneWidget);
+      expect(find.byIcon(Icons.sync), findsOneWidget);
       expect(find.byType(MosaicLoader), findsOneWidget);
       verification.complete();
       await tester.pumpAndSettle();
@@ -651,6 +750,38 @@ void main() {
     expect(service.reads, count);
   });
 
+  test('una segunda lectura antigua no revoca ni reinicia la sincronización', () async {
+    final service = FakeAccessService(PocketBase('http://127.0.0.1'));
+    final granted = snapshot(projectIds: ['p']);
+    service.reader = () async => granted;
+    final controller = createAccessController(service);
+    await controller.start();
+    final second = Completer<AccessSnapshot>();
+    final started = Completer<void>();
+    var reads = 0;
+    service.reader = () async {
+      if (++reads == 1) return granted;
+      started.complete();
+      return second.future;
+    };
+    final running = controller.resync();
+    await started.future;
+    expect(reads, 2);
+    service.online = false;
+    service.disconnected!();
+    second.complete(AccessSnapshot(
+      user: granted.user,
+      principalRole: granted.principalRole,
+      role: granted.principalRole,
+    ));
+    await running;
+    expect(reads, 2);
+    expect(controller.snapshot, same(granted));
+    expect(controller.known, isFalse);
+    expect(controller.error, contains('Conexión interrumpida'));
+    disposeController(controller);
+  });
+
   test('late failed read does not replace the disconnect state', () async {
     final service = FakeAccessService(PocketBase('http://example.test'));
     service.reader = () async => snapshot();
@@ -999,6 +1130,10 @@ void main() {
       auth.access.reader = () => pending.future;
       auth.access.callbacks['usuario/self']!();
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byIcon(Icons.sync), findsNothing);
+      expect(find.semantics.byLabel('Datos sin verificar'), findsOne);
+      expect(find.byTooltip('Navegación').hitTestable(), findsNothing);
       expect(find.byType(AdminPage), findsOneWidget);
       expect(find.text('Borrador de proyecto'), findsOneWidget);
       expect(tester.getRect(find.byType(AdminPage)).top, top);
@@ -1018,10 +1153,15 @@ void main() {
       pending.complete(current);
       auth.access.reader = () async => current;
       await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.sync), findsNothing);
+      expect(find.semantics.byLabel('Datos sin verificar'), findsNothing);
       expect(find.text('Borrador de proyecto'), findsOneWidget);
       auth.access.online = false;
       auth.access.disconnected!();
-      await tester.pumpAndSettle();
+      await tester.pump();
+      expect(find.byIcon(Icons.sync), findsOneWidget);
+      expect(find.textContaining('Conexión interrumpida'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
       expect(find.textContaining('Conexión interrumpida'), findsOneWidget);
       auth.access.online = true;
       auth.access.callbacks['PB_CONNECT']!();
@@ -1035,8 +1175,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Editor abierto'), findsOneWidget);
+      final revoke = Completer<AccessSnapshot>();
+      auth.access.reader = () => revoke.future;
       current = snapshot();
       auth.access.callbacks['usuario/self']!();
+      await tester.pumpAndSettle();
+      expect(find.text('Editor abierto'), findsNothing);
+      expect(find.text('Borrador de proyecto'), findsOneWidget);
+      expect(find.byTooltip('Navegación').hitTestable(), findsNothing);
+      revoke.complete(current);
       await tester.pumpAndSettle();
       expect(find.byType(AdminPage), findsNothing);
       expect(find.text('Editor abierto'), findsNothing);
@@ -1049,7 +1196,17 @@ void main() {
   testWidgets(
     'zero BASE keeps the menu and updates the authorized screen on butaca events',
     (tester) async {
-      final auth = RealtimeTestAuth(PocketBase('http://example.test'))
+      SharedPreferences.setMockInitialValues({});
+      final paths = <String>[];
+      final auth = RealtimeTestAuth(PocketBase('http://example.test',
+        httpClientFactory: () => MockClient((req) async {
+          paths.add(req.url.path);
+          return http.Response(jsonEncode({
+            'proyecto': 'Proyecto', 'miembro': 'm', 'rol': 'LAPTOP',
+            'impresoras': 2, 'personas': {}, 'bloques': [], 'operaciones': {},
+          }), 200);
+        }),
+      ))
         ..principalAdministrator = false;
       var started = false;
       auth.access.reader = () async => snapshot(
@@ -1090,17 +1247,51 @@ void main() {
       expect(find.text('Trabajo en progreso'), findsNothing);
       expect(find.byIcon(Icons.block), findsNothing);
       expect(find.text('Próximamente'), findsNothing);
+      expect(paths, isEmpty);
       started = true;
       auth.access.callbacks['butaca/*']!();
       await tester.pumpAndSettle();
       expect(waiting, findsNothing);
       expect(find.text('Impresión'), findsOneWidget);
-      expect(find.byIcon(Icons.block), findsOneWidget);
-      expect(find.text('Próximamente'), findsOneWidget);
+      expect(paths.single, '/api/control/proyectos/p/impresion');
+      expect(auth.access.filters['proyecto_usuario/*'], 'usuario = "self"');
+      expect(auth.access.channel.filters['proyecto_usuario/*'], 'proyecto = "p"');
+      expect(auth.access.projections['proyecto_usuario/*'], isNull);
+      expect(auth.access.channel.projections['proyecto_usuario/*'], 'id');
+      expect(find.byIcon(Icons.block), findsNothing);
+      expect(find.text('Próximamente'), findsNothing);
+      expect(find.text('Sin tareas visibles.'), findsOneWidget);
+      await tester.tap(find.text('Preguntas'));
+      await tester.pumpAndSettle();
+      auth.access.online = false;
+      auth.access.disconnected!();
+      await tester.pump();
+      expect(find.text('Planilla'), findsOneWidget);
+      expect(find.text('Preguntas:'), findsOneWidget);
+      expect(find.textContaining('Conexión interrumpida'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('Conexión interrumpida'), findsOneWidget);
+      auth.access.online = true;
+      auth.access.callbacks['PB_CONNECT']!();
+      await tester.pumpAndSettle();
+      expect(paths, hasLength(2));
+      expect(find.text('Planilla'), findsOneWidget);
+      expect(find.text('Preguntas:'), findsOneWidget);
       expect(
-        find.text('Esta pantalla aún no está disponible en esta versión.'),
+        find.ancestor(
+          of: find.text('Preguntas'),
+          matching: find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.selected == true,
+          ),
+        ),
         findsOneWidget,
       );
+      auth.access.channel.callbacks['proyecto_usuario/*']!();
+      auth.access.channel.callbacks['proyecto/p']!();
+      await tester.pump(const Duration(milliseconds:250));
+      await tester.pumpAndSettle();
+      expect(paths, hasLength(3));
+      expect(auth.access.filters['proyecto_usuario/*'], 'usuario = "self"');
       expect(find.text('Trabajo en progreso'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
@@ -1193,6 +1384,15 @@ void main() {
 
       await go('Usuarios');
       expect(find.byKey(const Key('users-header')), findsOneWidget);
+      final users = tester.element(find.byKey(const Key('users-header')));
+      auth.access.disconnected!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byTooltip('Navegación').hitTestable(), findsNothing);
+      expect(find.text('Reintentar'), findsNothing);
+      auth.access.callbacks['PB_CONNECT']!();
+      await tester.pumpAndSettle();
+      expect(tester.element(find.byKey(const Key('users-header'))), same(users));
       await go('Monitor');
       expect(find.byType(WorkInProgressPage), findsOneWidget);
       await go('Proyectos');
@@ -1214,7 +1414,9 @@ void main() {
   testWidgets(
     'operational navigation preserves visible route when unknown and revokes only its active permission',
     (tester) async {
-      final auth = RealtimeTestAuth(PocketBase('http://example.test'))
+      final auth = RealtimeTestAuth(PocketBase('http://example.test',
+        httpClientFactory: () => MockClient((_) async => http.Response('{}', 403)),
+      ))
         ..principalAdministrator = false;
       var current = snapshot(
         permissionCodes: {'PANTALLA_IMPRESION', 'PANTALLA_REVISION'},
@@ -1255,10 +1457,10 @@ void main() {
       auth.access.online = false;
       auth.access.disconnected!();
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Navegación'));
+      await tester.tapAt(tester.getCenter(find.byTooltip('Navegación')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsOneWidget);
-      expect(find.text('Revisión'), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsNothing);
+      expect(find.text('Revisión'), findsOneWidget);
       expect(
         tester
             .widget<AbsorbPointer>(
@@ -1268,7 +1470,7 @@ void main() {
         isTrue,
       );
       await tester.tapAt(tester.getCenter(find.byKey(const Key('operation-content'))));
-      expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsOneWidget);
+      expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsNothing);
 
       auth.access.online = true;
       // Revoking A must not eject the currently selected B route.

@@ -43,6 +43,7 @@ class UsersDirectory extends StatefulWidget {
   const UsersDirectory({
     super.key,
     required this.state,
+    this.occupied,
     this.showLoader = true,
     required this.onGroup,
     required this.onSort,
@@ -50,6 +51,7 @@ class UsersDirectory extends StatefulWidget {
     required this.onOpen,
   });
   final UsersState state;
+  final Set<String>? occupied;
   final bool showLoader;
   final ValueChanged<int> onGroup;
   final void Function(UsersColumn, bool) onSort;
@@ -225,8 +227,10 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                     DataColumn(onSort: sort, label: const Text('Rol')),
                     DataColumn(
                       onSort: sort,
-                      label: Text(state.allUsers ? 'Proyecto' : 'Disponible'),
+                      label: Text(state.allUsers ? 'Proyecto' : 'Pausa manual'),
                     ),
+                    if (!state.allUsers)
+                      DataColumn(label: Text('Ocupación')),
                     DataColumn(label: Text('Acción')),
                   ],
                   rows: [
@@ -344,7 +348,7 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                                 ),
                               ),
                             ),
-                          if (!state.allUsers)
+                          if (!state.allUsers) ...[
                             DataCell(
                               _stateCell(
                                 context,
@@ -355,6 +359,8 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                                     false,
                               ),
                             ),
+                            DataCell(_occupancyCell(context, user.id)),
+                          ],
                           DataCell(
                             IconButton(
                               key: ValueKey('account-${user.id}'),
@@ -375,6 +381,15 @@ class _UsersDirectoryState extends State<UsersDirectory> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _occupancyCell(BuildContext context, String userId) {
+    final busy = widget.state.occupied(userId, widget.occupied);
+    return _stateCell(
+      context,
+      stateLabel(busy, yes: 'OCUPADO', no: 'LIBRE'),
+      busy == true,
     );
   }
 }

@@ -340,6 +340,15 @@ void main() {
       final selected = state.copyWith(projectFilter: 'p');
       expect(selected.projectUsers.map((u) => u.id), ['u']);
       expect(selected.assignmentFor('u')!.available, true);
+      expect(state.occupied('u', {'a'}), isNull);
+      expect(selected.occupied('u', null), isNull);
+      expect(selected.occupied('none', {}), isNull);
+      expect(selected.occupied('u', {'a'}), isTrue);
+      expect(selected.occupied('u', {'b'}), isFalse);
+      final ambiguous = selected.copyWith(
+        assignments: [...selected.assignments, selected.assignments.first],
+      );
+      expect(ambiguous.occupied('u', {}), isNull);
       expect(selected.assignedToSelectedProject('u'), true);
       final filtered = state.copyWith(projectFilter: 'q');
       expect(filtered.projectsFor('u').map((p) => p.id), ['p', 'q']);
