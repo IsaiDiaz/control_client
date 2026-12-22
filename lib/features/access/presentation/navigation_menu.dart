@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../application/navigation_catalog.dart';
-import '../../../shared/widgets/mosaic_mark.dart';
 
 class NavigationMenu extends StatelessWidget {
   const NavigationMenu({
@@ -43,19 +42,11 @@ class NavigationMenu extends StatelessWidget {
           Container(
             color: Theme.of(context).colorScheme.primary,
             padding: const EdgeInsets.all(24),
-            child: Row(
-              children: [
-                const MosaicMark(size: 32),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'CONTROL',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onPrimary,
-                    ),
-                  ),
-                ),
-              ],
+            child: Text(
+              'CONTROL',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onPrimary,
+              ),
             ),
           ),
           for (final (i, group) in groups.entries.indexed) ...[

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Control
+Exec=control_client
+Icon=control
+Categories=Office;
+Terminal=false

@@ -5,7 +5,6 @@ import '../../../core/notices.dart';
 import '../../../core/app_providers.dart';
 import '../../../shared/widgets/feedback_band.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
-import '../../../shared/widgets/mosaic_mark.dart';
 import '../../../shared/widgets/sync_barrier.dart';
 import '../../access/application/access_controller.dart';
 import '../application/printing_controller.dart';
@@ -255,15 +254,6 @@ class _Navigation extends StatelessWidget {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: blue,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const MosaicMark(size: 26),
-            ),
-            const SizedBox(width: 10),
             Flexible(
               child: Text(board.project, style: theme.textTheme.titleLarge),
             ),

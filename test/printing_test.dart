@@ -12,7 +12,6 @@ import 'package:control_client/features/printing/presentation/printing_page.dart
 import 'package:control_client/features/printing/presentation/printing_mosaics.dart';
 import 'package:control_client/features/printing/presentation/printing_supervision.dart';
 import 'package:control_client/features/printing/presentation/printing_row.dart';
-import 'package:control_client/shared/widgets/mosaic_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,6 +62,7 @@ class Fixture {
   bool occupied = false, omitReceipt = false;
   String laptop = 'lap';
   final projects = <String>[];
+  final generation = <http.Request>[];
   String version = 'v1';
   String? copyColor = 'VERDE';
   List<Map<String, dynamic>> questions = [];
@@ -111,6 +111,7 @@ class Fixture {
       );
     }
     if (path.endsWith('/bloques')) {
+      generation.add(request);
       return http.Response(
         jsonEncode({
           'proyecto': 'Synthetic',
@@ -579,12 +580,8 @@ void main() {
     (tester) async {
       f.extra = true;
       await sheet(tester);
-      final squares = find.descendant(
-        of: find.byType(MosaicMark),
-        matching: find.byType(DecoratedBox),
-      );
-      expect(squares, findsNWidgets(9));
-      expect(tester.getSize(squares.first).height, greaterThan(0));
+      expect(find.text('Synthetic'), findsOneWidget);
+      expect(find.text('Planilla'), findsOneWidget);
       expect(
         find.widgetWithText(OutlinedButton, 'Supervisión'),
         findsOneWidget,
@@ -1966,7 +1963,7 @@ void main() {
           projectId: 'p',
           roleId: '',
         ),
-        permissionCodes: const {'PANTALLA_IMPRESION'},
+        permissionCodes: const {'PANTALLA_IMPRESION', 'PANTALLA_PROYECTOS'},
       );
       final revoked = AccessSnapshot(
         user: user,
@@ -1988,6 +1985,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Navegación'));
       await tester.pumpAndSettle();
+      expect(find.text('Proyectos'), findsNothing);
+      expect(find.text('Generar bloques'), findsNothing);
+      expect(f.generation, isEmpty);
       await tap(tester, 'Impresión');
       await openSelector(tester);
       await tap(tester, 'Trabajo · IMPRESOR');
@@ -2034,6 +2034,45 @@ void main() {
       expect(f.posts, isEmpty);
     },
   );
+
+  testWidgets('Android: ADMINISTRADOR revisa T03 antes de confirmar', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1024));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    f.auth.principalAdministrator = true;
+    const role = Role(id: 'r', name: 'ADMINISTRADOR');
+    f.auth.access.reader = () async => AccessSnapshot(
+      user: User.fromRecord(RecordModel({'id': 'self', 'rol': 'r'})),
+      principalRole: role,
+      role: role,
+      permissionCodes: const {'PANTALLA_PROYECTOS'},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: accessPage(
+          service: f.auth,
+          platform: AppPlatform.androidMobile,
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Navegación'));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Proyectos');
+    await tester.tap(find.byKey(const ValueKey('p')));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Generar bloques');
+    expect(find.textContaining('Total de bloques nuevos: 4'), findsOneWidget);
+    expect(f.generation.single.method, 'GET');
+    await tap(tester, 'Confirmar');
+    expect(f.generation.map((r) => r.method), ['GET', 'POST']);
+    expect(f.generation.last.url.path, '/api/control/proyectos/p/bloques');
+    expect(jsonDecode(f.generation.last.body), {'version': 'v'});
+    expect(find.byType(PrintingPage), findsNothing);
+  });
 
   testWidgets(
     'Proyectos abre Impresión tras confirmar T03 en la selección local',

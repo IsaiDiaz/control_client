@@ -91,16 +91,16 @@ jobs:
         run: |
           flutter build apk --release --build-name '${{ needs.version.outputs.version }}' --build-number '${{ needs.version.outputs.number }}' \
             --dart-define="APP_ENV=$BUILD_APP_ENV" --dart-define="TEST_API_BASE64=$TEST_API_BASE64"
-          cp build/app/outputs/flutter-apk/app-release.apk 'control-client-${{ needs.version.outputs.version }}-develop.apk'
+          cp build/app/outputs/flutter-apk/app-release.apk 'control-${{ needs.version.outputs.version }}-develop.apk'
       - if: matrix.platform == 'windows'
         run: |
           flutter build windows --release --build-name '${{ needs.version.outputs.version }}' --build-number '${{ needs.version.outputs.number }}' \
             --dart-define="APP_ENV=$BUILD_APP_ENV" --dart-define="TEST_API_BASE64=$TEST_API_BASE64"
-          7z a 'control-client-${{ needs.version.outputs.version }}-develop-windows.zip' ./build/windows/x64/runner/Release/*
+          7z a 'control-${{ needs.version.outputs.version }}-develop-windows.zip' ./build/windows/x64/runner/Release/*
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
-          path: control-client-*
+          path: control-*
           if-no-files-found: error
   publish:
     if: github.event_name == 'push'
@@ -126,8 +126,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="develop-v$VERSION"
-          apk="control-client-$VERSION-develop.apk"
-          zip="control-client-$VERSION-develop-windows.zip"
+          apk="control-$VERSION-develop.apk"
+          zip="control-$VERSION-develop-windows.zip"
           test -f "artifacts/$apk" && test -f "artifacts/$zip"
           git fetch origin develop --tags
           # A stale run must not publish after a newer develop push.
