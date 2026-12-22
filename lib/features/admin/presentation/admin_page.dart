@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/app_providers.dart';
-import '../../../core/app_platform.dart';
 import '../../access/application/access_controller.dart';
 import '../../account/application/account_controller.dart';
 import '../../account/presentation/identity_dialog.dart';
@@ -398,12 +397,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 _controller.service.canWrite,
               ),
               enabled: visible && !_importingBase && !_controller.busy,
-              allowGeneration: switch (ref.watch(platformProvider)) {
-                AppPlatform.windowsDesktop ||
-                AppPlatform.macosDesktopDev ||
-                AppPlatform.linuxDesktopDev => true,
-                _ => false,
-              },
+              allowGeneration: true,
               afterImport: visible ? _afterImport : null,
               onGenerated: () {
                 final route = widget.operationRoutes

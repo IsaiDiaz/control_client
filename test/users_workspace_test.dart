@@ -8,7 +8,6 @@ import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/admin/presentation/users_directory.dart';
 import 'package:control_client/features/admin/presentation/user_memberships_summary.dart';
-import 'package:control_client/shared/widgets/mosaic_mark.dart';
 
 import 'support/provider_harness.dart';
 
@@ -1545,7 +1544,7 @@ void main() {
     DataTable table() =>
         tester.widget<DataTable>(find.byKey(const Key('users-table')));
 
-    expect(find.byType(MosaicMark), findsOneWidget);
+    expect(find.byKey(const Key('users-header')), findsOneWidget);
     Finder summaryText(String text) => find.descendant(
       of: find.byKey(const Key('users-summary')),
       matching: find.text(text),
@@ -1667,7 +1666,7 @@ void main() {
         final semantics = tester.ensureSemantics();
         final requests = <http.Request>[];
         await _mount(tester, size, requests);
-        expect(find.byType(MosaicMark), findsOneWidget);
+        expect(find.byKey(const Key('users-header')), findsOneWidget);
         expect(find.byKey(const Key('users-summary')), findsOneWidget);
         expect(find.byKey(const Key('user-account-panel')), findsNothing);
         expect(find.text('Cuenta y permisos'), findsNothing);
@@ -2301,7 +2300,7 @@ void main() {
         await _membership(tester);
         final save = find.text('Guardar permisos y estados del proyecto');
         await tester.ensureVisible(save);
-        expect(find.byType(MosaicMark), findsOneWidget);
+        expect(find.byKey(const Key('users-header')), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },
