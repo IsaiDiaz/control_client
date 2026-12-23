@@ -96,12 +96,13 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
             if (c.distributing)
               BackButton(onPressed: () => c.distribution(false)),
             _Refresh(c),
-            if (widget.active && c.stale && !c.syncFailed)
-              DelayedStatus(
-                child: c.synchronizing
-                    ? const SizedBox.shrink()
-                    : const Text(PrintingController.readFailureMessage),
+            if (c.synchronizing)
+              Semantics(
+                liveRegion: true,
+                child: const Text('Cargando Impresión…'),
               )
+            else if (widget.active && c.stale && !c.syncFailed)
+              DelayedStatus(child: Text(c.syncMessage))
             else
               FeedbackBand(c.feedback, padding: 8),
           ],
@@ -118,15 +119,13 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: c.synchronizing
-                        ? const MosaicLoader()
+                        ? const _SyncProgress()
                         : Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Semantics(
                                 liveRegion: true,
-                                child: const Text(
-                                  PrintingController.readFailureMessage,
-                                ),
+                                child: Text(c.syncMessage),
                               ),
                               _Refresh(c),
                             ],
@@ -183,6 +182,20 @@ class _PrintingScopeState extends State<_PrintingScope> {
   );
 }
 
+class _SyncProgress extends StatelessWidget {
+  const _SyncProgress();
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: const Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      children: [MosaicLoader(), Text('Sincronizando Impresión…')],
+    ),
+  );
+}
+
 class _Refresh extends StatelessWidget {
   const _Refresh(this.c, {this.compact = false});
   final PrintingController c;
@@ -217,7 +230,9 @@ class _Refresh extends StatelessWidget {
       else if (c.busy && !c.stale)
         DelayedStatus(
           immediate: c.feedbackBlock != null,
-          child: const MosaicLoader(),
+          child: c.feedbackBlock == null
+              ? const _SyncProgress()
+              : const MosaicLoader(),
         ),
     ],
   );
@@ -353,15 +368,47 @@ class _Filters extends StatelessWidget {
   }
 }
 
-class _Sheet extends StatelessWidget {
+class _Sheet extends StatefulWidget {
   const _Sheet(this.c, this.board);
   final PrintingController c;
   final PrintBoard board;
 
   @override
+  State<_Sheet> createState() => _SheetState();
+}
+
+class _SheetState extends State<_Sheet> {
+  PrintingController get c => widget.c;
+  PrintBoard get board => widget.board;
+  final _header = ScrollController();
+  final _list = ScrollController();
+
+  @override
+  void dispose() {
+    _header.dispose();
+    _list.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final rows = c.visible;
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    Widget scroll(ScrollController controller, Widget child) {
+      if (scale <= 1.25) return child;
+      return ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: Scrollbar(
+          controller: controller,
+          thumbVisibility: true,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(end: 8),
+            child: child,
+          ),
+        ),
+      );
+    }
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1720),
@@ -396,9 +443,12 @@ class _Sheet extends StatelessWidget {
                     constraints: BoxConstraints(
                       maxHeight: size.maxHeight * (scale > 1.25 ? .40 : .61),
                     ),
-                    child: SingleChildScrollView(
-                      primary: false,
-                      child: controls,
+                    child: scroll(
+                      _header,
+                      SingleChildScrollView(
+                        controller: _header,
+                        child: controls,
+                      ),
                     ),
                   ),
                   ConstrainedBox(
@@ -443,7 +493,13 @@ class _Sheet extends StatelessWidget {
                                 children: [
                                   if (wide && size.maxHeight > 480 * scale)
                                     const PrintingHeader(),
-                                  Expanded(child: _rows(rows, wide)),
+                                  Expanded(
+                                    child: rows.isEmpty
+                                        ? const Center(
+                                            child: Text('Sin tareas visibles.'),
+                                          )
+                                        : scroll(_list, _rows(rows, wide)),
+                                  ),
                                 ],
                               ),
                       ),
@@ -459,7 +515,6 @@ class _Sheet extends StatelessWidget {
   }
 
   Widget _rows(List<PrintBlock> rows, bool wide) {
-    if (rows.isEmpty) return const Center(child: Text('Sin tareas visibles.'));
     Widget row(int i) => PrintingRow(
       key: ValueKey(rows[i].id),
       controller: c,
@@ -470,6 +525,7 @@ class _Sheet extends StatelessWidget {
     final index = rows.indexWhere((b) => b.id == c.anchor);
     if (index < 0) {
       return ListView.builder(
+        controller: _list,
         key: PageStorageKey(c.category),
         itemCount: rows.length,
         itemBuilder: (_, i) => row(i),
@@ -478,6 +534,7 @@ class _Sheet extends StatelessWidget {
     // Anchor the viewport to the actual row; preceding rows grow upwards at their own heights.
     const center = ValueKey('located');
     return CustomScrollView(
+      controller: _list,
       key: ValueKey(c.anchor),
       center: center,
       slivers: [
