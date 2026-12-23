@@ -29,15 +29,17 @@ venue's local network, without Internet.
   server answers on that PC's `localhost:8090`.
 - This repository is public: never commit secrets, `.env` or real data.
 
-## Remote access to Sergio Loza's computer
+## Remote work on Sergio Loza's computer
 
-This section applies only when the checkout is on Sergio Loza's computer, where
-`git config user.name` returns `Sergio Loza`. Ignore it on any other machine.
+Sergio Loza often works on his own computer remotely, through SSH or a VS Code
+tunnel. For any work done on that computer:
 
-- Sergio connects to this computer remotely, through SSH or a VS Code tunnel.
-  The connecting device or username may look different (for example,
-  `android`). Treat the session as Sergio's.
-- Use the Git identity and `gh` login already set up on the computer. When
-  Sergio asks, you may use `gh` to create issues, pull requests and comments.
-- Attribute that work to Sergio, never to the connecting device or another
-  developer. Do not change the Git identity or the `gh` login.
+- Treat every session as Sergio's, whatever device or username it comes from
+  (for example, `android`).
+- When Sergio asks, you may use the `gh` CLI to create issues, pull requests
+  and comments.
+- Commits, issues and pull requests must be under Sergio's name and his GitHub
+  account, `sergiolozav2`. Never credit the connecting device or another
+  developer.
+- If Git or `gh` is set to a different account, stop and ask Sergio before
+  committing or posting.
