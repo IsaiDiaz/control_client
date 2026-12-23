@@ -46,6 +46,15 @@ final importedAssignmentLocksProvider = Provider<Map<String, Set<String>>>((
   return {};
 });
 
+// Keep only the IDs needed for retry protection and reconciliation across pickers.
+final _assignmentAttemptsProvider = Provider((ref) {
+  ref.watch(currentSessionProvider);
+  return (
+    unverified: <String, Set<String>>{},
+    confirmed: <String, Set<String>>{},
+  );
+});
+
 const _unchanged = Object();
 const _assignmentExists =
     'La asignación ya existía. Se ha seleccionado el proyecto.';
@@ -482,8 +491,10 @@ class UsersController extends Notifier<UsersState> {
   UsersState _snapshot = UsersState();
   // shortcut: a missing read after POST is not proof of absence; keep local
   // uncertainty until a later read confirms it (server uniqueness is not guaranteed).
-  final Map<String, Set<String>> _unverifiedAssignments = {};
-  final Map<String, Set<String>> _confirmedAssignments = {};
+  Map<String, Set<String>> get _unverifiedAssignments =>
+      ref.read(_assignmentAttemptsProvider).unverified;
+  Map<String, Set<String>> get _confirmedAssignments =>
+      ref.read(_assignmentAttemptsProvider).confirmed;
   final Set<String> _uncertainRemovals = {};
   String? _unverifiedUsername;
   (int, int)? _pendingDocument;
