@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/app_providers.dart';
 import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../../shared/widgets/feedback_band.dart';
+import '../../../shared/widgets/mosaic_loader.dart';
 import '../application/users_controller.dart';
 
 class UsersPickerDialog extends ConsumerStatefulWidget {
@@ -26,10 +27,36 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
   String query = '';
 
   @override
+  void initState() {
+    super.initState();
+    // Start after build watches the auto-disposed directory, even on first visit.
+    Future.microtask(() {
+      if (!mounted) return;
+      final users = ref.read(usersProvider(widget.session).notifier);
+      users.openPicker();
+      if (users.projects.isEmpty || users.listError != null) users.initialize();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final state = ref.watch(usersProvider(widget.session));
     final controller = ref.read(usersProvider(widget.session).notifier);
     final colors = Theme.of(context).colorScheme;
+    final loadError = state.listError;
+    Widget? status;
+    if (state.loading || (state.total == null && loadError == null)) {
+      status = const Center(child: MosaicLoader());
+    } else if (loadError != null) {
+      status = SingleChildScrollView(
+        child: Column(
+          children: [
+            FeedbackBand(state.feedback[UsersSurface.picker]),
+            FeedbackBand(AppFeedback.error(loadError)),
+          ],
+        ),
+      );
+    }
     final project = state.projects
         .where((p) => p.id == widget.targetProjectId)
         .firstOrNull;
@@ -57,7 +84,7 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
       content: SizedBox(
         width: 620,
         height: MediaQuery.sizeOf(context).height * .55,
-        child: SingleChildScrollView(
+        child: status ?? SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -128,13 +155,16 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
       actions: [
         TextButton(
           style: ActionStyles.cancel,
-          onPressed: state.busy ? null : () => Navigator.pop(context),
+          onPressed: state.saving ? null : () => Navigator.pop(context),
           child: const Text('Cancelar'),
         ),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
           onPressed:
-              state.busy || state.bulkSelection.isEmpty || !widget.canAct()
+              state.busy ||
+                  loadError != null ||
+                  state.bulkSelection.isEmpty ||
+                  !widget.canAct()
               ? null
               : () async {
                   final confirmed = await showConfirmationDialog(

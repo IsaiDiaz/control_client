@@ -3,12 +3,14 @@ import 'dart:convert';
 
 import 'package:control_client/core/app_platform.dart';
 import 'package:control_client/core/theme/app_theme.dart';
+import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/admin/presentation/users_directory.dart';
 import 'package:control_client/features/admin/presentation/user_memberships_summary.dart';
 
+import 'support/access_fake.dart';
 import 'support/provider_harness.dart';
 
 import 'package:flutter/material.dart';
@@ -64,6 +66,7 @@ http.Response _list(
 
 UserService _service(
   List<http.Request> requests, {
+  Future<void> Function()? beforeUsers,
   Future<http.Response> Function(String)? occupancy,
   bool allowMembershipPatch = false,
   String membershipRole = '',
@@ -140,6 +143,7 @@ UserService _service(
             : await occupancy(project);
       }
       if (path.endsWith('/usuario/records')) {
+        await beforeUsers?.call();
         final params = r.url.queryParameters;
         final idsOnly = params['fields'] == 'id';
         if (!idsOnly && params['perPage'] != '50') {
@@ -343,6 +347,121 @@ final _implementationText = RegExp(
 Finder _row(int index) => find.byKey(ValueKey('user-row-user$index'));
 
 void main() {
+  for (final scenario in ['direct', 'after Users', 'load error']) {
+    testWidgets('project picker loads delayed users: $scenario', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final requests = <http.Request>[];
+      final gate = Completer<void>();
+      var failLoad = scenario == 'load error';
+      final service = _service(
+        requests,
+        beforeUsers: () async {
+          await gate.future;
+          if (failLoad) throw StateError('Directory unavailable');
+        },
+        users: [_user(0), _user(1), _user(2)],
+        assignments: [
+          {'id': 'm', 'usuario': 'user0', 'proyecto': 'other-project'},
+        ],
+        allowAssignmentCreate: true,
+      );
+      final auth = RealtimeTestAuth(service.client)
+        ..principalAdministrator = true;
+      final role = Role.fromRecord(RecordModel(_roles.last));
+      auth.access.reader = () async => AccessSnapshot(
+        user: User.fromRecord(service.client.authStore.record!),
+        principalRole: role,
+        role: role,
+        project: null,
+        membership: null,
+        permissionCodes: {'PANTALLA_PROYECTOS', 'PANTALLA_USUARIOS'},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: accessPage(
+            service: auth,
+            platform: AppPlatform.windowsDesktop,
+            onLogout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      bool requestedUsers() =>
+          requests.any((r) => r.url.path.endsWith('/usuario/records'));
+      expect(requestedUsers(), isFalse);
+      if (scenario == 'after Users') {
+        gate.complete();
+        for (final tab in ['PANTALLA_USUARIOS', 'PANTALLA_PROYECTOS']) {
+          await tester.tap(find.byTooltip('Navegación'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(ValueKey(tab)));
+          await tester.pumpAndSettle();
+        }
+      }
+      final add = find.byTooltip('Agregar usuarios al proyecto').last;
+      final position = tester.getCenter(add);
+      await tester.tapAt(position);
+      await tester.tapAt(position);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(requestedUsers(), isTrue);
+      if (!gate.isCompleted) {
+        expect(find.byKey(const Key('select-all-eligible')), findsNothing);
+        gate.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('users-picker'), skipOffstage: false),
+        findsOneWidget,
+      );
+      if (failLoad) {
+        expect(
+          find.text('No se pudo cargar la lista de usuarios.'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('select-all-eligible')), findsNothing);
+        failLoad = false;
+        await tester.tap(find.text('Cancelar'));
+        await tester.pumpAndSettle();
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Destino: Proyecto Sur'), findsOneWidget);
+      expect(find.byKey(const ValueKey('eligible-user0')), findsNothing);
+      final candidate = find.byKey(const ValueKey('eligible-user1'));
+      await tester.tap(candidate);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(find.text('Seleccionados: 0'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Buscar usuarios elegibles'),
+        'USER02',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('eligible-user2')), findsNothing);
+      await tester.tap(candidate);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar (1)'));
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'POST'), isEmpty);
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      final post = requests.singleWhere((r) => r.method == 'POST');
+      expect(jsonDecode(post.body), containsPair('proyecto', 'other-project'));
+      expect(jsonDecode(post.body), containsPair('usuario', 'user1'));
+      expect(find.byKey(const Key('users-picker')), findsNothing);
+    });
+  }
+
   test('Spanish names, natural document, role labels and visible projects', () {
     final people = [
       for (final (id, surname, ci, role) in [

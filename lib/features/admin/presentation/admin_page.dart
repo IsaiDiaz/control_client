@@ -17,7 +17,6 @@ import '../../../shared/widgets/logout_button.dart';
 
 import '../application/admin_controller.dart';
 import '../application/base_import_messages.dart';
-import '../application/users_controller.dart';
 import '../data/base_import_service.dart';
 import '../data/project_service.dart';
 import '../data/turn_service.dart';
@@ -457,31 +456,29 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   }
 
   Future<void> _addProjectUsers(String projectId) async {
-    final users = ref.read(usersProvider(widget.session).notifier);
-    if (users.projects.isEmpty) await users.initialize();
-    if (!mounted) return;
-    users.openPicker();
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final session = widget.session;
+    final container = ProviderScope.containerOf(context, listen: false);
     final success = await showDialog<bool>(
       context: context,
       builder: (_) => UncontrolledProviderScope(
-        container: ProviderScope.containerOf(context),
+        container: container,
         child: UsersPickerDialog(
-          session: widget.session,
+          session: session,
           targetProjectId: projectId,
           canAct: () =>
               mounted &&
+              ref.read(currentSessionProvider) == session &&
               ref
-                  .read(accessProvider(widget.session))
-                  .allows(
-                    ref.read(platformProvider),
-                    widget.session.admittedAdmin,
-                  ) &&
-              (ref.read(userServiceProvider(widget.session)).canWrite?.call() ??
-                  true),
+                  .read(accessProvider(session))
+                  .allows(ref.read(platformProvider), session.admittedAdmin) &&
+              (ref.read(userServiceProvider(session)).canWrite?.call() ?? true),
         ),
       ),
     );
-    if (success == true && mounted) {
+    if (success == true &&
+        mounted &&
+        ref.read(currentSessionProvider) == session) {
       await _controller.reload();
     }
   }
