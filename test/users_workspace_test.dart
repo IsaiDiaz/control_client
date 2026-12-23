@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:control_client/app.dart' show buildAdminPage;
 import 'package:control_client/core/app_platform.dart';
+import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/access/data/access_service.dart';
+import 'package:control_client/features/access/presentation/access_page.dart';
 import 'package:control_client/features/admin/application/users_controller.dart';
 import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
@@ -15,6 +18,7 @@ import 'support/provider_harness.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -73,6 +77,7 @@ UserService _service(
   List<Map<String, dynamic>>? users,
   List<Map<String, dynamic>>? assignments,
   bool allowAssignmentCreate = false,
+  bool uncertainAssignment = false,
   bool allowUserCreate = false,
   bool ambiguousFirstUserCreate = false,
   bool rejectCi = false,
@@ -116,6 +121,7 @@ UserService _service(
       if (allowAssignmentCreate &&
           r.method == 'POST' &&
           r.url.path.endsWith('/proyecto_usuario/records')) {
+        if (uncertainAssignment) return http.Response('{}', 500);
         final body = jsonDecode(r.body) as Map<String, dynamic>;
         final created = {'id': 'new${requests.length}', ...body};
         assignments?.add(created);
@@ -347,6 +353,108 @@ final _implementationText = RegExp(
 Finder _row(int index) => find.byKey(ValueKey('user-row-user$index'));
 
 void main() {
+  testWidgets('uncertain project assignment survives picker but not session', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final service = _service(
+      requests,
+      users: [_user(0), _user(1)],
+      assignments: [],
+      allowAssignmentCreate: true,
+      uncertainAssignment: true,
+    );
+    final auth = RealtimeTestAuth(service.client)
+      ..principalAdministrator = true;
+    final role = Role.fromRecord(RecordModel(_roles.last));
+    final snapshot = AccessSnapshot(
+      user: User.fromRecord(service.client.authStore.record!),
+      principalRole: role,
+      role: role,
+      project: null,
+      membership: null,
+      permissionCodes: {'PANTALLA_PROYECTOS'},
+    );
+    auth.access.reader = () async => snapshot;
+    final session = SessionKey(user: snapshot.user.id, admittedAdmin: true);
+    final next = SessionKey(user: session.user, admittedAdmin: true);
+    Future<void> mount(SessionKey current, SessionKey displayed) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authServiceProvider.overrideWithValue(auth),
+            platformProvider.overrideWithValue(AppPlatform.windowsDesktop),
+            currentSessionProvider.overrideWithValue(current),
+          ],
+          child: MaterialApp(
+            key: ObjectKey(displayed),
+            theme: appTheme,
+            home: AccessPage(
+              session: displayed,
+              onLogout: () {},
+              adminPageBuilder: buildAdminPage,
+              rememberUsername: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> select(String id, {bool north = false}) async {
+      final add = find.byTooltip('Agregar usuarios al proyecto');
+      await tap(north ? add.first : add.last);
+      await tap(find.byKey(ValueKey('eligible-$id')));
+      await tap(find.text('Confirmar (1)'));
+    }
+
+    await mount(session, session);
+    final page = find.byType(AccessPage);
+    final container = ProviderScope.containerOf(
+      tester.element(page),
+      listen: false,
+    );
+    final posts = requests.where((r) => r.method == 'POST');
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await select('user0');
+      await tap(find.text('Confirmar'));
+      expect(
+        find.textContaining('No se pudo verificar asignación'),
+        findsOneWidget,
+      );
+      expect(posts, hasLength(1));
+      await tap(find.text('Cancelar'));
+      await tester.pump();
+      expect(container.read(usersProvider(session).exists), isFalse);
+    }
+
+    await select('user0', north: true);
+    await tap(find.text('Confirmar'));
+    expect(posts, hasLength(2));
+    await tap(find.text('Cancelar'));
+    await select('user1');
+    await tap(find.text('Confirmar'));
+    expect(posts, hasLength(3));
+    await tap(find.text('Cancelar'));
+
+    await select('user1', north: true);
+    await mount(next, session);
+    expect(container.read(currentSessionProvider), same(next));
+    await tap(find.text('Confirmar'));
+    expect(posts, hasLength(3));
+    await tap(find.text('Cancelar'));
+    await mount(next, next);
+    await select('user0');
+    await tap(find.text('Confirmar'));
+    expect(posts, hasLength(4));
+  });
+
   for (final scenario in ['direct', 'after Users', 'load error']) {
     testWidgets('project picker loads delayed users: $scenario', (
       tester,
