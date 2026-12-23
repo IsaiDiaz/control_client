@@ -116,13 +116,22 @@ class PrintingController extends ChangeNotifier {
   bool _disposed = false, _queued = false, _watching = false;
   bool stale = false, syncFailed = false, connectionLost = false;
   bool _reconnecting = false;
-  bool get synchronizing => !syncFailed && (_reconnecting || busy);
+  bool get synchronizing => _reconnecting || busy;
   Stopwatch? _outage;
   AppFeedback? get visibleFeedback =>
-      stale && feedback == _readFailure ? null : feedback;
+      stale && feedbackBlock == null ? null : feedback;
+  String get _task => board == null ? 'cargar' : 'sincronizar';
+  String get syncMessage {
+    if (syncFailed && feedback != null) return feedback!.text;
+    if (!connectionLost) return 'Verificando el acceso a Impresión…';
+    return 'No se pudo $_task Impresión. Se perdió la conexión. '
+        'Al recuperarla se actualizarán los datos.';
+  }
+
   int _channelGeneration = 0;
   List<UnsubscribeFunc> _subscriptions = [];
   Timer? _timer;
+  static const _delays = [1, 3];
   Map<String, String> pending = {};
 
   List<String> hiddenBy(PrintBlock b) => [
@@ -149,11 +158,17 @@ class PrintingController extends ChangeNotifier {
   }
 
   void connection(bool active, {bool lost = false}) {
+    if (_disposed || active && online) return;
     online = active;
     if (active) {
-      unawaited(refresh());
+      if (busy) {
+        _queued = true;
+      } else {
+        unawaited(refresh());
+      }
     } else {
       _timer?.cancel();
+      _queued = false;
       _channelGeneration++;
       if (lost) connectionLost = true;
       stale = true;
@@ -162,12 +177,28 @@ class PrintingController extends ChangeNotifier {
   }
 
   void _changed() {
-    if (_disposed || !online || _timer?.isActive == true) return;
-    _timer = Timer(const Duration(milliseconds: 200), refresh);
+    // A failed GET owns the next attempt; events must not reset its budget.
+    if (_disposed ||
+        !online ||
+        (syncFailed && !busy) ||
+        _timer?.isActive == true) {
+      return;
+    }
+    _timer = Timer(const Duration(milliseconds: 200), () {
+      if (busy) {
+        _queued = true;
+      } else {
+        unawaited(refresh());
+      }
+    });
   }
 
   void _disconnected() {
     if (_disposed) return;
+    // The initial rejected subscription is reported by watch itself.
+    if (_subscriptions.isEmpty && service.access.subscriptionsLost) return;
+    _timer?.cancel();
+    _queued = syncFailed = false;
     if (kDebugMode) _outage ??= Stopwatch()..start();
     _channelGeneration++;
     _watching = false;
@@ -175,7 +206,7 @@ class PrintingController extends ChangeNotifier {
     connectionLost = true;
     stale = true;
     if (service.access.subscriptionsLost && feedbackBlock == null) {
-      feedback = _readFailure;
+      feedback = AppFeedback.error(syncMessage);
     }
     notifyListeners();
     // A rejected reconnect POST removes even PB_CONNECT from the SDK.
@@ -197,19 +228,18 @@ class PrintingController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refresh() async {
-    if (_disposed || !online) return;
+  Future<void> refresh() => _read(0);
+
+  Future<void> _read(int attempt) async {
+    if (_disposed || !online || busy) return;
     _timer?.cancel();
-    if (busy) {
-      _queued = true;
-      return;
-    }
     busy = true;
-    notifyListeners();
     final generation = _channelGeneration;
+    var reading = false;
+    notifyListeners();
     try {
       pending = await service.pending();
-      if (_disposed || !online) return;
+      if (_disposed || !online || generation != _channelGeneration) return;
       if (service.access.subscriptionsLost) {
         // The SDK already removed these topics; stale removers would cancel new ones.
         _subscriptions = [];
@@ -219,7 +249,7 @@ class PrintingController extends ChangeNotifier {
         final subs = await service.watch(
           _changed,
           reconnected: () {
-            if (_disposed) return;
+            if (_disposed || !online || syncFailed) return;
             if (kDebugMode && _outage != null) {
               debugPrint(
                 '[printing] PB_CONNECT +${_outage!.elapsedMilliseconds}ms',
@@ -247,7 +277,9 @@ class PrintingController extends ChangeNotifier {
         return;
       }
       _watching = true;
+      reading = true;
       final result = await service.request(null, distributing);
+      reading = false;
       if (_disposed || !online || generation != _channelGeneration) return;
       _publish(result);
       stale = syncFailed = _reconnecting = connectionLost = false;
@@ -265,7 +297,10 @@ class PrintingController extends ChangeNotifier {
         pending.remove(entry.key);
         confirmed = true;
       }
-      if (confirmed && !_disposed && online) {
+      if (confirmed &&
+          !_disposed &&
+          online &&
+          generation == _channelGeneration) {
         success('Operación de impresión confirmada.');
       }
       if (generation == _channelGeneration && feedbackBlock == null) {
@@ -273,28 +308,50 @@ class PrintingController extends ChangeNotifier {
       }
     } catch (error) {
       if (_disposed || !online || generation != _channelGeneration) return;
+      _timer?.cancel();
+      _queued = _reconnecting = false;
       stale = syncFailed = true;
-      if (error is ForbiddenError || error is StaleError) {
+      final failure = PrintReadFailure.classify(error);
+      final task = _task;
+      if (failure == PrintReadFailure.forbidden ||
+          failure == PrintReadFailure.stale) {
         board = null;
-        if (distributing) {
-          distributing = false;
-          _queued = true;
-        }
+        distributing = false;
       }
       feedbackBlock = null;
-      feedback = error is ForbiddenError
-          ? const AppFeedback.error(
-              'Sin acceso a Impresión. Revisa tu participación y permisos en el proyecto.',
-            )
-          : _readFailure;
+      final retry =
+          reading &&
+          failure == PrintReadFailure.temporary &&
+          attempt < _delays.length;
+      final next = retry
+          ? 'Se reintentará en ${_delays[attempt]} s.'
+          : 'Actualiza más tarde.';
+      final reason = switch (failure) {
+        PrintReadFailure.forbidden => 'Sin acceso a Impresión. Revisa tu participación y permisos en el proyecto.',
+        PrintReadFailure.stale => 'Los datos cambiaron o ya no existen. Revisa el proyecto y actualiza.',
+        PrintReadFailure.invalid =>
+          'No se aceptó la consulta. Revisa el proyecto y actualiza.',
+        PrintReadFailure.incompatible => 'Los datos de Impresión son incompatibles. Revisa la versión de la aplicación.',
+        PrintReadFailure.temporary =>
+          'Servicio temporalmente no disponible. $next',
+        PrintReadFailure.unknown => 'Revisa el proyecto y actualiza.',
+      };
+      feedback = AppFeedback.error(
+        failure == PrintReadFailure.forbidden
+            ? reason
+            : 'No se pudo $task Impresión. $reason',
+      );
+      if (retry) {
+        _timer = Timer(Duration(seconds: _delays[attempt]), () {
+          if (generation == _channelGeneration && _channelReady) {
+            unawaited(_read(attempt + 1));
+          }
+        });
+      }
     } finally {
       _done();
     }
   }
-
-  static const readFailureMessage =
-      'No se pudo sincronizar Impresión. Revisa la conexión y actualiza.';
-  static const _readFailure = AppFeedback.error(readFailureMessage);
 
   bool get _channelReady =>
       _watching &&
@@ -308,8 +365,7 @@ class PrintingController extends ChangeNotifier {
       !busy &&
       board != null &&
       !b.complete &&
-      !pending.containsValue(b.id) &&
-      feedback != _readFailure;
+      !pending.containsValue(b.id);
 
   bool current(PrintBlock block) {
     final row = board?.byId[block.id];
@@ -505,6 +561,8 @@ class PrintingController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    online = false;
+    board = null;
     _timer?.cancel();
     service.access.close();
     unawaited(service.stop(_subscriptions));

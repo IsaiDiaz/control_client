@@ -1,13 +1,44 @@
 import 'dart:async';
+import 'dart:io' show SocketException;
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:pocketbase/pocketbase.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../shared/data/app_errors.dart';
 import '../../access/data/access_service.dart';
 import 'printing_models.dart';
+
+enum PrintReadFailure {
+  forbidden,
+  stale,
+  invalid,
+  incompatible,
+  temporary,
+  unknown;
+
+  static PrintReadFailure classify(Object error) {
+    final failure = toAppError(error);
+    if (failure is ForbiddenError) return forbidden;
+    if (failure is StaleError) return stale;
+    if (failure is ValidationError) return invalid;
+    final cause = failure.cause;
+    if (cause is ClientException && cause.statusCode != 0) {
+      return const {408, 429, 500, 502, 503, 504}.contains(cause.statusCode)
+          ? temporary
+          : unknown;
+    }
+    return switch (cause is ClientException ? cause.originalError : cause) {
+      TimeoutException() ||
+      SocketException() ||
+      http.ClientException() => temporary,
+      FormatException() || TypeError() => incompatible,
+      _ => unknown,
+    };
+  }
+}
 
 extension PrintingConflict on StaleError {
   String reasonFor(String action) {
@@ -98,22 +129,25 @@ class PrintingService {
           'p': project,
         }),
       };
-      for (final entry in topics.entries) {
-        subscriptions.add(
-          await access.watch(
-            entry.key,
-            entry.key == 'PB_CONNECT'
-                ? () {
-                    if (subscriptions.length == topics.length) {
-                      (reconnected ?? changed)();
+      // Register before the SDK opens SSE; wait for late successes to clean up too.
+      await Future.wait(
+        topics.entries.map((entry) async {
+          subscriptions.add(
+            await access.watch(
+              entry.key,
+              entry.key == 'PB_CONNECT'
+                  ? () {
+                      if (subscriptions.length == topics.length) {
+                        (reconnected ?? changed)();
+                      }
                     }
-                  }
-                : changed,
-            filter: entry.value,
-            fields: entry.key == 'proyecto_usuario/*' ? 'id' : null,
-          ),
-        );
-      }
+                  : changed,
+              filter: entry.value,
+              fields: entry.key == 'proyecto_usuario/*' ? 'id' : null,
+            ),
+          );
+        }),
+      );
       if (kDebugMode) debugPrint('[printing] subscribe success');
       return subscriptions;
     } catch (error) {

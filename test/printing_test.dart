@@ -24,6 +24,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/access_fake.dart';
 import 'support/provider_harness.dart';
 
+class _PartialChannel extends FakeAccessService {
+  _PartialChannel(super.client);
+
+  @override
+  Future<UnsubscribeFunc> watch(
+    String topic,
+    VoidCallback callback, {
+    String? filter,
+    String? fields,
+  }) async {
+    if (topic == 'proyecto_usuario/*') throw ClientException(statusCode: 403);
+    await Future<void>.delayed(Duration.zero);
+    return super.watch(topic, callback, filter: filter, fields: fields);
+  }
+}
+
 class _CleanupFailure extends PrintingService {
   _CleanupFailure(AccessService access) : super(access, 'p', 'self');
   final attempts = <String>[];
@@ -53,6 +69,7 @@ class Fixture {
   );
   late final service = PrintingService(auth.access, 'p', 'self');
   int reads = 0, status = 200;
+  int? readError;
   String? conflictMessage, conflictReason;
   Completer<void>? releasePost, releaseGet;
   bool denied = false, extra = false, failRead = false;
@@ -171,6 +188,9 @@ class Fixture {
       projects.add(project);
       await releaseGet?.future;
       if (denied) return http.Response('{}', 403);
+      if (readError != null) {
+        return http.Response('detalle privado', readError!);
+      }
       if (failRead) return http.Response('{}', 503);
     }
     final response = http.Response(
@@ -266,13 +286,14 @@ void main() {
   Future<void> sheet(
     WidgetTester tester, {
     bool tablet = false,
+    Size? size,
     AppPlatform platform = AppPlatform.androidMobile,
     PrintingService? service,
     bool active = true,
     bool accessibleNavigation = false,
   }) async {
     await tester.binding.setSurfaceSize(
-      tablet ? const Size(1024, 600) : const Size(1440, 900),
+      size ?? (tablet ? const Size(1024, 600) : const Size(1440, 900)),
     );
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -1326,6 +1347,206 @@ void main() {
     });
   }
 
+  testWidgets('tablet 200%: materiales y acciones se desplazan por separado', (
+    tester,
+  ) async {
+    await sheet(tester, tablet: true, size: const Size(800, 1024));
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Scrollbar && w.thumbVisibility == true,
+      ),
+      findsNWidgets(2),
+    );
+    final material = find.text('Preguntas');
+    final actions = find.text('Más acciones');
+    expect(actions.hitTestable(), findsNothing);
+    await tester.ensureVisible(material);
+    await tester.pumpAndSettle();
+    expect(material.hitTestable(), findsOneWidget);
+    final focus = Focus.of(tester.element(actions));
+    Focus.of(tester.element(find.text('Asignar personal'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
+    expect(actions.hitTestable(), findsOneWidget);
+    expect(material.hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Seleccionar impresora'), findsOneWidget);
+    expect(f.posts, isEmpty);
+  });
+
+  testWidgets('GET 503: solo dos reintentos a 1 y 3 s incluso con SSE', (
+    tester,
+  ) async {
+    f.failRead = true;
+    final c = PrintingController(f.service, (_) {})..connection(true);
+    addTearDown(c.dispose);
+    await tester.pump();
+    final event = f.auth.access.callbacks['bloque/*']!;
+    for (final (reads, delay) in [(1, 999), (2, 2999)]) {
+      event();
+      c.connection(true);
+      await tester.pump(Duration(milliseconds: delay));
+      expect(f.reads, reads);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(f.reads, reads + 1);
+    }
+    event();
+    await tester.pump(const Duration(seconds: 10));
+    expect(f.reads, 3);
+    expect(c.feedback!.text, contains('temporalmente'));
+    f.failRead = false;
+    await c.refresh();
+    expect(c.canAct(c.visible.single), isTrue);
+    expect(f.reads, 4);
+    expect(f.posts, isEmpty);
+  });
+
+  testWidgets('GET en curso: ni reentradas ni eventos adelantan el reintento', (
+    tester,
+  ) async {
+    f.releaseGet = Completer<void>();
+    final c = PrintingController(f.service, (_) {})..connection(true);
+    addTearDown(c.dispose);
+    await tester.pump();
+    await c.refresh();
+    f.auth.access.callbacks['bloque/*']!();
+    await tester.pump(const Duration(milliseconds: 300));
+    f.failRead = true;
+    f.releaseGet!.complete();
+    await tester.pump();
+    expect(f.reads, 1);
+    f.failRead = false;
+    await tester.pump(const Duration(seconds: 1));
+    expect(f.reads, 2);
+    expect(c.canAct(c.visible.single), isTrue);
+    f.status = 503;
+    await c.submit(c.visible.single, 'impresora', printer: 3);
+    await tester.pump(const Duration(seconds: 6));
+    expect(f.posts, hasLength(1));
+    expect(c.pending, {f.posts.single['operacion']: 'SOBRES'});
+    expect(f.reads, 2);
+  });
+
+  for (final stop in [
+    'recuperación',
+    'manual',
+    'desconexión',
+    'revocación',
+    'dispose',
+  ]) {
+    testWidgets('espera GET: $stop', (tester) async {
+      final c = PrintingController(f.service, (_) {})..connection(true);
+      await tester.pump();
+      f.failRead = true;
+      await c.refresh();
+      expect(c.canAct(c.visible.single), isFalse);
+      f.failRead = false;
+      switch (stop) {
+        case 'manual':
+          await c.refresh();
+        case 'desconexión':
+          f.auth.access.online = false;
+          f.auth.access.disconnected!();
+        case 'revocación':
+          c.connection(false);
+        case 'dispose':
+          c.dispose();
+      }
+      await tester.pump(const Duration(seconds: 5));
+      final recovered = stop == 'manual' || stop == 'recuperación';
+      expect(f.reads, recovered ? 3 : 2);
+      if (stop != 'dispose') {
+        expect(c.canAct(c.visible.single), recovered);
+        c.dispose();
+      }
+      expect(f.posts, isEmpty);
+    });
+  }
+
+  for (final code in [200, 400, 401, 403, 404, 409]) {
+    testWidgets('sin reintento ni detalles del servidor: $code', (
+      tester,
+    ) async {
+      f.readError = code;
+      final c = PrintingController(f.service, (_) {})..connection(true);
+      addTearDown(c.dispose);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(f.reads, 1);
+      expect(c.board, isNull);
+      expect(c.feedback!.text, isNot(contains('privado')));
+      if (code == 200) expect(c.feedback!.text, contains('incompatibles'));
+      if (code == 401 || code == 403) {
+        expect(c.feedback!.text, contains('Sin acceso'));
+      }
+      expect(f.posts, isEmpty);
+    });
+  }
+
+  test(
+    'fallo parcial SSE: limpia incluso altas que terminan después del error',
+    () async {
+      final channel = _PartialChannel(f.auth.access.client);
+      final service = PrintingService(channel, 'p', 'self');
+      await expectLater(service.watch(() {}), throwsA(isA<ClientException>()));
+      expect(
+        channel.removed,
+        unorderedEquals([
+          'PB_CONNECT',
+          'proyecto/p',
+          'bloque/*',
+          'bloque_evento/*',
+        ]),
+      );
+      expect(channel.callbacks, isEmpty);
+      expect(f.posts, isEmpty);
+    },
+  );
+
+  test(
+    'SDK: rechazo inicial del POST agrupado cierra SSE sin leer ni reintentar',
+    () async {
+      var posts = 0;
+      final stream = StreamController<List<int>>();
+      final transport = MockClient.streaming((request, body) async {
+        expect(request.url.path, '/api/realtime');
+        if (request.method == 'POST') {
+          posts++;
+          final payload = jsonDecode(await utf8.decodeStream(body)) as Map;
+          expect(payload['subscriptions'], hasLength(5));
+          return http.StreamedResponse(Stream.value(utf8.encode('{}')), 403);
+        }
+        stream.add(utf8.encode('id: s1\nevent: PB_CONNECT\ndata: {}\n\n'));
+        return http.StreamedResponse(
+          stream.stream,
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      });
+      final channel = AccessService(
+        PocketBase('http://example.test', httpClientFactory: () => transport),
+      );
+      final c = PrintingController(
+        PrintingService(channel, 'p', 'self'),
+        (_) {},
+      );
+      addTearDown(c.dispose);
+      final ready = Completer<void>();
+      c.addListener(() {
+        if (!c.busy && !ready.isCompleted) ready.complete();
+      });
+      c.connection(true);
+      await ready.future.timeout(const Duration(seconds: 3));
+      expect(c.feedback!.text, contains('Sin acceso'));
+      expect(posts, 1);
+      expect(stream.hasListener, isFalse);
+      expect(channel.connected, isFalse);
+    },
+  );
+
   for (final manual in [false, true]) {
     test('SDK channel loses reconnect POST, manual recovery: $manual', () async {
       const timeout = Duration(seconds: 3);
@@ -1399,6 +1620,7 @@ void main() {
       await ready;
       expect(f.reads, 1);
       expect(streams, hasLength(2));
+      expect(installed, hasLength(2)); // Un POST de acceso y uno de Impresión.
       final original = installed.last;
       expect(original, hasLength(5));
       String membershipTopic(List<String> topics) {
