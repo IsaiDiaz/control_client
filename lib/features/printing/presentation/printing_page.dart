@@ -259,10 +259,9 @@ class _Refresh extends StatelessWidget {
 }
 
 class _Navigation extends StatelessWidget {
-  const _Navigation(this.c, this.board, this.projectSelector);
+  const _Navigation(this.c, this.board);
   final PrintingController c;
   final PrintBoard board;
-  final Widget? projectSelector;
 
   @override
   Widget build(BuildContext context) {
@@ -279,23 +278,16 @@ class _Navigation extends StatelessWidget {
       if (c.canDistribute) item(PrintView.distribution, 'Asignador de carga'),
       if (board.canSupervise) item(PrintView.supervision, 'Supervisión'),
     ];
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 12,
-      runSpacing: 16,
-      children: [
-        projectSelector ??
-            Text(board.project, style: Theme.of(context).textTheme.titleLarge),
-        if (items.length > 1)
-          IntrinsicWidth(
-            child: SectionNav(
-              direction: Axis.horizontal,
-              selected: c.view,
-              onSelect: c.show,
-              items: items,
-            ),
-          ),
-      ],
+    // A single view needs no tabs.
+    if (items.length == 1) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: SectionNav(
+        direction: Axis.horizontal,
+        selected: c.view,
+        onSelect: c.show,
+        items: items,
+      ),
     );
   }
 }
@@ -405,10 +397,15 @@ class _SheetState extends State<_Sheet> {
                     spacing: 24,
                     runSpacing: 16,
                     children: [
-                      _Navigation(c, board, widget.projectSelector),
+                      widget.projectSelector ??
+                          Text(
+                            board.project,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
                       _Filters(c, compact),
                     ],
                   ),
+                  _Navigation(c, board),
                   SizedBox(height: compact ? 6 : 10),
                   MaterialSelectors(c),
                   const SizedBox(height: 6),
