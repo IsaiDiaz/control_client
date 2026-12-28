@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/app_providers.dart';
 import '../../../shared/widgets/coming_soon.dart';
 import '../../../shared/widgets/logout_button.dart';
+import '../../../shared/data/models.dart';
 import '../application/access_controller.dart';
+import '../application/active_project.dart';
 import '../application/navigation_catalog.dart';
 import '../../admin/application/admin_controller.dart';
 import '../../printing/data/printing_service.dart';
@@ -41,9 +43,9 @@ class WorkInProgressPage extends ConsumerWidget {
     final waiting =
         !access.administrator && access.snapshot?.projectHasBase == false;
     final printing = permission == 'PANTALLA_IMPRESION';
-    final project = printing && session.admittedAdmin
-        ? ref.watch(adminProvider(session).select((s) => s.selectedId))
-        : access.snapshot?.project?.id;
+    final project = ref.watch(
+      activeProjectProvider(session).select((p) => p?.id),
+    );
     return Scaffold(
       appBar: AppBar(
         leading: Builder(
@@ -53,7 +55,7 @@ class WorkInProgressPage extends ConsumerWidget {
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
         ),
-        title: Text(title),
+        title: _WorkTitle(title: title, session: session, blocked: blocked),
         backgroundColor: Theme.of(context).colorScheme.primary,
         foregroundColor: Colors.white,
         actions: [
@@ -107,11 +109,163 @@ class WorkInProgressPage extends ConsumerWidget {
                   : printing
                   ? const Center(
                       child: Text(
-                        'Selecciona un proyecto en Proyectos y vuelve a Impresión.',
+                        'Selecciona un proyecto en la barra superior.',
                       ),
                     )
                   : const ComingSoon(),
             ),
+    );
+  }
+}
+
+/// `Proyecto · Área`, on two lines when the bar is narrow. For the
+/// administrator it is also the project selector.
+class _WorkTitle extends ConsumerWidget {
+  const _WorkTitle({
+    required this.title,
+    required this.session,
+    required this.blocked,
+  });
+  final String title;
+  final SessionKey session;
+  final bool blocked;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final project = ref.watch(activeProjectProvider(session));
+    if (session.admittedAdmin) {
+      return _ProjectSelector(
+        title: title,
+        session: session,
+        project: project,
+        blocked: blocked,
+      );
+    }
+    if (project == null) return Text(title);
+    return Tooltip(
+      message: project.name,
+      child: _ProjectAndArea(project: project.name, title: title),
+    );
+  }
+}
+
+class _ProjectAndArea extends StatelessWidget {
+  const _ProjectAndArea({
+    required this.project,
+    required this.title,
+    this.trailing,
+  });
+  final String project, title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      final stacked = constraints.maxWidth < 360 * scale;
+      Widget line(String text, double size) => Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: stacked ? TextStyle(fontSize: size, height: 1.2) : null,
+      );
+      final name = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: line(project, 14)),
+          ?trailing,
+        ],
+      );
+      final area = line(title, 16);
+      if (stacked) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [name, area],
+        );
+      }
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: name),
+          const Text(' · '),
+          // The area keeps its width; the project name gives way first.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .6),
+            child: area,
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Changes the same selection as the Proyectos list, under the same lock.
+class _ProjectSelector extends ConsumerWidget {
+  const _ProjectSelector({
+    required this.title,
+    required this.session,
+    required this.project,
+    required this.blocked,
+  });
+  final String title;
+  final SessionKey session;
+  final Project? project;
+  final bool blocked;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final admin = ref.watch(adminProvider(session));
+    final name = project?.name;
+    final enabled =
+        !blocked && !admin.selectionLocked && admin.projects.isNotEmpty;
+    return PopupMenuButton<Project>(
+      key: const Key('active-project'),
+      enabled: enabled,
+      tooltip: admin.turnDraft
+          ? 'Termina o cancela los cambios de Turnos en Proyectos para cambiar '
+                'de proyecto.'
+          : admin.projects.isEmpty && !admin.loading
+          ? 'No hay proyectos cargados. Revisa Proyectos.'
+          : name == null
+          ? 'Elegir proyecto'
+          : 'Cambiar proyecto (actual: $name)',
+      position: PopupMenuPosition.under,
+      constraints: const BoxConstraints(minWidth: 112, maxWidth: 480),
+      onSelected: (selected) {
+        if (selected.id != project?.id) {
+          ref.read(adminProvider(session).notifier).select(selected);
+        }
+      },
+      itemBuilder: (_) => [
+        for (final item in admin.projects)
+          CheckedPopupMenuItem(
+            value: item,
+            checked: item.id == project?.id,
+            child: Text(
+              item.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          widthFactor: 1,
+          heightFactor: 1,
+          child: _ProjectAndArea(
+            project: name ?? 'Elige un proyecto',
+            title: title,
+            trailing: Icon(
+              Icons.arrow_drop_down,
+              size: 20,
+              color: enabled ? Colors.white : Colors.white54,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

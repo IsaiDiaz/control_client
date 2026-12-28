@@ -853,7 +853,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const ValueKey('account-other')));
       await tester.tap(find.byKey(const ValueKey('account-other')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
+      expect(find.byKey(const Key('user-account-page')), findsOneWidget);
       expect(find.text('CI: 123'), findsNothing);
       expect(
         tester
@@ -872,7 +872,7 @@ void main() {
       final field = find.widgetWithText(TextFormField, 'Primer nombre');
       await tester.ensureVisible(field);
       await tester.enterText(field, 'Borrador');
-      final save = find.text('Guardar identidad');
+      final save = find.text('Guardar datos');
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pumpAndSettle();
@@ -887,6 +887,8 @@ void main() {
       await tester.tap(find.text('Cancelar'));
       await tester.pumpAndSettle();
       expect(find.text('Borrador'), findsOneWidget);
+      await tester.tap(find.text('Proyectos y permisos'));
+      await tester.pumpAndSettle();
       final dropdown = find.widgetWithText(
         DropdownButtonFormField<String>,
         'Proyecto para asignación y permisos',
@@ -917,6 +919,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(assignments, 1);
       expect(lastNotice(tester)?.text, 'Usuario asignado al proyecto.');
+      await tester.tap(find.text('Datos'));
+      await tester.pumpAndSettle();
       expect(find.text('Borrador'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },

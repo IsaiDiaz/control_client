@@ -2296,6 +2296,61 @@ void main() {
     expect(find.byType(PrintingPage), findsNothing);
   });
 
+  testWidgets('un rechazo que llega tras cambiar de proyecto se avisa', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    f.auth.principalAdministrator = true;
+    final role = Role.fromRecord(
+      RecordModel({'id': 'r', 'nombre_rol': 'ADMINISTRADOR'}),
+    );
+    f.auth.access.reader = () async => AccessSnapshot(
+      user: User.fromRecord(RecordModel({'id': 'self', 'rol': 'r'})),
+      principalRole: role,
+      role: role,
+      permissionCodes: {'PANTALLA_PROYECTOS', 'PANTALLA_IMPRESION'},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: accessPage(
+          service: f.auth,
+          platform: AppPlatform.windowsDesktop,
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('p')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Navegación').hitTestable());
+    await tester.pumpAndSettle();
+    await tap(tester, 'Impresión');
+    f.status = 409;
+    f.releasePost = Completer<void>();
+    await tap(tester, 'Más acciones');
+    await tap(tester, 'Seleccionar impresora');
+    await tester.enterText(find.byType(TextFormField), '3');
+    await tap(tester, 'Confirmar');
+    expect(f.posts, hasLength(1));
+    await tester.tap(find.byKey(const Key('active-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate((w) => w is CheckedPopupMenuItem && !w.checked),
+    );
+    await tester.pumpAndSettle();
+    expect(f.projects.last, 'q');
+    f.releasePost!.complete();
+    await tester.pumpAndSettle();
+    final notice = lastNotice(tester)!;
+    expect(notice.problem, isTrue);
+    expect(notice.text, contains('No se aplicó la acción.'));
+    expect(notice.text, startsWith('Synthetic · '));
+    expect(await f.service.pending(), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Proyectos abre Impresión tras confirmar T03 en la selección local',
     (tester) async {

@@ -34,11 +34,17 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
   late PrintingController c;
 
   void _start() {
-    c = PrintingController(widget.service, (message) {
-      if (mounted && widget.active) {
-        ref.read(noticeProvider.notifier).success(message);
-      }
-    }, platform: ref.read(platformProvider))..addListener(_checkView);
+    // Outlives this page: a late answer may come after it is gone.
+    final notices = ref.read(noticeProvider.notifier);
+    final session = widget.session;
+    c = PrintingController(
+      widget.service,
+      (message) {
+        if (mounted && widget.active) notices.success(message);
+      },
+      platform: ref.read(platformProvider),
+      lateProblem: (message) => notices.problem(message, session: session),
+    )..addListener(_checkView);
     c.connection(widget.active);
   }
 

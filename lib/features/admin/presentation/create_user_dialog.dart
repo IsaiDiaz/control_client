@@ -422,8 +422,8 @@ class _CreateUserDialogState extends ConsumerState<CreateUserDialog> {
         ),
         const SizedBox(height: 16),
         const Text(
-          'Aún no pertenece a ningún proyecto. Asígnala desde su ficha o '
-          'desde Proyectos › Agregar usuarios.',
+          'Aún no pertenece a ningún proyecto. Asígnala desde su ficha o con '
+          '«Agregar personas», con el proyecto elegido.',
         ),
         if (state.listError != null)
           const FeedbackBand(

@@ -18,6 +18,16 @@ AppError toAppError(Object error) {
   return UnconfirmedError(cause: error);
 }
 
+/// True when the server itself answered [error]: its error body repeats the
+/// status. The request is over, so a later read shows whether it wrote
+/// anything. A lost answer or a proxy's error page proves nothing.
+bool serverAnswered(AppError error) {
+  final cause = error.cause;
+  return cause is ClientException &&
+      cause.statusCode > 0 &&
+      cause.response['status'] == cause.statusCode;
+}
+
 Map<String, String> _fields(Object? data) => {
   if (data is Map)
     for (final entry in data.entries)

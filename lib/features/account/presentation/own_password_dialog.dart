@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/app_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/account_fields.dart';
 import '../../../shared/widgets/feedback_band.dart';
@@ -13,7 +15,31 @@ class OwnPasswordDialog extends StatefulWidget {
   });
 
   final AccountController controller;
+
+  /// Ends the session and closes this dialog. Also called when a re-check of
+  /// access closed the dialog before the answer arrived.
   final VoidCallback onChanged;
+
+  static Future<void> open(
+    BuildContext context, {
+    required SessionKey session,
+    required VoidCallback onLogout,
+  }) {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    return showDialog<void>(
+      context: context,
+      builder: (_) => OwnPasswordDialog(
+        controller: container.read(accountProvider(session)),
+        onChanged: () {
+          if (container.read(currentSessionProvider) != session) return;
+          // The login screen is the first route: any page on top would hide it.
+          navigator.popUntil((route) => route.isFirst);
+          onLogout();
+        },
+      ),
+    );
+  }
 
   @override
   State<OwnPasswordDialog> createState() => _OwnPasswordDialogState();
@@ -96,8 +122,6 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
         password: password.text,
         confirm: confirm.text,
       );
-      if (!mounted) return;
-      Navigator.pop(context);
       widget.onChanged();
     } catch (e) {
       if (mounted) {

@@ -8,7 +8,7 @@ const identityFields = [
   'segundo_apellido',
 ];
 
-/// Field check for a new password (create dialog, Credenciales).
+/// Field check for a new password (create dialog, account page).
 String? validateNewPassword(String? value) {
   final text = value ?? '';
   if (text.isEmpty) return 'Campo requerido.';

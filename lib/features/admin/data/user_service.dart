@@ -45,6 +45,9 @@ class ProjectAssignmentOutcome {
   final List<String> assigned, failed, uncertain;
 }
 
+/// How long to wait for an answer before giving up on a request.
+const requestTimeout = Duration(seconds: 15);
+
 class UserService {
   UserService(this.client, {this.canWrite});
   final PocketBase client;
@@ -300,7 +303,7 @@ class UserService {
         final data = await client.send<Map<String, dynamic>>(
           '/api/control/proyectos/${Uri.encodeComponent(project)}/ocupacion',
           method: 'GET',
-        ).timeout(const Duration(seconds: 15));
+        ).timeout(requestTimeout);
         _requireAccess();
         final ids = data['ocupados'];
         if (ids is! List ||
@@ -547,17 +550,19 @@ class UserService {
     );
   });
 
+  /// [onSend] runs just before the write: a failure without it sent nothing.
   Future<(Membership, bool)> assignMembership({
     required String userId,
     required String projectId,
     required String role,
+    void Function()? onSend,
   }) => _run('Membership assignment', () async {
     _requireAccess();
     if (userId.isEmpty || projectId.isEmpty) {
       throw const StaleError();
     }
     // shortcut: preflight cannot prevent concurrent duplicates; that requires a server unique index.
-    final existing = (await memberships(userId))
+    final existing = (await memberships(userId).timeout(requestTimeout))
         .where((m) => m.projectId == projectId)
         .toList();
     if (existing.length > 1) throw const StaleError();
@@ -569,6 +574,7 @@ class UserService {
       }
     }
     _requireAccess();
+    onSend?.call();
     final created = await client
         .collection('proyecto_usuario')
         .create(
@@ -580,7 +586,8 @@ class UserService {
             'permisos_revocados': <String>[],
             'disponible': true,
           },
-        );
+        )
+        .timeout(requestTimeout);
     return (Membership.fromRecord(created), true);
   });
 }

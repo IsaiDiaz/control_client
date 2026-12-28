@@ -1,14 +1,21 @@
 import 'dart:convert';
 
+import 'package:control_client/core/app_platform.dart';
+import 'package:control_client/features/access/data/access_service.dart';
+import 'package:control_client/features/access/presentation/access_page.dart';
 import 'package:control_client/features/account/application/account_controller.dart';
-import 'package:control_client/features/account/data/account_service.dart';
-import 'package:control_client/features/account/presentation/identity_dialog.dart';
+import 'package:control_client/features/account/presentation/profile_page.dart';
+import 'package:control_client/shared/data/app_errors.dart';
 import 'package:control_client/shared/widgets/feedback_band.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pocketbase/pocketbase.dart';
+
+import 'support/access_fake.dart';
+import 'support/provider_harness.dart';
 
 void main() {
   final user = RecordModel({
@@ -23,6 +30,52 @@ void main() {
   final token =
       'e30.${base64Url.encode(utf8.encode(jsonEncode({'exp': 4102444800, 'type': 'auth', 'id': 'self'}))).replaceAll('=', '')}.test';
 
+  /// The real session owner and account providers; only the access reads and
+  /// the HTTP client are fake.
+  (RealtimeTestAuth, Widget) profileHost(
+    PocketBase pb, {
+    VoidCallback? onLogout,
+  }) {
+    pb.authStore.save(token, user);
+    const role = Role(id: 'laptop', name: 'LAPTOP');
+    const project = Project(id: 'p', name: 'Proyecto P');
+    final auth = RealtimeTestAuth(pb);
+    auth.access.reader = () async => AccessSnapshot(
+      user: User.fromRecord(user),
+      principalRole: role,
+      role: role,
+      project: project,
+      membership: const Membership(
+        id: 'm',
+        userId: 'self',
+        projectId: 'p',
+        roleId: '',
+      ),
+      assignedProjects: const [project],
+      projectIds: const ['p'],
+    );
+    return (
+      auth,
+      accessPage(
+        service: auth,
+        platform: AppPlatform.windowsDesktop,
+        onLogout: onLogout ?? () {},
+      ),
+    );
+  }
+
+  Future<void> open(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mi perfil'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> edit(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('Editar datos'));
+    await tester.tap(find.text('Editar datos'));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets(
     'profile scroll reaches last field and actions with keyboard and scaled text',
     (tester) async {
@@ -32,40 +85,26 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetViewInsets);
-      final pb = PocketBase('http://example.test');
-      pb.authStore.save(token, user);
+      final (_, host) = profileHost(PocketBase('http://example.test'));
       await tester.pumpWidget(
         MaterialApp(
-          home: MediaQuery(
-            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
-            child: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => IdentityDialog(
-                      controller: AccountController(AccountService(pb)),
-                      user: User.fromRecord(user),
-                      onSaved: (_) {},
-                      onLogout: () {},
-                      rememberUsername: (_) async {},
-                    ),
-                  ),
-                  child: const Text('Abrir'),
-                ),
-              ),
-            ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.5)),
+            child: child!,
           ),
+          home: host,
         ),
       );
-      await tester.tap(find.text('Abrir'));
-      await tester.pumpAndSettle();
+      await open(tester);
+      await edit(tester);
       final last = find.widgetWithText(TextFormField, 'Nombre de usuario');
       await tester.ensureVisible(last);
       await tester.tap(last);
       await tester.pumpAndSettle();
       expect(tester.getRect(last).bottom, lessThanOrEqualTo(360));
-      expect(find.text('Guardar'), findsOneWidget);
+      await tester.ensureVisible(find.text('Guardar'));
+      await tester.pumpAndSettle();
       expect(
         tester.getRect(find.text('Guardar')).bottom,
         lessThanOrEqualTo(360),
@@ -81,14 +120,19 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      var allowed = true;
       var fail = true;
       var logouts = 0;
       final writes = <http.Request>[];
+      late final RealtimeTestAuth auth;
       final pb = PocketBase(
         'http://example.test',
         httpClientFactory: () => MockClient((request) async {
           writes.add(request);
+          // A re-check can close the dialog before the answer arrives.
+          if (!fail) {
+            auth.access.callbacks['usuario/self']!();
+            await Future<void>.delayed(const Duration(seconds: 5));
+          }
           return fail
               ? http.Response(
                   jsonEncode({
@@ -103,40 +147,23 @@ void main() {
               : http.Response(jsonEncode(user.toJson()), 200);
         }),
       );
-      pb.authStore.save(token, user);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => IdentityDialog(
-                      controller: AccountController(
-                        AccountService(pb, canWrite: () => allowed),
-                      ),
-                      user: User.fromRecord(user),
-                      onSaved: (_) {},
-                      onLogout: () => logouts++,
-                      rememberUsername: (_) async {},
-                  ),
-                ),
-                child: const Text('Abrir'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('Abrir'));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Primer nombre'),
-        'Borrador',
-      );
-      await tester.ensureVisible(find.text('Cambiar mi contraseña'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Cambiar mi contraseña'));
-      await tester.pumpAndSettle();
+      final Widget host;
+      (auth, host) = profileHost(pb, onLogout: () => logouts++);
+      await tester.pumpWidget(MaterialApp(home: host));
+      await open(tester);
+      // Read only until "Editar datos".
+      expect(find.byType(TextFormField), findsNothing);
+      for (final text in ['Ana Paz Sol', '12345678', 'ANA', 'Proyecto P']) {
+        expect(find.text(text), findsOneWidget);
+      }
+      Future<void> openPassword() async {
+        await tester.ensureVisible(find.text('Cambiar mi contraseña'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cambiar mi contraseña'));
+        await tester.pumpAndSettle();
+      }
+
+      await openPassword();
       expect(find.text('Restablecer al CI'), findsNothing);
       final current = find.widgetWithText(TextField, 'Contraseña actual');
       final password = find.widgetWithText(TextField, 'Nueva contraseña');
@@ -157,14 +184,35 @@ void main() {
         ),
         findsOneWidget,
       );
-      await tester.enterText(password, 'newPassword123');
-      await tester.enterText(confirm, 'newPassword123');
-      allowed = false;
-      await tester.tap(find.text('Guardar').last);
+      // Offline: the page closes and a write already prepared is refused.
+      final page = tester.widget<AccessPage>(
+        find.byType(AccessPage, skipOffstage: false),
+      );
+      final account = ProviderScope.containerOf(
+        tester.element(find.byType(AccessPage, skipOffstage: false)),
+        listen: false,
+      ).read(accountProvider(page.session));
+      auth.access.online = false;
+      auth.access.disconnected!();
       await tester.pumpAndSettle();
+      expect(find.byType(ProfilePage), findsNothing);
+      await expectLater(
+        account.changeOwnPassword(
+          current: 'oldPassword123',
+          password: 'newPassword123',
+          confirm: 'newPassword123',
+        ),
+        throwsA(isA<ForbiddenError>()),
+      );
       expect(writes, isEmpty);
       expect(logouts, 0);
-      allowed = true;
+      auth.access.online = true;
+      auth.access.callbacks['PB_CONNECT']!();
+      await open(tester);
+      await openPassword();
+      await tester.enterText(current, 'oldPassword123');
+      await tester.enterText(password, 'newPassword123');
+      await tester.enterText(confirm, 'newPassword123');
       await tester.tap(find.text('Guardar').last);
       await tester.pumpAndSettle();
       expect(writes, hasLength(1));
@@ -178,7 +226,6 @@ void main() {
         find.text('No se cambió la contraseña. Contraseña actual incorrecta.'),
         findsOneWidget,
       );
-      expect(find.text('Borrador', skipOffstage: false), findsOneWidget);
       expect(pb.authStore.record?.id, 'self');
       expect(
         tester.widget<TextField>(current).controller!.text,
@@ -191,6 +238,10 @@ void main() {
       expect(logouts, 0);
       fail = false;
       await tester.tap(find.text('Guardar').last);
+      await open(tester);
+      expect(find.byType(ProfilePage), findsOneWidget);
+      expect(logouts, 0);
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(writes, hasLength(2));
       expect(logouts, 1);
@@ -200,16 +251,26 @@ void main() {
     },
   );
 
-  testWidgets('a rejected username shows a closable red band', (tester) async {
+  testWidgets('a rejected username shows a closable red band, an accepted one ends the session', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    var reject = true;
+    var logouts = 0;
     final pb = PocketBase(
       'http://example.test',
       httpClientFactory: () => MockClient((request) async {
         if (request.method == 'GET') {
           return http.Response(jsonEncode(user.toJson()), 200);
+        }
+        if (!reject) {
+          return http.Response(
+            jsonEncode({...user.toJson(), ...jsonDecode(request.body) as Map}),
+            200,
+          );
         }
         return http.Response(
           jsonEncode({
@@ -222,35 +283,19 @@ void main() {
         );
       }),
     );
-    pb.authStore.save(token, user);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (_) => IdentityDialog(
-                  controller: AccountController(AccountService(pb)),
-                  user: User.fromRecord(user),
-                  onSaved: (_) {},
-                  onLogout: () {},
-                  rememberUsername: (_) async {},
-                ),
-              ),
-              child: const Text('Abrir'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('Abrir'));
-    await tester.pumpAndSettle();
+    final (_, host) = profileHost(pb, onLogout: () => logouts++);
+    await tester.pumpWidget(MaterialApp(home: host));
+    await open(tester);
+    await edit(tester);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Nombre de usuario'),
       'OTRO',
     );
     await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    // The session ends with the username: warned before anything is sent.
+    expect(find.textContaining('se cerrará tu sesión'), findsOneWidget);
+    await tester.tap(find.text('Guardar y cerrar sesión'));
     await tester.pumpAndSettle();
     const text = 'Nombre de usuario rechazado o ya utilizado.';
     expect(
@@ -264,5 +309,13 @@ void main() {
     await tester.tap(find.byTooltip('Cerrar aviso'));
     await tester.pumpAndSettle();
     expect(find.text(text), findsNothing);
+    expect(logouts, 0);
+    reject = false;
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guardar y cerrar sesión'));
+    await tester.pumpAndSettle();
+    expect(logouts, 1);
+    expect(find.byType(ProfilePage), findsNothing);
   });
 }

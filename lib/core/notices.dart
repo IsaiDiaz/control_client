@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:toastification/toastification.dart';
 
+import 'app_providers.dart';
 import 'theme/app_theme.dart';
 
-/// Aviso de éxito pendiente; nunca transporta contraseñas ni CI. Los
-/// problemas no van aquí: se muestran en línea con `FeedbackBand`.
+/// Aviso pendiente; nunca transporta contraseñas ni CI. Los problemas se
+/// muestran en línea con `FeedbackBand`; solo llega aquí, con [problem], el de
+/// una acción cuya pantalla ya se cerró.
 class Notice {
-  const Notice(this.id, this.text);
+  const Notice(this.id, this.text, {this.problem = false});
   final int id;
   final String text;
+  final bool problem;
 }
 
 /// Punto de acceso único: los controladores anuncian el aviso desde su sesión
@@ -23,6 +26,16 @@ class NoticeController extends Notifier<Notice?> {
   Notice? build() => null;
 
   void success(String text) => state = Notice((state?.id ?? 0) + 1, text);
+
+  /// A refusal that arrived after its screen was gone. It stays until closed,
+  /// and never reaches a session other than [session].
+  void problem(String text, {SessionKey? session}) {
+    if (!ref.mounted ||
+        session != null && ref.read(currentSessionProvider) != session) {
+      return;
+    }
+    state = Notice((state?.id ?? 0) + 1, text, problem: true);
+  }
 }
 
 /// Muestra los avisos desde la raíz de la app, que no se cierra con la ventana
@@ -36,16 +49,22 @@ class NoticeHost extends ConsumerStatefulWidget {
 }
 
 class _NoticeHostState extends ConsumerState<NoticeHost> {
+  final _problems = <ToastificationItem>[];
+
   @override
   Widget build(BuildContext context) {
     ref.listen(noticeProvider, (_, next) {
       if (next == null || !mounted) return;
-      toastification.show(
+      final toast = toastification.show(
         context: context,
         alignment: Alignment.topRight,
-        type: ToastificationType.success,
+        type: next.problem
+            ? ToastificationType.error
+            : ToastificationType.success,
         style: ToastificationStyle.flat,
-        primaryColor: Theme.of(context).colorScheme.primary,
+        primaryColor: next.problem
+            ? FeedbackColors.error
+            : Theme.of(context).colorScheme.primary,
         // The package cuts the title at two lines; the description is whole.
         description: Semantics(
           liveRegion: true,
@@ -54,9 +73,16 @@ class _NoticeHostState extends ConsumerState<NoticeHost> {
             style: const TextStyle(color: FeedbackColors.onContainer),
           ),
         ),
-        autoCloseDuration: const Duration(seconds: 3),
+        autoCloseDuration: next.problem ? null : const Duration(seconds: 3),
         showProgressBar: false,
       );
+      if (next.problem) _problems.add(toast);
+    });
+    // A problem names one person's work: it leaves with their session.
+    ref.listen(currentSessionProvider, (_, _) {
+      _problems
+        ..forEach(toastification.dismiss)
+        ..clear();
     });
     return widget.child;
   }

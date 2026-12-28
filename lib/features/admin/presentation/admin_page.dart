@@ -5,8 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/app_providers.dart';
 import '../../access/application/access_controller.dart';
-import '../../account/application/account_controller.dart';
-import '../../account/presentation/identity_dialog.dart';
+import '../../account/presentation/profile_page.dart';
 import '../../access/presentation/navigation_menu.dart';
 import '../../access/application/navigation_catalog.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
@@ -64,10 +63,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   bool _visitedUsers = false;
   bool _importingBase = false;
   bool _uploadingUsers = false;
-  bool _turnDraft = false;
   int _turnRevision = 0;
   String? _afterImport;
-  bool get _projectBusy => _importingBase || _controller.busy || _turnDraft;
+  bool get _projectBusy => _importingBase || _controller.busy || _controller.turnDraft;
   bool get _users => widget.activePermission == 'PANTALLA_USUARIOS';
 
   @override
@@ -75,7 +73,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     super.initState();
     _visitedUsers = _users;
     Future.microtask(() {
-      if (mounted) _controller.reload();
+      if (!mounted) return;
+      // A new page starts with no Turnos draft, whatever an earlier one left.
+      _controller.turnDraft = false;
+      _controller.reload();
     });
   }
 
@@ -91,6 +92,11 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   Widget build(BuildContext context) {
     ref.watch(adminProvider(widget.session));
+    // The proposal belongs to the project just imported, however it changes.
+    ref.listen(
+      adminProvider(widget.session).select((s) => s.selectedId),
+      (_, _) => _afterImport = null,
+    );
     final controller = _controller;
     final colors = Theme.of(context).colorScheme;
     final page = Scaffold(
@@ -109,30 +115,12 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             tooltip: 'Mi perfil',
             onPressed: () {
               final access = ref.read(accessProvider(widget.session));
-              final user = access.snapshot?.user;
-              if (!access.known || user == null) return;
-              showDialog<void>(
-                context: context,
-                builder: (_) => IdentityDialog(
-                  controller: ref.read(accountProvider(widget.session)),
-                  user: user,
-                  roleDescription: access.snapshot!.membership == null
-                      ? '${access.snapshot!.principalRole.name} (principal)'
-                      : access.snapshot!.membership!.roleId.isEmpty
-                      ? '${access.snapshot!.principalRole.name} (heredado)'
-                      : '${access.snapshot!.role.name} (del proyecto)',
-                  onLogout: widget.onLogout,
-                  rememberUsername: widget.rememberUsername,
-                  onSaved: (changed) {
-                    if (changed) {
-                      widget.onLogout();
-                    } else {
-                      ref
-                          .read(accessProvider(widget.session).notifier)
-                          .invalidate();
-                    }
-                  },
-                ),
+              if (!access.known || access.snapshot == null) return;
+              ProfilePage.open(
+                context,
+                session: widget.session,
+                onLogout: widget.onLogout,
+                rememberUsername: widget.rememberUsername,
               );
             },
             icon: const Icon(Icons.account_circle_outlined),
@@ -263,7 +251,6 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                     ? null
                     : () {
                         if (_projectBusy) return;
-                        _afterImport = null;
                         _controller.select(null);
                       },
                 icon: const Icon(Icons.add),
@@ -309,7 +296,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                         '${project.laptops} laptops',
                       ),
                       trailing: IconButton(
-                        tooltip: 'Agregar usuarios al proyecto',
+                        tooltip: 'Agregar personas al proyecto',
                         icon: const Icon(Icons.group_add_outlined),
                         onPressed: _projectBusy
                             ? null
@@ -317,7 +304,6 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                       ),
                       onTap: () {
                         if (_projectBusy) return;
-                        _afterImport = null;
                         _controller.select(project);
                       },
                     ),
@@ -407,9 +393,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                 }
               },
               onDraft: (value) {
-                if (mounted && value != _turnDraft) {
-                  setState(() => _turnDraft = value);
-                }
+                if (mounted) _controller.turnDraft = value;
               },
             ),
           ),

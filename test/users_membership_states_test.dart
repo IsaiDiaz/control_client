@@ -81,6 +81,20 @@ void main() {
     expect(c.disponible, isFalse);
     c.selectMembership('p');
     expect(c.disponible, isFalse);
+
+    // Leaving the account while a save is on its way discards the draft: the
+    // saved record must not look like an unsaved change afterwards.
+    c.setMembershipState(disponible: true);
+    c.setOverride('extra', PermissionOverride.allow);
+    final saving = c.saveMembership();
+    c.discardAccountDraft();
+    expect(c.disponible, isFalse);
+    expect(c.grants, isEmpty);
+    await saving;
+    expect(c.membership!.available, isTrue);
+    expect(c.membership!.grants, {'extra'});
+    expect(c.disponible, isTrue);
+    expect(c.grants, {'extra'});
     disposeController(c);
   });
 

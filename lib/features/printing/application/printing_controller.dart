@@ -14,6 +14,7 @@ class PrintingController extends ChangeNotifier {
     this.service,
     this.success, {
     this.platform = AppPlatform.unsupported,
+    this.lateProblem,
   }) {
     service.access.onDisconnect(_disconnected);
   }
@@ -27,6 +28,9 @@ class PrintingController extends ChangeNotifier {
         AppPlatform.linuxDesktopDev,
       }.contains(platform);
   final ValueChanged<String> success;
+
+  /// A refusal that arrives after dispose, when no screen shows [feedback].
+  final ValueChanged<String>? lateProblem;
   PrintBoard? board;
   AppFeedback? feedback;
   String? feedbackBlock;
@@ -473,6 +477,8 @@ class PrintingController extends ChangeNotifier {
     final generation = _channelGeneration;
     final batch = distributing;
     final block = rows.first;
+    final origin =
+        '${board!.project} · ${rows.length == 1 ? block.label : '${rows.length} bloques'}';
     feedbackBlock = block.id;
     busy = true;
     feedback = null;
@@ -498,7 +504,9 @@ class PrintingController extends ChangeNotifier {
           generation != _channelGeneration ||
           !_channelReady) {
         await clear();
-        if (!_disposed && online) {
+        if (_disposed) {
+          lateProblem?.call('$origin: no se envió la acción.');
+        } else if (online) {
           feedbackBlock = block.id;
           feedback = const AppFeedback.error(
             'No se envió la acción. Revisa el bloque al recuperar la conexión.',
@@ -551,7 +559,9 @@ class PrintingController extends ChangeNotifier {
         if (error is StaleError || error is ForbiddenError) _queued = true;
       } else {
         pending.addAll(operations);
+        return false;
       }
+      if (_disposed) lateProblem?.call('$origin. ${feedback!.text}');
       return false;
     } finally {
       _done();

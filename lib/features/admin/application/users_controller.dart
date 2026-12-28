@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/user_service.dart';
@@ -52,6 +53,7 @@ final _assignmentAttemptsProvider = Provider((ref) {
   return (
     unverified: <String, Set<String>>{},
     confirmed: <String, Set<String>>{},
+    answered: <String, Set<String>>{},
   );
 });
 
@@ -60,10 +62,12 @@ const _assignmentExists =
     'La asignación ya existía. Se ha seleccionado el proyecto.';
 const _assignmentUnverified =
     'Se guardó la asignación, pero no se pudo verificar. Recarga y comprueba el proyecto. No repitas la asignación.';
+const _assignmentLocked =
+    'Puede que se haya guardado; para no duplicarla no se volverá a enviar en esta sesión. Pulsa Recargar en Usuarios y revisa si ya pertenece al proyecto. Si no aparece, cierra sesión y vuelve a entrar para intentarlo de nuevo.';
 const _directoryOutdated =
     'La asignación se guardó, pero no se pudo actualizar el directorio. Recarga la lista. No repitas la asignación.';
 const _saveUnconfirmed =
-    'No se pudo confirmar el cambio. El borrador se conserva. Comprueba los datos antes de continuar.';
+    'No se pudo confirmar el cambio. Comprueba los datos antes de continuar.';
 /// Shown while a create has no definite answer; the create dialog repeats it
 /// so the pending state always explains itself.
 const creationUnverifiedMessage =
@@ -105,6 +109,13 @@ String fullName(User user) => [
   user.firstName,
   user.middleName,
 ].where((s) => s.isNotEmpty).join(' ');
+
+/// Datos de la cuenta que edita su página, tal como están guardados.
+Map<String, String> _identityDraft(User user) => {
+  for (final f in [...identityFields, 'carnet_identidad', 'nombre_usuario'])
+    f: user.accountValue(f),
+  'rol_principal': user.roleId,
+};
 
 /// Estados del original: solo un booleano recibido define el estado.
 String stateLabel(Object? value, {required String yes, required String no}) =>
@@ -478,6 +489,27 @@ class UsersState {
   }
 
   Set<String> get effective => effectivePermissions(inherited, grants, denials);
+
+  /// Hay datos personales editados y sin guardar.
+  bool get identityEdited {
+    final user = selected;
+    if (user == null) return false;
+    final saved = _identityDraft(user);
+    return draft.entries.any(
+      // Spaces around a value are never saved.
+      (e) => e.value != saved[e.key] && e.value.trim() != saved[e.key],
+    );
+  }
+
+  /// Hay rol, permisos o pausa del proyecto editados y sin guardar.
+  bool get membershipEdited =>
+      role != (membership?.roleId ?? '') ||
+      membership != null &&
+          (!setEquals(grants, membership!.grants) ||
+              !setEquals(denials, membership!.denials) ||
+              disponible != membership!.available);
+
+  bool get accountEdited => identityEdited || membershipEdited;
 }
 
 class UsersController extends Notifier<UsersState> {
@@ -495,6 +527,9 @@ class UsersController extends Notifier<UsersState> {
       ref.read(_assignmentAttemptsProvider).unverified;
   Map<String, Set<String>> get _confirmedAssignments =>
       ref.read(_assignmentAttemptsProvider).confirmed;
+  // Refused by the server itself: the next read decides, so a retry is safe.
+  Map<String, Set<String>> get _answeredAssignments =>
+      ref.read(_assignmentAttemptsProvider).answered;
   final Set<String> _uncertainRemovals = {};
   String? _unverifiedUsername;
   (int, int)? _pendingDocument;
@@ -581,16 +616,20 @@ class UsersController extends Notifier<UsersState> {
     _set(state.copyWith(bulkSelection: selected));
   }
 
-  void selectAllEligible({String? targetProjectId}) {
+  /// Adds or removes exactly [ids], the people on screen; the rest of the
+  /// selection does not change.
+  void setBulk(
+    Set<String> ids, {
+    required bool selected,
+    required String targetProjectId,
+  }) {
     if (!_alive || busy) return;
+    final eligible = _view.eligibleUsersFor(targetProjectId).map((u) => u.id);
     _set(
       state.copyWith(
-        bulkSelection:
-            (targetProjectId == null
-                    ? _view.eligibleUsers
-                    : _view.eligibleUsersFor(targetProjectId))
-                .map((u) => u.id)
-                .toSet(),
+        bulkSelection: selected
+            ? {..._view.bulkSelection, ...eligible.where(ids.contains)}
+            : _view.bulkSelection.difference(ids),
       ),
     );
   }
@@ -636,7 +675,7 @@ class UsersController extends Notifier<UsersState> {
     _set(state.copyWith(bulkSelection: <String>{}));
   }
 
-  /// A fresh Agregar usuarios: no selection and no band from an earlier
+  /// A fresh Agregar personas: no selection and no band from an earlier
   /// project, uncertain included (its text names users, not the project).
   /// `_unverifiedAssignments` still blocks a blind repeat for those users.
   void openPicker() {
@@ -662,14 +701,22 @@ class UsersController extends Notifier<UsersState> {
       projectId,
       () => <String>{},
     );
+    final answered = _answeredAssignments.putIfAbsent(
+      projectId,
+      () => <String>{},
+    );
     final selectedIds = _view.bulkSelection;
     List<Membership>? latestAssignments;
     var completed = false;
     _report(UsersSurface.picker, null);
     saving = true;
     try {
-      final existing = await service.projectAssignments(projectId);
+      final existing = await service
+          .projectAssignments(projectId)
+          .timeout(requestTimeout);
       if (!_alive) return false;
+      pending.removeAll(answered);
+      answered.clear();
       final assigned = existing.map((m) => m.userId).toSet();
       final targets = _view.census
           .where((u) => selectedIds.contains(u.id) && !assigned.contains(u.id))
@@ -678,26 +725,33 @@ class UsersController extends Notifier<UsersState> {
       final failed = <String, String>{};
       final failedIds = <String>{};
       var skipped = selectedIds.intersection(assigned).length;
-      var revoked = false;
+      var revoked = false, silent = false;
       for (final user in targets) {
         if (!_alive || service.canWrite?.call() == false) {
           revoked = true;
           break;
         }
         if (locked.contains(user.id)) {
-          failed[user.id] = user.username;
           failedIds.add(user.id);
           continue;
         }
         if (pending.contains(user.id)) continue;
+        // One request without an answer is enough: do not wait for each person.
+        if (silent) {
+          failed[user.id] = user.username;
+          failedIds.add(user.id);
+          continue;
+        }
         // Only this operation's immediate readback may reconcile an uncertain
         // POST; a later generic load cannot attribute a relation to this attempt.
         confirmedAttempts.add(user.id);
+        var sent = false;
         try {
           final (_, created) = await service.assignMembership(
             userId: user.id,
             projectId: projectId,
             role: '',
+            onSend: () => sent = true,
           );
           if (created) {
             createdIds[user.id] = user.username;
@@ -709,11 +763,15 @@ class UsersController extends Notifier<UsersState> {
         } catch (failure) {
           failed[user.id] = user.username;
           failedIds.add(user.id);
+          silent = failure is AppError && failure.cause is TimeoutException;
           // A timeout or server error after POST may hide a committed create.
-          if (failure is AppError && failure.definite) {
+          if (!sent || failure is AppError && failure.definite) {
             confirmedAttempts.remove(user.id);
           } else {
             pending.add(user.id);
+            if (failure is AppError && serverAnswered(failure)) {
+              answered.add(user.id);
+            }
           }
           if (service.canWrite?.call() == false) {
             revoked = true;
@@ -730,7 +788,7 @@ class UsersController extends Notifier<UsersState> {
       // Releer siempre: nunca presentar una escritura como confirmada sin
       // reflejar la fuente remota, incluso si hubo fallos parciales.
       try {
-        final fresh = await service.allAssignments();
+        final fresh = await service.allAssignments().timeout(requestTimeout);
         latestAssignments = fresh;
         if (!_alive) return false;
         final verified = fresh
@@ -738,10 +796,17 @@ class UsersController extends Notifier<UsersState> {
             .map((m) => m.userId)
             .toSet();
         final confirmedReadback = verified.intersection(confirmedAttempts);
-        pending.removeAll(confirmedReadback);
+        pending
+          ..removeAll(confirmedReadback)
+          ..removeAll(answered);
+        answered.clear();
         confirmedAttempts.clear();
         final unverified = targets
-            .where((u) => pending.contains(u.id))
+            .where(
+              (u) =>
+                  pending.contains(u.id) ||
+                  locked.contains(u.id) && !verified.contains(u.id),
+            )
             .toList();
         failedIds.addAll(selectedIds.intersection(pending));
         final confirmed =
@@ -786,7 +851,7 @@ class UsersController extends Notifier<UsersState> {
             UsersSurface.picker,
             unverified.isNotEmpty
                 ? AppFeedback.uncertain(
-                    'No se pudo verificar asignación: ${unverified.map((u) => u.username).join(", ")}. Recarga y revisa los proyectos de cada usuario. No repitas las asignaciones sin confirmar. $summary',
+                    'No se pudo verificar asignación: ${unverified.map((u) => u.username).join(", ")}. $_assignmentLocked $summary',
                   )
                 : AppFeedback.error(
                     rejected.isNotEmpty
@@ -818,7 +883,9 @@ class UsersController extends Notifier<UsersState> {
       if (_alive) saving = false;
     }
     if (_alive) {
-      await load(knownAssignments: latestAssignments);
+      await load(
+        knownAssignments: latestAssignments,
+      ).timeout(requestTimeout, onTimeout: () {});
     }
     return _alive && completed;
   }
@@ -1277,15 +1344,7 @@ class UsersController extends Notifier<UsersState> {
       memberships = entries;
       editable = allowed;
       own = detail.id == service.currentUserId;
-      draft = {
-        for (final f in [
-          ...identityFields,
-          'carnet_identidad',
-          'nombre_usuario',
-        ])
-          f: detail.accountValue(f),
-        'rol_principal': detail.roleId,
-      };
+      draft = _identityDraft(detail);
       fieldErrors = {};
       revision++;
     } catch (_) {
@@ -1302,6 +1361,23 @@ class UsersController extends Notifier<UsersState> {
         loading = false;
       }
     }
+  }
+
+  /// Vuelve a lo guardado: se salió de la cuenta sin guardar.
+  void discardAccountDraft() {
+    final user = selected;
+    if (!_alive || user == null) return;
+    _set(
+      state.copyWith(
+        draft: _identityDraft(user),
+        fieldErrors: <String, String>{},
+        role: membership?.roleId ?? '',
+        grants: membership?.grants ?? <String>{},
+        denials: membership?.denials ?? <String>{},
+        disponible: membership?.available,
+        revision: revision + 1,
+      ),
+    );
   }
 
   void selectMembership(String projectId) {
@@ -1371,15 +1447,7 @@ class UsersController extends Notifier<UsersState> {
           for (final u in census)
             if (u.id == saved.id) saved else u,
         ];
-        draft = {
-          for (final f in [
-            ...identityFields,
-            'carnet_identidad',
-            'nombre_usuario',
-          ])
-            f: saved.accountValue(f),
-          'rol_principal': saved.roleId,
-        };
+        draft = _identityDraft(saved);
         revision++;
         if (state.order != null) await load();
       }
@@ -1398,11 +1466,7 @@ class UsersController extends Notifier<UsersState> {
       for (final u in census)
         if (u.id == saved.id) saved else u,
     ];
-    draft = {
-      for (final f in [...identityFields, 'carnet_identidad', 'nombre_usuario'])
-        f: saved.accountValue(f),
-      'rol_principal': saved.roleId,
-    };
+    draft = _identityDraft(saved);
     _report(UsersSurface.account, null);
     fieldErrors = {};
     revision++;
@@ -1417,7 +1481,7 @@ class UsersController extends Notifier<UsersState> {
         failure,
         notApplied: 'No se guardó el cambio.',
         uncertain:
-            'No se pudo confirmar el cambio. El borrador se conserva. Comprueba el perfil antes de continuar.',
+            'No se pudo confirmar el cambio. Comprueba el perfil antes de continuar.',
       ),
     );
   }
@@ -1491,7 +1555,7 @@ class UsersController extends Notifier<UsersState> {
         grants = {};
         denials = {};
         _notify('Usuario desasignado de este proyecto.');
-        // Directory and summary are loaded from the server after the modal closes.
+        // Directory and summary are loaded from the server by the account page.
         return true;
       }
       _report(
@@ -1540,11 +1604,22 @@ class UsersController extends Notifier<UsersState> {
           saved.available != draft.disponible) {
         throw const UnconfirmedError();
       }
-      membership = saved;
-      memberships = [
-        for (final m in memberships)
-          if (m.id == saved.id) saved else m,
-      ];
+      // The draft follows the saved record: it may have been discarded, by
+      // leaving the account, while this save was on its way.
+      _set(
+        state.copyWith(
+          membership: saved,
+          memberships: [
+            for (final m in memberships)
+              if (m.id == saved.id) saved else m,
+          ],
+          role: saved.roleId,
+          grants: saved.grants,
+          denials: saved.denials,
+          disponible: saved.available,
+          revision: revision + 1,
+        ),
+      );
       if (state.order?.column == UsersColumn.scope && !state.allUsers) {
         await load();
       }
@@ -1595,13 +1670,17 @@ class UsersController extends Notifier<UsersState> {
         } else {
           _report(
             UsersSurface.account,
-            const AppFeedback.uncertain(_assignmentUnverified),
+            const AppFeedback.uncertain(
+              'No se pudo verificar la asignación. $_assignmentLocked',
+            ),
           );
         }
       } catch (_) {
         _report(
           UsersSurface.account,
-          const AppFeedback.uncertain(_directoryOutdated),
+          const AppFeedback.uncertain(
+            'No se pudo verificar la asignación. $_assignmentLocked',
+          ),
         );
       }
       return;
