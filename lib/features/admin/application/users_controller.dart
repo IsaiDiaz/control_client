@@ -18,7 +18,14 @@ enum CreationCheck { detected, uncertain, unavailable }
 
 /// Each Usuarios surface owns one feedback slot, so a result is never painted
 /// on another surface nor overwrites another surface's uncertain warning.
-enum UsersSurface { directory, account, create, picker, credentials }
+enum UsersSurface {
+  directory,
+  account,
+  membership,
+  create,
+  picker,
+  credentials,
+}
 
 final usersProvider = NotifierProvider.autoDispose
     .family<UsersController, UsersState, SessionKey>(UsersController.new);
@@ -1328,6 +1335,7 @@ class UsersController extends Notifier<UsersState> {
         // Another person: results about the previous one must not follow.
         feedback: {...state.feedback}
           ..remove(UsersSurface.account)
+          ..remove(UsersSurface.membership)
           ..remove(UsersSurface.credentials),
         loading: true,
         revision: revision + 1,
@@ -1350,7 +1358,7 @@ class UsersController extends Notifier<UsersState> {
     } catch (_) {
       if (_alive && generation == _detailGeneration) {
         _report(
-          UsersSurface.account,
+          UsersSurface.directory,
           const AppFeedback.error(
             'No se pudo cargar la cuenta o sus proyectos. Pulsa Recargar.',
           ),
@@ -1378,6 +1386,18 @@ class UsersController extends Notifier<UsersState> {
         revision: revision + 1,
       ),
     );
+  }
+
+  /// Al abrir la cuenta se ve un proyecto suyo: el del filtro o el primero.
+  /// Un borrador conservado se deja como estaba.
+  void showMembership() {
+    if (!_alive || membership != null || state.membershipEdited) return;
+    final shown =
+        memberships
+            .where((m) => m.projectId == _view.statusProject)
+            .firstOrNull ??
+        memberships.firstOrNull;
+    if (shown != null) selectMembership(shown.projectId);
   }
 
   void selectMembership(String projectId) {
@@ -1498,14 +1518,14 @@ class UsersController extends Notifier<UsersState> {
     }
     if (_uncertainRemovals.contains(target.id)) {
       _report(
-        UsersSurface.account,
+        UsersSurface.membership,
         const AppFeedback.uncertain(
           'Resultado anterior sin verificar. Recarga antes de otra operación.',
         ),
       );
       return false;
     }
-    _report(UsersSurface.account, null);
+    _report(UsersSurface.membership, null);
     saving = true;
     var accepted = false;
     try {
@@ -1518,7 +1538,7 @@ class UsersController extends Notifier<UsersState> {
     } catch (failure) {
       if (failure is AppError && failure.definite) {
         _report(
-          UsersSurface.account,
+          UsersSurface.membership,
           AppFeedback.failure(
             failure,
             notApplied: 'No se desasignó al usuario.',
@@ -1559,14 +1579,14 @@ class UsersController extends Notifier<UsersState> {
         return true;
       }
       _report(
-        UsersSurface.account,
+        UsersSurface.membership,
         const AppFeedback.uncertain(
           'No se confirmó la desasignación. Recarga y verifica el proyecto. No podrás repetirla en esta sesión.',
         ),
       );
     } catch (_) {
       _report(
-        UsersSurface.account,
+        UsersSurface.membership,
         AppFeedback.uncertain(
           accepted
               ? 'Desasignación guardada; no se pudo actualizar el directorio. Recarga.'
@@ -1590,7 +1610,7 @@ class UsersController extends Notifier<UsersState> {
       return;
     }
     final draft = state;
-    await _save(UsersSurface.account, () async {
+    await _save(UsersSurface.membership, () async {
       final saved = await service.saveMembership(
         membership: draft.membership!,
         role: draft.role,
@@ -1637,7 +1657,7 @@ class UsersController extends Notifier<UsersState> {
             ?.contains(userId) ??
         false) {
       _report(
-        UsersSurface.account,
+        UsersSurface.membership,
         const AppFeedback.uncertain(
           'La asociación tiene un resultado incierto. Revisa manualmente; no reintentes en esta sesión.',
         ),
@@ -1649,7 +1669,7 @@ class UsersController extends Notifier<UsersState> {
       () => <String>{},
     );
     if (pending.contains(userId)) {
-      _report(UsersSurface.account, null);
+      _report(UsersSurface.membership, null);
       try {
         final fresh = await service.allAssignments();
         if (!_alive) return;
@@ -1669,7 +1689,7 @@ class UsersController extends Notifier<UsersState> {
           if (state.order != null) await load(knownAssignments: fresh);
         } else {
           _report(
-            UsersSurface.account,
+            UsersSurface.membership,
             const AppFeedback.uncertain(
               'No se pudo verificar la asignación. $_assignmentLocked',
             ),
@@ -1677,7 +1697,7 @@ class UsersController extends Notifier<UsersState> {
         }
       } catch (_) {
         _report(
-          UsersSurface.account,
+          UsersSurface.membership,
           const AppFeedback.uncertain(
             'No se pudo verificar la asignación. $_assignmentLocked',
           ),
@@ -1685,7 +1705,7 @@ class UsersController extends Notifier<UsersState> {
       }
       return;
     }
-    await _save(UsersSurface.account, () async {
+    await _save(UsersSurface.membership, () async {
       final (saved, created) = await service.assignMembership(
         userId: userId,
         projectId: projectId,

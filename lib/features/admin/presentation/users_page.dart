@@ -149,7 +149,6 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                           showLoader: !_excel.progressOpen,
                           onGroup: controller.showGroup,
                           onSort: controller.sortBy,
-                          onSelect: _selectUser,
                           onOpen: _openUser,
                         ),
                       ),
@@ -170,11 +169,12 @@ class _UsersPageState extends ConsumerState<UsersPage> {
     );
   }
 
-  /// Abre la página de la cuenta seleccionada. Esta página sigue montada
+  /// Abre la página de la cuenta cargada. Esta página sigue montada
   /// debajo, con su búsqueda y su filtro.
   Future<void> _openAccount() async {
     if (_accountOpen || !mounted) return;
     _accountOpen = true;
+    controller.showMembership();
     try {
       await Navigator.push<void>(
         context,
@@ -195,15 +195,14 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       // Results shown in the page belong to it; do not leave them behind.
       if (mounted) {
         controller.dismissFeedback(UsersSurface.account);
+        controller.dismissFeedback(UsersSurface.membership);
         controller.dismissFeedback(UsersSurface.credentials);
         setState(() {});
       }
     }
   }
 
-  Future<void> _selectUser(User user) async {
-    if (controller.busy) return;
-    if (controller.selected?.id == user.id) return;
+  Future<void> _loadUser(User user) async {
     if (!_canAct) return;
     final state = ref.read(usersProvider(widget.session));
     if (state.accountEdited) {
@@ -224,7 +223,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
 
   Future<void> _openUser(User user) async {
     if (_accountOpen || controller.busy) return;
-    if (controller.selected?.id != user.id) await _selectUser(user);
+    if (controller.selected?.id != user.id) await _loadUser(user);
     if (mounted && controller.selected?.id == user.id) await _openAccount();
   }
 
@@ -480,18 +479,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
         for (final p in state.projects)
           DropdownMenuItem(
             value: p.id,
-            child: Row(
-              children: [
-                if (p.id == state.projectFilter)
-                  const Icon(
-                    Icons.star,
-                    semanticLabel: 'Proyecto seleccionado',
-                    size: 18,
-                  ),
-                if (p.id == state.projectFilter) const SizedBox(width: 4),
-                Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis)),
-              ],
-            ),
+            child: Text(p.name, overflow: TextOverflow.ellipsis),
           ),
       ],
       onChanged: state.busy

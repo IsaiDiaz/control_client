@@ -11,7 +11,8 @@ import 'package:pocketbase/pocketbase.dart';
 import 'support/provider_harness.dart';
 
 String? picker(UsersController c) => c.feedback[UsersSurface.picker]?.text;
-String? account(UsersController c) => c.feedback[UsersSurface.account]?.text;
+String? project(UsersController c) =>
+    c.feedback[UsersSurface.membership]?.text;
 
 http.Response list(List<Map<String, dynamic>> values) => http.Response(
   jsonEncode({'items': values, 'page': 1, 'perPage': 500}),
@@ -163,11 +164,11 @@ void main() {
     ];
     controller.catalogsReady = true;
     await controller.assignMembership('p');
-    expect(account(controller), contains('no se pudo actualizar'));
+    expect(project(controller), contains('no se pudo actualizar'));
     expect(controller.membership?.id, 'response');
     await controller.assignMembership('p');
     expect(posts, 1);
-    expect(account(controller), isNull);
+    expect(project(controller), isNull);
     expect(noticeFor(controller)?.text, contains('seleccionado'));
     expect(controller.membership?.id, 'canonical');
     expect(controller.memberships.map((m) => m.id), contains('canonical'));
@@ -787,10 +788,10 @@ void main() {
     await controller.assignMembership('p');
     expect(posts, 1);
     expect(
-      account(controller),
+      project(controller),
       contains('La asignación se guardó, pero no se pudo actualizar'),
     );
-    expect(account(controller), isNot(contains('No se pudo asignar')));
+    expect(project(controller), isNot(contains('No se pudo asignar')));
     await controller.assignMembership('p');
     expect(posts, 1);
     disposeController(controller);

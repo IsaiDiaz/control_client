@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,7 @@ import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../../shared/widgets/feedback_band.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
 import '../application/users_controller.dart';
+import '../data/user_service.dart';
 
 class UsersPickerDialog extends ConsumerStatefulWidget {
   const UsersPickerDialog({
@@ -91,92 +94,45 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
         backgroundColor: colors.surface,
         elevation: 0,
         shape: Theme.of(context).cardTheme.shape,
-        title: const Text('Agregar personas'),
+        title: Text(
+          'Agregar personas a proyecto: "${project?.name ?? 'No disponible'}"',
+        ),
         content: SizedBox(
           width: 620,
-          height: MediaQuery.sizeOf(context).height * .55,
-          child: status ?? SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Destino: ${project?.name ?? 'No disponible'}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 16),
-                if (candidates.isNotEmpty) ...[
-                  _filters(state, roleId),
-                  CheckboxListTile(
-                    key: const Key('select-visible'),
-                    title: Text(
-                      visible.length == 1
-                          ? 'Seleccionar 1 visible'
-                          : 'Seleccionar los ${visible.length} visibles',
+          // Whatever the window leaves: the dialog trims it to what fits.
+          height: MediaQuery.sizeOf(context).height,
+          child:
+              status ??
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+                  // The list takes the free height; a short window scrolls.
+                  return SingleChildScrollView(
+                    child: SizedBox(
+                      height: math.max(constraints.maxHeight, 360 * scale),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (candidates.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            _filters(state, roleId),
+                            const SizedBox(height: 16),
+                          ],
+                          FeedbackBand(
+                            state.feedback[UsersSurface.picker],
+                            onDismiss: () =>
+                                controller.dismissFeedback(UsersSurface.picker),
+                            padding: 8,
+                          ),
+                          Expanded(
+                            child: _table(state, candidates, visible, selected),
+                          ),
+                        ],
+                      ),
                     ),
-                    value:
-                        visible.isNotEmpty && selected.containsAll(visibleIds),
-                    onChanged: state.busy || visible.isEmpty
-                        ? null
-                        : (value) => controller.setBulk(
-                            visibleIds,
-                            selected: value == true,
-                            targetProjectId: widget.targetProjectId,
-                          ),
-                  ),
-                  Text(
-                    'Seleccionados: ${selected.length}'
-                    '${hidden == 0 ? '' : ' · $hidden no ${hidden == 1 ? 'visible' : 'visibles'} con el filtro actual'}',
-                  ),
-                ],
-                FeedbackBand(
-                  state.feedback[UsersSurface.picker],
-                  onDismiss: () =>
-                      controller.dismissFeedback(UsersSurface.picker),
-                  padding: 8,
-                ),
-                SizedBox(
-                  height: 200,
-                  child: visible.isEmpty
-                      ? Center(
-                          child: Text(
-                            state.census.isEmpty
-                                ? 'No hay personas por asignar. Aún no hay '
-                                      'cuentas creadas.'
-                                : candidates.isEmpty
-                                ? 'No hay personas por asignar. Todas las '
-                                      'cuentas ya pertenecen a este proyecto.'
-                                : 'Ninguna persona coincide con la búsqueda o '
-                                      'el rol.',
-                            textAlign: TextAlign.center,
-                          ),
-                        )
-                      : ListView.builder(
-                          itemCount: visible.length,
-                          itemBuilder: (context, index) {
-                            final user = visible[index];
-                            final name = fullName(user);
-                            return CheckboxListTile(
-                              key: ValueKey('eligible-${user.id}'),
-                              title: Text(name.isEmpty ? user.username : name),
-                              subtitle: Text(
-                                '${user.username} · '
-                                'Rol: ${state.directoryLabel(user, UsersColumn.role)} · '
-                                'CI: ${user.document.isEmpty ? '—' : user.document}',
-                              ),
-                              value: selected.contains(user.id),
-                              onChanged: state.busy
-                                  ? null
-                                  : (_) => controller.toggleBulk(
-                                      user.id,
-                                      targetProjectId: widget.targetProjectId,
-                                    ),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-          ),
+                  );
+                },
+              ),
         ),
         actions: [
           TextButton(
@@ -226,6 +182,93 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _table(
+    UsersState state,
+    List<User> candidates,
+    List<User> visible,
+    Set<String> selected,
+  ) {
+    if (candidates.isEmpty) {
+      return Center(
+        child: Text(
+          state.census.isEmpty
+              ? 'No hay personas por asignar. Aún no hay cuentas creadas.'
+              : 'No hay personas por asignar. Todas las cuentas ya pertenecen '
+                    'a este proyecto.',
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+    final controller = ref.read(usersProvider(widget.session).notifier);
+    final colors = Theme.of(context).colorScheme;
+    final checked = visible.where((u) => selected.contains(u.id)).length;
+    final all = visible.isNotEmpty && checked == visible.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          tileColor: colors.primaryContainer,
+          title: const Text('Persona'),
+          // Same size as the checkbox of each row, to share its column.
+          trailing: Checkbox(
+            key: const Key('select-visible'),
+            semanticLabel: 'Seleccionar todos',
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            tristate: true,
+            value: all
+                ? true
+                : checked == 0
+                ? false
+                : null,
+            onChanged: state.busy || visible.isEmpty
+                ? null
+                : (_) => controller.setBulk(
+                    {for (final u in visible) u.id},
+                    selected: !all,
+                    targetProjectId: widget.targetProjectId,
+                  ),
+          ),
+        ),
+        Expanded(
+          child: visible.isEmpty
+              ? const Center(
+                  child: Text(
+                    'Ninguna persona coincide con la búsqueda o el rol.',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : Material(
+                  type: MaterialType.transparency,
+                  child: ListView.separated(
+                    itemCount: visible.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final user = visible[index];
+                      final name = fullName(user);
+                      return CheckboxListTile(
+                        key: ValueKey('eligible-${user.id}'),
+                        title: Text(name.isEmpty ? user.username : name),
+                        subtitle: Text(
+                          '${user.username} · '
+                          'Rol: ${state.directoryLabel(user, UsersColumn.role)} · '
+                          'CI: ${user.document.isEmpty ? '—' : user.document}',
+                        ),
+                        value: selected.contains(user.id),
+                        onChanged: state.busy
+                            ? null
+                            : (_) => controller.toggleBulk(
+                                user.id,
+                                targetProjectId: widget.targetProjectId,
+                              ),
+                      );
+                    },
+                  ),
+                ),
+        ),
+      ],
     );
   }
 

@@ -9,6 +9,8 @@ import '../../../core/feedback.dart';
 import '../data/printing_models.dart';
 import '../data/printing_service.dart';
 
+enum PrintView { sheet, distribution, supervision }
+
 class PrintingController extends ChangeNotifier {
   PrintingController(
     this.service,
@@ -43,6 +45,23 @@ class PrintingController extends ChangeNotifier {
   (String, String)? _grant;
   String? _sheetCategory;
   bool _sheetHidden = false;
+
+  PrintView get view => distributing
+      ? PrintView.distribution
+      : supervising
+      ? PrintView.supervision
+      : PrintView.sheet;
+
+  void show(PrintView next) {
+    final load = next == PrintView.distribution;
+    if (load != distributing) {
+      if (busy) return;
+      distribution(load);
+    }
+    final supervision = next == PrintView.supervision;
+    // showSupervision drops the located row, so only on a real change.
+    if (supervision != supervising) showSupervision(supervision);
+  }
 
   void distribution(bool open) {
     if (busy || open == distributing || open && !canDistribute) return;

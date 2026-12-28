@@ -38,7 +38,7 @@ Widget membershipStateBadge(
         child: Text(label),
       );
 
-/// Tabla de usuarios por grupo; la selección abre el panel de la cuenta.
+/// Tabla de usuarios por grupo; la fila abre la cuenta.
 class UsersDirectory extends StatefulWidget {
   const UsersDirectory({
     super.key,
@@ -47,7 +47,6 @@ class UsersDirectory extends StatefulWidget {
     this.showLoader = true,
     required this.onGroup,
     required this.onSort,
-    required this.onSelect,
     required this.onOpen,
   });
   final UsersState state;
@@ -55,7 +54,6 @@ class UsersDirectory extends StatefulWidget {
   final bool showLoader;
   final ValueChanged<int> onGroup;
   final void Function(UsersColumn, bool) onSort;
-  final ValueChanged<User> onSelect;
   final ValueChanged<User> onOpen;
 
   @override
@@ -237,11 +235,8 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                     for (final (index, user) in state.visibleUsers.indexed)
                       DataRow(
                         key: ValueKey('user-row-${user.id}'),
-                        selected: state.selected?.id == user.id,
                         color: WidgetStateProperty.resolveWith(
-                          (states) => states.contains(WidgetState.selected)
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : states.contains(WidgetState.hovered)
+                          (states) => states.contains(WidgetState.hovered)
                               ? Theme.of(context)
                                     .colorScheme
                                     .surfaceContainerLow
@@ -249,42 +244,10 @@ class _UsersDirectoryState extends State<UsersDirectory> {
                         ),
                         onSelectChanged: state.busy
                             ? null
-                            : (_) => widget.onSelect(user),
+                            : (_) => widget.onOpen(user),
                         cells: [
                           DataCell(
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '${state.group * usersGroupSize + index + 1}',
-                                ),
-                                if (state.selected?.id == user.id)
-                                  Padding(
-                                    padding: EdgeInsets.only(left: 6),
-                                    child: TweenAnimationBuilder<double>(
-                                      tween: Tween(begin: 0, end: 1),
-                                      duration:
-                                          MediaQuery.disableAnimationsOf(
-                                                context,
-                                              ) ||
-                                              MediaQuery.accessibleNavigationOf(
-                                                context,
-                                              )
-                                          ? Duration.zero
-                                          : const Duration(milliseconds: 150),
-                                      builder: (_, opacity, child) => Opacity(
-                                        opacity: opacity,
-                                        child: child,
-                                      ),
-                                      child: const Icon(
-                                        Icons.check_circle_outline,
-                                        size: 16,
-                                        semanticLabel: 'Cuenta seleccionada',
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
+                            Text('${state.group * usersGroupSize + index + 1}'),
                           ),
                           DataCell(
                             SizedBox(

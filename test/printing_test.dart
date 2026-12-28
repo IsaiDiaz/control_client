@@ -8,6 +8,7 @@ import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/printing/application/printing_controller.dart';
 import 'package:control_client/features/printing/data/printing_service.dart';
+import 'package:control_client/features/printing/presentation/load_assignment_page.dart';
 import 'package:control_client/features/printing/presentation/printing_page.dart';
 import 'package:control_client/features/printing/presentation/printing_mosaics.dart';
 import 'package:control_client/features/printing/presentation/printing_supervision.dart';
@@ -603,10 +604,7 @@ void main() {
       await sheet(tester);
       expect(find.text('Synthetic'), findsOneWidget);
       expect(find.text('Planilla'), findsOneWidget);
-      expect(
-        find.widgetWithText(OutlinedButton, 'Supervisión'),
-        findsOneWidget,
-      );
+      expect(find.text('Supervisión'), findsOneWidget);
       final rows = find.byType(PrintingRow);
       List<String> order() =>
           tester.widgetList<PrintingRow>(rows).map((r) => r.block.id).toList();
@@ -859,63 +857,27 @@ void main() {
     });
   }
 
-  testWidgets('Planilla: destinos equivalentes y regreso estable sin atajos', (
+  testWidgets('pestañas: cambio directo y Planilla conserva sus filtros', (
     tester,
   ) async {
+    f.questions = [f.block('PREGUNTAS')];
     await sheet(tester, platform: AppPlatform.windowsDesktop);
-    final header = find.byWidgetPredicate(
-      (w) => w is Semantics && w.properties.header == true,
-    );
-    Finder current(String title) =>
-        find.descendant(of: header, matching: find.text(title));
-    const destinations = ['Asignador de carga', 'Supervisión'];
-    final buttons = [
-      for (final name in destinations)
-        find.widgetWithText(OutlinedButton, name),
-    ];
-    expect(current('Planilla'), findsOneWidget);
-    expect(
-      tester.widget<OutlinedButton>(buttons.first).style,
-      tester.widget<OutlinedButton>(buttons.last).style,
-    );
-    for (final button in buttons) {
-      expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
-      expect(tester.getTopLeft(button).dy, tester.getTopLeft(buttons.first).dy);
-    }
-    final nav = tester.getRect(buttons.last);
-    final filters = tester.getRect(
-      find.widgetWithText(TextButton, 'Ocultar completados'),
-    );
-    expect(
-      filters.left >= nav.right + 24 || filters.top >= nav.bottom + 16,
-      isTrue,
-    );
     await tap(tester, 'Preguntas');
     await tap(tester, 'Ocultar completados');
-    expect(find.byIcon(Icons.check_box), findsOneWidget);
-    Rect? previous;
-    for (final name in destinations) {
+    for (final (name, view) in [
+      ('Asignador de carga', LoadAssignmentPage),
+      ('Supervisión', PrintingSupervision),
+      ('Asignador de carga', LoadAssignmentPage),
+      ('Planilla', PrintingRow),
+    ]) {
       await tap(tester, name);
-      expect(current(name), findsOneWidget);
-      expect(
-        find.text(destinations.firstWhere((d) => d != name)),
-        findsNothing,
-      );
-      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
-      final back = find.widgetWithText(TextButton, 'Planilla');
-      expect(
-        find.descendant(of: back, matching: find.byIcon(Icons.arrow_back)),
-        findsOneWidget,
-      );
-      final rect = tester.getRect(back);
-      expect(rect.height, greaterThanOrEqualTo(48));
-      if (previous != null) expect(rect, previous);
-      previous = rect;
-      await tap(tester, 'Planilla');
-      expect(current('Planilla'), findsOneWidget);
-      expect(find.text('Preguntas:'), findsOneWidget);
-      expect(find.byIcon(Icons.check_box), findsOneWidget);
+      expect(find.byType(view), findsOneWidget);
+      for (final tab in ['Planilla', 'Asignador de carga', 'Supervisión']) {
+        expect(find.text(tab), findsOneWidget);
+      }
     }
+    expect(find.text('Preguntas:'), findsOneWidget);
+    expect(find.byIcon(Icons.check_box), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -2351,7 +2313,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('la barra pregunta antes de perder cambios de Proyectos', (
+  testWidgets('el selector pregunta antes de perder cambios de Proyectos', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1440, 1000));
@@ -2383,7 +2345,7 @@ void main() {
       await tap(tester, area);
     }
 
-    /// Types in Proyectos and leaves for Impresión, where the bar is.
+    /// Types in Proyectos and leaves for Impresión, where the selector is.
     Future<void> type(String label, String value) async {
       await open('Proyectos');
       await tester.enterText(field(label), value);
@@ -2482,7 +2444,7 @@ void main() {
       await tester.tap(find.byTooltip('Navegación'));
       await tester.pumpAndSettle();
       await tap(tester, 'Impresión');
-      expect(find.textContaining('Selecciona un proyecto'), findsOneWidget);
+      expect(find.text('Elige un proyecto'), findsOneWidget);
       await tester.tap(find.byTooltip('Navegación').hitTestable());
       await tester.pumpAndSettle();
       await tap(tester, 'Proyectos');

@@ -11,7 +11,6 @@ import 'package:control_client/features/admin/application/users_controller.dart'
 import 'package:control_client/features/admin/data/project_service.dart';
 import 'package:control_client/features/admin/data/user_service.dart';
 import 'package:control_client/features/admin/presentation/users_directory.dart';
-import 'package:control_client/features/admin/presentation/user_memberships_summary.dart';
 
 import 'support/access_fake.dart';
 import 'support/provider_harness.dart';
@@ -74,6 +73,7 @@ UserService _service(
   Future<void> Function()? beforeAssignment,
   Future<http.Response> Function(String)? occupancy,
   bool allowMembershipPatch = false,
+  bool allowUserPatch = false,
   String membershipRole = '',
   List<Map<String, dynamic>>? users,
   List<Map<String, dynamic>>? assignments,
@@ -138,6 +138,25 @@ UserService _service(
           'proyecto': 'project',
           ...jsonDecode(r.body),
         });
+      }
+      if (allowUserPatch &&
+          r.method == 'PATCH' &&
+          r.url.path.contains('/usuario/')) {
+        return _json({
+          ...list.firstWhere((u) => u['id'] == r.url.pathSegments.last),
+          ...jsonDecode(r.body),
+        });
+      }
+      if (assignments != null &&
+          r.url.path.contains('/proyecto_usuario/records/')) {
+        final id = r.url.pathSegments.last;
+        if (r.method == 'GET') {
+          return _json(assignments.firstWhere((m) => m['id'] == id));
+        }
+        if (r.method == 'DELETE') {
+          assignments.removeWhere((m) => m['id'] == id);
+          return http.Response('', 204);
+        }
       }
       if (r.method != 'GET') {
         throw StateError('Pending action attempted a write');
@@ -267,7 +286,16 @@ UserService _service(
       throw StateError('Unexpected request $path');
     }),
   );
-  pb.authStore.save('token', RecordModel({'id': 'own-admin', 'rol': 'admin'}));
+  // An expired or malformed token would sign the account out.
+  final payload = base64Url.encode(
+    utf8.encode(
+      jsonEncode({'exp': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600}),
+    ),
+  );
+  pb.authStore.save(
+    'header.$payload.signature',
+    RecordModel({'id': 'own-admin', 'rol': 'admin'}),
+  );
   return UserService(pb);
 }
 
@@ -279,6 +307,7 @@ Future<void> _mount(
   Future<http.Response> Function(String)? occupancy,
   bool disableAnimations = true,
   bool allowMembershipPatch = false,
+  bool allowUserPatch = false,
   String membershipRole = '',
   List<Map<String, dynamic>>? users,
   List<Map<String, dynamic>>? assignments,
@@ -309,6 +338,7 @@ Future<void> _mount(
           requests,
           occupancy: occupancy,
           allowMembershipPatch: allowMembershipPatch,
+          allowUserPatch: allowUserPatch,
           membershipRole: membershipRole,
           users: users ?? _users,
           assignments: assignments,
@@ -335,13 +365,19 @@ Future<void> _open(WidgetTester tester) async {
   expect(find.byKey(const Key('user-account-page')), findsOneWidget);
 }
 
-Future<void> _membership(WidgetTester tester) async {
-  await tester.tap(find.text('Proyectos y permisos'));
+Future<void> _section(WidgetTester tester, String name) async {
+  await tester.tap(find.byKey(Key('account-section-$name')));
   await tester.pumpAndSettle();
-  final project = find.widgetWithText(
-    DropdownButtonFormField<String>,
-    'Proyecto para asignación y permisos',
-  );
+}
+
+final _projectPicker = find.widgetWithText(
+  DropdownButtonFormField<String>,
+  'Proyecto',
+);
+
+Future<void> _membership(WidgetTester tester) async {
+  await _section(tester, 'projects');
+  final project = _projectPicker;
   await tester.ensureVisible(project);
   await tester.tap(project);
   await tester.pumpAndSettle();
@@ -544,7 +580,7 @@ void main() {
         await tester.tap(add);
         await tester.pumpAndSettle();
       }
-      expect(find.text('Destino: Proyecto Sur'), findsOneWidget);
+      expect(find.text('Agregar personas a proyecto: "Proyecto Sur"'), findsOneWidget);
       expect(find.byKey(const ValueKey('eligible-user0')), findsNothing);
       final candidate = find.byKey(const ValueKey('eligible-user1'));
       await tester.tap(candidate);
@@ -553,7 +589,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(add);
       await tester.pumpAndSettle();
-      expect(find.text('Seleccionados: 0'), findsOneWidget);
+      expect(find.text('Confirmar (0)'), findsOneWidget);
       await tester.enterText(
         find.widgetWithText(TextField, 'Buscar usuarios elegibles'),
         'USER02',
@@ -902,14 +938,20 @@ void main() {
         'Permitir nuevas asignaciones',
       );
       expect(tester.widget<SwitchListTile>(available).onChanged, isNotNull);
-      expect(
-        find.text('Guardar permisos y estados del proyecto'),
-        findsOneWidget,
-      );
+      expect(find.text('En pausa'), findsNothing);
+      final dot = find.byTooltip('Cambios sin guardar');
+      expect(dot, findsNothing);
       await tester.ensureVisible(available);
       await tester.tap(available);
       await tester.pumpAndSettle();
-      expect(find.text('EN PAUSA · Sin guardar'), findsOneWidget);
+      expect(find.text('En pausa'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('account-section-projects')),
+          matching: dot,
+        ),
+        findsOneWidget,
+      );
     },
   );
 
@@ -943,19 +985,14 @@ void main() {
     }
     expect(
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(
-              FilledButton,
-              'Guardar permisos y estados del proyecto',
-            ),
-          )
+          .widget<FilledButton>(find.byKey(const Key('save-membership')))
           .onPressed,
       isNull,
     );
   });
 
   testWidgets(
-    'row selects only; action opens; leaving an edited account asks first and discards its draft',
+    'row and action open the account; leaving an edited account asks first and discards its draft',
     (tester) async {
       final requests = <http.Request>[];
       await _mount(
@@ -966,20 +1003,6 @@ void main() {
       );
       await tester.tap(find.text('USER01'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('user-account-page')), findsNothing);
-      expect(
-        tester
-            .widget<DataTable>(find.byKey(const Key('users-table')))
-            .rows
-            .first
-            .selected,
-        true,
-      );
-      await tester.tap(find.text('USER01'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('user-account-page')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('account-user0')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('user-account-page')), findsOneWidget);
       final name = find.widgetWithText(TextFormField, 'Primer nombre');
       await tester.ensureVisible(name);
@@ -988,7 +1011,9 @@ void main() {
       await tester.tap(find.byTooltip('Volver a Usuarios'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Hay cambios sin guardar en: Datos. Si sales, se perderán.'),
+        find.text(
+          'Hay cambios sin guardar en: Datos personales. Si sales, se perderán.',
+        ),
         findsOneWidget,
       );
       await tester.tap(find.text('Seguir editando'));
@@ -1018,7 +1043,6 @@ void main() {
       expect(requests.length, reads);
       await tester.tap(find.byKey(const ValueKey('account-user0')));
       await tester.pumpAndSettle();
-      expect(find.text('Sin guardar: Datos'), findsOneWidget);
       expect(find.widgetWithText(TextFormField, 'Sin guardar'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -1028,17 +1052,7 @@ void main() {
       await tester.tap(find.text('USER02'));
       await tester.pumpAndSettle();
       expect(find.text('Descartar cambios sin guardar'), findsNothing);
-      expect(find.byKey(const Key('user-account-page')), findsNothing);
-      expect(
-        tester
-            .widget<DataTable>(find.byKey(const Key('users-table')))
-            .rows
-            .last
-            .selected,
-        true,
-      );
-      await tester.tap(find.byKey(const ValueKey('account-user1')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('user-account-page')), findsOneWidget);
       expect(find.text('Sin guardar'), findsNothing);
       expect(
         tester
@@ -1053,7 +1067,7 @@ void main() {
   );
 
   testWidgets(
-    'membership summary includes all projects and known/unknown status colors',
+    'project selector lists the assigned projects first with their role and pause',
     (tester) async {
       await _mount(
         tester,
@@ -1077,47 +1091,26 @@ void main() {
         ],
       );
       await _select(tester);
-      await tester.tap(find.text('Proyectos y permisos'));
+      await _section(tester, 'projects');
+      await tester.tap(_projectPicker);
       await tester.pumpAndSettle();
-      expect(find.text('Proyecto Norte'), findsWidgets);
-      expect(find.text('Proyecto Sur'), findsOneWidget);
-      expect(find.text('Rol: LAPTOP (heredado)'), findsOneWidget);
-      expect(find.text('Rol: SUPERVISOR'), findsOneWidget);
-      await _membership(tester);
-      expect(
-        find.text('Rol en este proyecto: LAPTOP (heredado)'),
-        findsOneWidget,
-      );
-      final projectPicker = find.widgetWithText(
-        DropdownButtonFormField<String>,
-        'Proyecto para asignación y permisos',
-      );
-      await tester.tap(projectPicker);
-      await tester.pumpAndSettle();
+      expect(find.text('LAPTOP (heredado)'), findsOneWidget);
+      expect(find.text('SUPERVISOR · En pausa'), findsOneWidget);
       await tester.tap(find.text('Proyecto Sur').last);
       await tester.pumpAndSettle();
       expect(find.text('Cambiar proyecto'), findsNothing);
-      expect(find.text('Rol en este proyecto: SUPERVISOR'), findsOneWidget);
-      for (final label in ['SIN PAUSA', 'EN PAUSA']) {
-        final text = find
-            .descendant(
-              of: find.byType(UserMembershipsSummary),
-              matching: find.text(label),
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(
+              find.widgetWithText(
+                DropdownButtonFormField<String>,
+                'Rol en este proyecto',
+              ),
             )
-            .last;
-        expect(
-          tester.widget<Text>(text).style?.color,
-          label == 'SIN PAUSA' ? const Color(0xFF16522F) : const Color(0xFF8C1F29),
-        );
-        final badge = tester.widget<Container>(
-          find.ancestor(of: text, matching: find.byType(Container)).first,
-        );
-        final color = (badge.decoration! as BoxDecoration).color;
-        expect(
-          color,
-          label == 'SIN PAUSA' ? const Color(0xFFD8F0DF) : const Color(0xFFF8DBDE),
-        );
-      }
+            .initialValue,
+        'supervisor',
+      );
+      expect(find.text('En pausa'), findsOneWidget);
     },
   );
 
@@ -1473,7 +1466,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(OutlinedButton, 'Agregar personas'));
     await tester.pumpAndSettle();
-    expect(find.text('Destino: Proyecto Sur'), findsOneWidget);
+    expect(find.text('Agregar personas a proyecto: "Proyecto Sur"'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Buscar usuarios elegibles'),
       _user(1)['nombre_usuario'] as String,
@@ -1601,19 +1594,16 @@ void main() {
       expect(find.textContaining(_implementationText), findsNothing);
       expect(find.text('Heredado del rol'), findsNothing);
       expect(find.text('Permitido'), findsNothing);
-      final save = find.widgetWithText(
-        FilledButton,
-        'Guardar permisos y estados del proyecto',
-      );
+      final save = find.byKey(const Key('save-membership'));
       expect(tester.widget<FilledButton>(save).onPressed, isNull);
       final role = find.widgetWithText(
         DropdownButtonFormField<String>,
-        'Rol alternativo del proyecto',
+        'Rol en este proyecto',
       );
       await tester.ensureVisible(role);
       await tester.tap(role);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Heredar rol principal').last);
+      await tester.tap(find.text('Rol principal (LAPTOP)').last);
       await tester.pumpAndSettle();
       expect(find.text('Heredado del rol'), findsNWidgets(2));
       expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
@@ -1646,22 +1636,22 @@ void main() {
         tester.widget<DropdownButton<PermissionOverride>>(permission).value,
         PermissionOverride.allow,
       );
-      await tester.tap(find.text('Datos'));
-      await tester.pumpAndSettle();
+      await _section(tester, 'data');
       final name = find.widgetWithText(TextFormField, 'Primer nombre');
       await tester.enterText(name, 'Borrador conservado');
       tester.view.physicalSize = const Size(1024, 768);
       await tester.pumpAndSettle();
-      expect(
-        find.text('Sin guardar: Datos, Proyectos y permisos'),
-        findsOneWidget,
-      );
       expect(find.text('Borrador conservado'), findsOneWidget);
       expect(
         tester
             .widget<TextFormField>(find.widgetWithText(TextFormField, 'CI'))
             .initialValue,
         '12345678',
+      );
+      await _section(tester, 'projects');
+      expect(
+        tester.widget<DropdownButton<PermissionOverride>>(permission).value,
+        PermissionOverride.allow,
       );
       expect(requests.length, readCount);
       expect(requests.every((r) => r.method == 'GET'), true);
@@ -1685,11 +1675,8 @@ void main() {
         tester
             .widget<DataTable>(find.byKey(const Key('users-table')))
             .rows
-            .singleWhere(
-              (r) => (r.key! as ValueKey<String>).value == 'user-row-user0',
-            )
-            .selected,
-        true,
+            .map((r) => r.key),
+        contains(const ValueKey('user-row-user0')),
       );
       expect(requests.length, greaterThan(readCount));
       expect(tester.takeException(), isNull);
@@ -1724,7 +1711,7 @@ void main() {
       );
       final role = find.widgetWithText(
         DropdownButtonFormField<String>,
-        'Rol alternativo del proyecto',
+        'Rol en este proyecto',
       );
       await tester.ensureVisible(role);
       await tester.tap(role);
@@ -1735,7 +1722,7 @@ void main() {
         tester.widget<DropdownButton<PermissionOverride>>(permission).value,
         PermissionOverride.allow,
       );
-      final save = find.text('Guardar permisos y estados del proyecto');
+      final save = find.byKey(const Key('save-membership'));
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pumpAndSettle();
@@ -1774,10 +1761,7 @@ void main() {
       });
       // Changing project warns only while there is a draft to lose.
       Future<void> choose(String name) async {
-        final project = find.widgetWithText(
-          DropdownButtonFormField<String>,
-          'Proyecto para asignación y permisos',
-        );
+        final project = _projectPicker;
         await tester.ensureVisible(project);
         await tester.tap(project);
         await tester.pumpAndSettle();
@@ -1795,7 +1779,7 @@ void main() {
       await tester.tap(find.text('Confirmar'));
       await tester.pumpAndSettle();
       expect(
-        find.text('El usuario no está asignado a este proyecto.'),
+        find.text('Esta persona no está asignada a este proyecto.'),
         findsOneWidget,
       );
       await choose('Proyecto Norte');
@@ -2149,7 +2133,6 @@ void main() {
               .initialValue,
           'USER01',
         );
-        expect(find.text('Rol principal: LAPTOP'), findsNothing);
         expect(
           find.widgetWithText(DropdownButtonFormField<String>, 'Rol principal'),
           findsOneWidget,
@@ -2199,15 +2182,13 @@ void main() {
         await _select(tester);
         await _open(tester);
         expect(find.text('Estados y disponibilidad'), findsNothing);
-        await tester.tap(find.text('Acceso'));
-        await tester.pumpAndSettle();
         expect(
           tester
-              .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Guardar contraseña'),
+              .widget<TextFormField>(
+                find.widgetWithText(TextFormField, 'Nueva contraseña'),
               )
-              .onPressed,
-          isNotNull,
+              .enabled,
+          true,
         );
         expect(find.textContaining(_implementationText), findsNothing);
         expect(find.textContaining('NEVER_SHOW_SECRET'), findsNothing);
@@ -2720,6 +2701,170 @@ void main() {
     },
   );
 
+  testWidgets('each form saves only its own changes', (tester) async {
+    final requests = <http.Request>[];
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      requests,
+      users: [
+        _user(0),
+        {..._user(1), 'id': 'own-admin', 'rol': 'admin'},
+      ],
+      allowMembershipPatch: true,
+      allowUserPatch: true,
+    );
+    await _select(tester);
+    Finder field(String label) => find.widgetWithText(TextFormField, label);
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    final permission = find.byKey(const ValueKey('permission-override-print'));
+    void expectOverride(PermissionOverride value) => expect(
+      tester.widget<DropdownButton<PermissionOverride>>(permission).value,
+      value,
+    );
+    await _section(tester, 'projects');
+    await tap(permission);
+    await tap(find.text('Permitir').last);
+    await _section(tester, 'data');
+    await tester.enterText(field('Nueva contraseña'), 'longEnough123');
+    await tester.enterText(field('Primer nombre'), 'Eva');
+    await tester.pump();
+    await tap(find.byKey(const Key('save-identity')));
+    expect(find.byType(AlertDialog), findsNothing);
+    final identity = requests.singleWhere((r) => r.method == 'PATCH');
+    expect(jsonDecode(identity.body), {'primer_nombre': 'Eva'});
+    expect(find.text('longEnough123'), findsOneWidget);
+    await _section(tester, 'projects');
+    expectOverride(PermissionOverride.allow);
+
+    await _section(tester, 'data');
+    await tester.enterText(field('Primer nombre'), 'Borrador');
+    await _section(tester, 'projects');
+    await tap(find.byKey(const Key('save-membership')));
+    expect(requests.where((r) => r.method == 'PATCH'), hasLength(2));
+    expectOverride(PermissionOverride.allow);
+    await _section(tester, 'data');
+    expect(find.text('Borrador'), findsOneWidget);
+    expect(find.text('longEnough123'), findsOneWidget);
+    expect(find.byTooltip('Cambios sin guardar'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (section, button) in [
+    ('data', 'save-identity'),
+    ('projects', 'save-membership'),
+  ]) {
+    testWidgets('$button with nothing edited sends nothing and says so', (
+      tester,
+    ) async {
+      final requests = <http.Request>[];
+      await _mount(tester, const Size(1440, 900), requests, users: [_user(0)]);
+      await _select(tester);
+      await _section(tester, section);
+      final reads = requests.length;
+      final save = find.byKey(Key(button));
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(requests, hasLength(reads));
+      expect(lastNotice(tester)?.text, 'No hay cambios para guardar.');
+    });
+  }
+
+  testWidgets('unassigning stays on the project, ready to assign again', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      requests,
+      users: [
+        _user(0),
+        {..._user(1), 'id': 'own-admin', 'rol': 'admin'},
+      ],
+      assignments: [
+        for (final project in ['project', 'other-project'])
+          {
+            'id': 'in-$project',
+            'usuario': 'user0',
+            'proyecto': project,
+            'disponible': true,
+          },
+      ],
+    );
+    await _select(tester);
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await _section(tester, 'projects');
+    await tap(find.text('Desasignar de este proyecto'));
+    await tap(find.text('Confirmar'));
+    expect(requests.where((r) => r.method == 'DELETE'), hasLength(1));
+    expect(
+      find.text('Esta persona no está asignada a este proyecto.'),
+      findsOneWidget,
+    );
+    expect(find.text('Proyecto Norte'), findsOneWidget);
+    expect(find.text('Asignar a este proyecto'), findsOneWidget);
+    expect(find.byTooltip('Cambios sin guardar'), findsNothing);
+    // The main role reaches every project, so saving it asks.
+    await _section(tester, 'data');
+    await tap(find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Rol principal',
+    ));
+    await tap(find.text('SUPERVISOR').last);
+    await tap(find.byKey(const Key('save-identity')));
+    expect(find.textContaining('pasará a ser SUPERVISOR'), findsOneWidget);
+    await tap(find.text('Cancelar'));
+    expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('own account says why its projects cannot change', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      [],
+      users: [
+        {..._user(0), 'id': 'own-admin', 'rol': 'admin'},
+      ],
+    );
+    final open = find.byKey(const ValueKey('account-own-admin'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.text('No puedes cambiar tu propio rol.'), findsOneWidget);
+    await _section(tester, 'projects');
+    expect(
+      find.text('No puedes cambiar tus propios proyectos, rol ni permisos.'),
+      findsOneWidget,
+    );
+    for (final action in [
+      'Guardar cambios del proyecto',
+      'Desasignar de este proyecto',
+      'Restaurar herencia',
+      'Asignar a este proyecto',
+    ]) {
+      expect(find.text(action), findsNothing);
+    }
+    await tester.tap(_projectPicker);
+    await tester.pumpAndSettle();
+    expect(find.text('Proyecto Sur'), findsNothing);
+  });
+
   for (final size in [
     const Size(1280, 800),
     const Size(1024, 768),
@@ -2732,17 +2877,15 @@ void main() {
         await _select(tester);
         await _open(tester);
         await _membership(tester);
-        // The name and the save button never scroll away.
+        // The name and the section buttons never scroll away.
         expect(
           find
               .text('Apellido compuesto0 Segundo apellido Nombre0 Segundo nombre')
               .hitTestable(),
           findsOneWidget,
         );
-        expect(
-          find.text('Guardar permisos y estados del proyecto').hitTestable(),
-          findsOneWidget,
-        );
+        await _section(tester, 'data');
+        await _section(tester, 'projects');
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

@@ -111,8 +111,6 @@ void main() {
       );
       expect(scope.read(usersProvider(session)).selected?.id, 'self');
       expect(scope.read(usersProvider(session)).own, true);
-      await tester.tap(find.text('Acceso'));
-      await tester.pumpAndSettle();
       expect(find.text('Restablecer al CI'), findsNothing);
       await tester.tap(find.text('Cambiar mi contraseña'));
       await tester.pumpAndSettle();
@@ -144,10 +142,8 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('account-self')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Datos'));
-      await tester.pumpAndSettle();
-      final save = find.widgetWithText(FilledButton, 'Guardar datos');
-      // Same username: no word about the session.
+      final save = find.byKey(const Key('save-identity'));
+      // Same username: it just saves.
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Primer nombre'),
         'Eva',
@@ -155,10 +151,9 @@ void main() {
       await tester.pump();
       await tester.tap(save);
       await tester.pumpAndSettle();
-      expect(find.text('Cambio global'), findsOneWidget);
-      expect(find.textContaining('se cerrará tu sesión'), findsNothing);
-      await tester.tap(find.text('Cancelar'));
-      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(writes, hasLength(2));
+      expect(logouts, 1);
       // Another username: the profile's warning, and only that one.
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Nombre de usuario'),
@@ -168,15 +163,14 @@ void main() {
       for (final answer in ['Cancelar', 'Guardar y cerrar sesión']) {
         await tester.tap(save);
         await tester.pumpAndSettle();
-        expect(find.text('Cambio global'), findsNothing);
         expect(find.textContaining('como «OTRO»'), findsOneWidget);
-        expect(writes, hasLength(1));
+        expect(writes, hasLength(2));
         expect(logouts, 1);
         await tester.tap(find.text(answer));
         await tester.pumpAndSettle();
       }
       expect(find.byType(AlertDialog), findsNothing);
-      expect(writes, hasLength(2));
+      expect(writes, hasLength(3));
       expect(logouts, 2);
       expect(find.byKey(const Key('user-account-page')), findsNothing);
     },
@@ -257,13 +251,12 @@ void main() {
       final scope = ProviderScope.containerOf(
         tester.element(find.byType(UsersPage, skipOffstage: false)),
       );
-      await tester.tap(find.text('Acceso'));
+      final save = find.byKey(const Key('save-password'));
+      // Empty fields say what is missing.
+      await tester.tap(save);
       await tester.pumpAndSettle();
-      // Empty fields: each one says what is missing, nothing is sent.
-      await tester.tap(find.text('Guardar contraseña'));
-      await tester.pumpAndSettle();
+      expect(find.text('Campo requerido.'), findsWidgets);
       expect(writes, isEmpty);
-      expect(find.text('Campo requerido.'), findsNWidgets(2));
       await tester.enterText(
         find.widgetWithText(TextField, 'Nueva contraseña'),
         'short',
@@ -280,7 +273,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
-      await tester.tap(find.text('Guardar contraseña'));
+      await tester.tap(save);
       await tester.pumpAndSettle();
       expect(writes, isEmpty);
       expect(scope.read(usersProvider(session)).feedback, isEmpty);
@@ -289,7 +282,7 @@ void main() {
         find.widgetWithText(TextField, 'Confirmar contraseña'),
         'longEnough123',
       );
-      await tester.tap(find.text('Guardar contraseña'));
+      await tester.tap(save);
       await tester.pumpAndSettle();
       expect(writes, hasLength(1));
       const failure =
@@ -300,7 +293,7 @@ void main() {
       );
       expect(find.text(failure), findsOneWidget);
       deny = false;
-      await tester.tap(find.text('Guardar contraseña'));
+      await tester.tap(save);
       await tester.pumpAndSettle();
       expect(writes, hasLength(2));
       expect(find.text('longEnough123'), findsNothing);
@@ -308,6 +301,21 @@ void main() {
       expect(find.text(failure), findsNothing);
       expect(scope.read(noticeProvider)?.text, 'Contraseña cambiada.');
       expect(scope.read(usersProvider(session)).feedback, isEmpty);
+      // Going back to the CI asks first.
+      for (final answer in ['Cancelar', 'Confirmar']) {
+        expect(writes, hasLength(2));
+        await tester.tap(find.text('Restablecer al CI'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'La contraseña de esta persona volverá a ser su CI. ¿Restablecer?',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+      }
+      expect(writes, hasLength(3));
     },
   );
 

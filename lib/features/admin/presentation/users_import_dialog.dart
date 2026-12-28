@@ -11,7 +11,7 @@ import '../data/users_import_service.dart';
 
 typedef UsersImportFile = ({Uint8List bytes, String filename});
 
-/// Explica el formato y elige el archivo. Devuelve el archivo confirmado; la
+/// Ofrece la plantilla y elige el archivo. Devuelve el archivo confirmado; la
 /// subida es de quien abre el diálogo.
 class UsersImportDialog extends StatefulWidget {
   const UsersImportDialog({
@@ -140,17 +140,12 @@ class _UsersImportDialogState extends State<UsersImportDialog> {
           mainAxisSize: MainAxisSize.min,
           spacing: 16,
           children: [
-            Text(
-              'Columnas, en este orden: ${importColumns.join(' · ')}',
-              style: text.titleSmall,
-            ),
-            const Text('Archivo .xlsx, hasta $maxImportRows filas y 100 MB.'),
             Align(
               alignment: Alignment.centerLeft,
               child: Tooltip(
                 message: widget.saveTemplate == null
                     ? 'Guardar Excel no está disponible en Android'
-                    : 'Guardar un Excel vacío con estas columnas',
+                    : 'Guardar un Excel vacío para completar',
                 child: OutlinedButton.icon(
                   onPressed: _busy || widget.saveTemplate == null
                       ? null

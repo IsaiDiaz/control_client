@@ -76,7 +76,7 @@ void main() {
       'permisos_revocados': [],
       'disponible': false,
     });
-    expect(c.feedback[UsersSurface.account], isNull);
+    expect(c.feedback[UsersSurface.membership], isNull);
     expect(noticeFor(c)?.text, 'Cambios guardados.');
     expect(c.disponible, isFalse);
     c.selectMembership('p');
@@ -140,7 +140,7 @@ test('unchanged availability is not sent', () async {
       c.setMembershipState(disponible: false);
       await c.saveMembership();
       expect(requests.where((r) => r.method == 'PATCH').length, 1);
-      expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.uncertain);
+      expect(c.feedback[UsersSurface.membership]?.kind, FeedbackKind.uncertain);
       expect(noticeFor(c), isNull);
       expect(c.disponible, isFalse);
       disposeController(c);
@@ -184,7 +184,7 @@ test('unchanged availability is not sent', () async {
     final c = editor(requests, confirmStates: false);
     c.setMembershipState(disponible: false);
     await c.saveMembership();
-    expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.uncertain);
+    expect(c.feedback[UsersSurface.membership]?.kind, FeedbackKind.uncertain);
     expect(noticeFor(c), isNull);
     expect(c.disponible, isFalse);
     expect(c.membership!.available, isTrue);

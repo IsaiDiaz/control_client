@@ -13,17 +13,7 @@ const maxImportBytes = 100 << 20;
 /// Máximo de filas de datos que acepta el servidor.
 const maxImportRows = 1000;
 
-/// Encabezado que acepta el servidor, en orden; el mismo de [importTemplate].
-const importColumns = [
-  'NRO',
-  'APELLIDO1',
-  'APELLIDO2',
-  'NOMBRE1',
-  'NOMBRE2',
-  'CI',
-  'ROL',
-];
-
+/// Excel vacío con el encabezado que acepta el servidor.
 const importTemplate = 'assets/Plantilla_Usuarios.xlsx';
 
 class ImportRow {
