@@ -8,6 +8,7 @@ import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../../shared/widgets/feedback_band.dart';
 import '../../account/application/account_controller.dart';
 import '../../account/presentation/own_password_dialog.dart';
+import '../../account/presentation/username_change_dialog.dart';
 import '../application/users_controller.dart';
 import '../data/user_service.dart';
 import 'user_memberships_summary.dart';
@@ -294,12 +295,15 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage>
     final container = ProviderScope.containerOf(context, listen: false);
     final navigator = Navigator.of(context);
     final account = ref.read(accountProvider(widget.session));
-    if (!await confirm(
-      'Cambio global',
-      'La identidad y, si corresponde, el rol principal cambiarán en todos los proyectos. Cambiar el CI no cambia la contraseña. ¿Guardar?',
-    )) {
-      return;
-    }
+    final username = c.draft['nombre_usuario']?.trim() ?? user.username;
+    final confirmed =
+        c.own && username.isNotEmpty && username != user.username
+        ? await confirmUsernameChange(context, username) && widget.canAct()
+        : await confirm(
+            'Cambio global',
+            'La identidad y, si corresponde, el rol principal cambiarán en todos los proyectos. Cambiar el CI no cambia la contraseña. ¿Guardar?',
+          );
+    if (!confirmed) return;
     if (!c.own) return c.saveIdentity();
     final User saved;
     try {

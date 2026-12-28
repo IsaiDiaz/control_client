@@ -141,7 +141,8 @@ class UserService {
                 for (var i = 0; i < ids.length; i++) client.filter('id = {:id$i}', {'id$i': ids[i]}),
               ].join(' || ')})',
             if (query.isNotEmpty)
-              client.filter(query, {'query': search.trim()}),
+              // Grouped: && binds before || and would limit only the first field.
+              client.filter('($query)', {'query': search.trim()}),
           ].join(' && '),
         );
     return (

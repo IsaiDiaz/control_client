@@ -40,6 +40,17 @@ class AdminState {
   /// The selected project cannot change while its work is pending.
   bool get selectionLocked => busy || turnDraft;
 
+  /// The Proyectos form differs from the saved record, compared as it would be
+  /// saved. A selected record missing from the list counts as edited.
+  bool get projectEdited {
+    final saved = projects.where((p) => p.id == selectedId).firstOrNull;
+    if (saved == null && selectedId != null) return true;
+    return name.trim() != (saved?.name ?? '').trim() ||
+        color != (saved?.color ?? 'AMARILLO') ||
+        int.tryParse(printers.trim()) != (saved?.printers ?? 0) ||
+        int.tryParse(laptops.trim()) != (saved?.laptops ?? 0);
+  }
+
   AdminState copyWith({
     List<Project>? projects,
     String? selectedId,

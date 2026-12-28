@@ -310,6 +310,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(text), findsNothing);
     expect(logouts, 0);
+    // Still unsaved: the arrow, the system back button and Cancelar ask first.
+    for (final leave in [
+      () => tester.tap(find.byTooltip('Volver')),
+      () => tester.binding.handlePopRoute(),
+      () => tester.tap(find.text('Cancelar')),
+    ]) {
+      await leave();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Seguir editando'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextFormField, 'OTRO'), findsOneWidget);
+    }
     reject = false;
     await tester.tap(find.text('Guardar'));
     await tester.pumpAndSettle();
@@ -317,5 +330,72 @@ void main() {
     await tester.pumpAndSettle();
     expect(logouts, 1);
     expect(find.byType(ProfilePage), findsNothing);
+  });
+
+  testWidgets('leaving the profile asks only with unsaved edits and never holds a forced close', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final (auth, host) = profileHost(PocketBase('http://example.test'));
+    await tester.pumpWidget(MaterialApp(home: host));
+    final name = find.widgetWithText(TextFormField, 'Primer nombre');
+    final question = find.text('Salir sin guardar');
+    Future<void> type(String value) async {
+      await tester.enterText(name, value);
+      await tester.pump();
+    }
+
+    await open(tester);
+    await edit(tester);
+    // Typed and undone, or only spaces around: nothing to lose.
+    await type('Eva');
+    await type(' Ana ');
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(question, findsNothing);
+    expect(find.text('Editar datos'), findsOneWidget);
+    // Cancelar leaves the edit, not the page.
+    await edit(tester);
+    await type('Eva');
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    await tester.tap(question.last);
+    await tester.pumpAndSettle();
+    expect(find.text('Editar datos'), findsOneWidget);
+    expect(find.text('Ana Paz Sol'), findsOneWidget);
+    await edit(tester);
+    await tester.tap(find.byTooltip('Volver'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfilePage), findsNothing);
+    // Accepting leaves the page, once.
+    await open(tester);
+    await edit(tester);
+    await type('Eva');
+    await tester.tap(find.byTooltip('Volver'));
+    await tester.pumpAndSettle();
+    await tester.tap(question.last);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfilePage), findsNothing);
+    expect(find.byType(AccessPage), findsOneWidget);
+    // An access re-check closes the page, with or without the question open.
+    for (final asking in [false, true]) {
+      await open(tester);
+      await edit(tester);
+      await type('Eva');
+      if (asking) {
+        await tester.tap(find.byTooltip('Volver'));
+        await tester.pumpAndSettle();
+        expect(question, findsWidgets);
+      }
+      auth.access.callbacks['usuario/self']!();
+      await tester.pumpAndSettle();
+      expect(question, findsNothing);
+      expect(find.byType(ProfilePage), findsNothing);
+      expect(find.byType(AccessPage), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
   });
 }

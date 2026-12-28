@@ -2351,6 +2351,104 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('la barra pregunta antes de perder cambios de Proyectos', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    f.auth.principalAdministrator = true;
+    const role = Role(id: 'r', name: 'ADMINISTRADOR');
+    f.auth.access.reader = () async => AccessSnapshot(
+      user: User.fromRecord(RecordModel({'id': 'self', 'rol': 'r'})),
+      principalRole: role,
+      role: role,
+      permissionCodes: const {'PANTALLA_PROYECTOS', 'PANTALLA_IMPRESION'},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: accessPage(
+          service: f.auth,
+          platform: AppPlatform.windowsDesktop,
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final question = find.byType(AlertDialog);
+    Finder field(String text) => find.widgetWithText(TextFormField, text);
+    Future<void> open(String area) async {
+      await tester.tap(find.byTooltip('Navegación').hitTestable());
+      await tester.pumpAndSettle();
+      await tap(tester, area);
+    }
+
+    /// Types in Proyectos and leaves for Impresión, where the bar is.
+    Future<void> type(String label, String value) async {
+      await open('Proyectos');
+      await tester.enterText(field(label), value);
+      await open('Impresión');
+    }
+
+    Future<void> pick(String project) async {
+      await tester.tap(find.byKey(const Key('active-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<Project>, project),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    void expectActive(String project) => expect(
+      find.descendant(
+        of: find.byKey(const Key('active-project')),
+        matching: find.textContaining(project),
+      ),
+      findsOneWidget,
+    );
+
+    // Untouched, or with only spaces around: no question.
+    await open('Impresión');
+    await pick('Synthetic');
+    expect(question, findsNothing);
+    await type('Nombre del proyecto', ' Synthetic ');
+    await pick('Other');
+    expect(question, findsNothing);
+    expectActive('Other');
+    // Cancelling keeps the project and the edits.
+    await type('Nombre del proyecto', 'Borrador');
+    await pick('Synthetic');
+    expect(question, findsOneWidget);
+    await tester.tap(find.text('Seguir editando'));
+    await tester.pumpAndSettle();
+    expectActive('Other');
+    await open('Proyectos');
+    expect(field('Borrador'), findsOneWidget);
+    // Accepting changes it.
+    await open('Impresión');
+    await pick('Synthetic');
+    await tester.tap(find.widgetWithText(FilledButton, 'Cambiar sin guardar'));
+    await tester.pumpAndSettle();
+    expectActive('Synthetic');
+    // A quantity counts too. The list itself still changes without asking.
+    await type('Cantidad de laptops', '9');
+    await pick('Other');
+    expect(question, findsOneWidget);
+    await tester.tap(find.text('Seguir editando'));
+    await tester.pumpAndSettle();
+    await open('Proyectos');
+    await tester.tap(find.byKey(const ValueKey('q')));
+    await tester.pumpAndSettle();
+    expect(question, findsNothing);
+    expect(field('Other'), findsOneWidget);
+    // A half-typed new project is also lost.
+    await tap(tester, 'Nuevo proyecto');
+    await type('Nombre del proyecto', 'Nuevo');
+    await pick('Other');
+    expect(question, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Proyectos abre Impresión tras confirmar T03 en la selección local',
     (tester) async {

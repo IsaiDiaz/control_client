@@ -19,7 +19,7 @@ import 'support/provider_harness.dart';
 
 void main() {
   testWidgets(
-    'own password closes the account page and logs out only after confirmed PATCH',
+    'own password and username close the account page and log out only after confirmed PATCH',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
@@ -30,6 +30,9 @@ void main() {
       final user = {
         'id': 'self',
         'nombre_usuario': 'SELF',
+        'primer_nombre': 'Ana',
+        'primer_apellido': 'Paz',
+        'segundo_apellido': 'Sol',
         'rol': 'admin',
         'carnet_identidad': '12345678',
       };
@@ -39,7 +42,15 @@ void main() {
           final path = request.url.path;
           if (request.method == 'PATCH') {
             writes.add(request);
-            return http.Response(jsonEncode(user), 200);
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                ...user,
+                if (body.containsKey('nombre_usuario'))
+                  'nombre_usuario': body['nombre_usuario'],
+              }),
+              200,
+            );
           }
           if (path.endsWith('/usuario/records/self')) {
             return http.Response(jsonEncode(user), 200);
@@ -130,6 +141,44 @@ void main() {
       expect(find.text('Cambiar mi contraseña'), findsNothing);
       // Nothing stays on top of the login screen.
       expect(find.byType(UsersPage), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('account-self')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Datos'));
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'Guardar datos');
+      // Same username: no word about the session.
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Primer nombre'),
+        'Eva',
+      );
+      await tester.pump();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Cambio global'), findsOneWidget);
+      expect(find.textContaining('se cerrará tu sesión'), findsNothing);
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      // Another username: the profile's warning, and only that one.
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Nombre de usuario'),
+        'OTRO',
+      );
+      await tester.pump();
+      for (final answer in ['Cancelar', 'Guardar y cerrar sesión']) {
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(find.text('Cambio global'), findsNothing);
+        expect(find.textContaining('como «OTRO»'), findsOneWidget);
+        expect(writes, hasLength(1));
+        expect(logouts, 1);
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(writes, hasLength(2));
+      expect(logouts, 2);
+      expect(find.byKey(const Key('user-account-page')), findsNothing);
     },
   );
 

@@ -14,6 +14,7 @@ import '../../access/application/active_project.dart';
 import '../../access/data/access_service.dart';
 import '../application/account_controller.dart';
 import 'own_password_dialog.dart';
+import 'username_change_dialog.dart';
 
 /// Own account: read only until "Editar datos". Edits only the authenticated
 /// record; the server's update rule is authoritative.
@@ -63,66 +64,111 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         _ => '${snapshot.role.name} (del proyecto)',
       };
 
+  /// False while closing: a pop would then remove the page underneath.
+  bool get _isCurrent =>
+      mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
+  bool _edited(User? user) =>
+      user != null &&
+      draft.entries.any((e) {
+        final saved = user.accountValue(e.key);
+        // Spaces around a value are never saved.
+        return e.value != saved && e.value.trim() != saved;
+      });
+
+  Future<bool> _confirmDiscard() async =>
+      await showConfirmationDialog(
+            context: context,
+            title: 'Salir sin guardar',
+            content: 'Hay cambios sin guardar. Si sales, se perderán.',
+            cancelLabel: 'Seguir editando',
+            confirmLabel: 'Salir sin guardar',
+            destructive: true,
+          ) ==
+          true &&
+      _isCurrent;
+
+  Future<void> _confirmLeave() async {
+    if (await _confirmDiscard()) _close();
+  }
+
+  Future<void> _cancel(User user) async {
+    if (_edited(user) && !await _confirmDiscard()) return;
+    setState(() {
+      draft.clear();
+      feedback = null;
+      editing = false;
+    });
+  }
+
+  void _close() => Navigator.pop(context);
+
   @override
   Widget build(BuildContext context) {
     final snapshot = ref.watch(
       accessProvider(widget.session).select((state) => state.snapshot),
     );
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Volver',
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.maybePop(context),
+    return PopScope(
+      canPop: !_edited(snapshot?.user),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Volver',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.maybePop(context),
+          ),
+          title: const Text('Mi perfil'),
         ),
-        title: const Text('Mi perfil'),
-      ),
-      // Without a verified account AccessPage is already closing this page.
-      body: snapshot == null
-          ? const SizedBox.shrink()
-          : SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: AccountFieldGrid.dialogConstraints(context),
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: 16,
-                          children: [
-                            if (!editing) ...[
-                              _value('Nombre', snapshot.user.displayName),
-                              _value('CI', snapshot.user.document),
+        // Without a verified account AccessPage is already closing this page.
+        body: snapshot == null
+            ? const SizedBox.shrink()
+            : SafeArea(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: AccountFieldGrid.dialogConstraints(context),
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: 16,
+                            children: [
+                              if (!editing) ...[
+                                _value('Nombre', snapshot.user.displayName),
+                                _value('CI', snapshot.user.document),
+                                _value(
+                                  'Nombre de usuario',
+                                  snapshot.user.username,
+                                ),
+                              ],
+                              _value('Rol', _roleLabel(snapshot)),
                               _value(
-                                'Nombre de usuario',
-                                snapshot.user.username,
+                                'Proyecto actual',
+                                ref
+                                        .watch(
+                                          activeProjectProvider(widget.session),
+                                        )
+                                        ?.name ??
+                                    'Sin proyecto seleccionado',
                               ),
+                              if (editing)
+                                ..._form(snapshot.user)
+                              else
+                                _actions(),
                             ],
-                            _value('Rol', _roleLabel(snapshot)),
-                            _value(
-                              'Proyecto actual',
-                              ref
-                                      .watch(
-                                        activeProjectProvider(widget.session),
-                                      )
-                                      ?.name ??
-                                  'Sin proyecto seleccionado',
-                            ),
-                            if (editing)
-                              ..._form(snapshot.user)
-                            else
-                              _actions(),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
+      ),
     );
   }
 
@@ -169,7 +215,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             enabled: !saving,
             maxLength: 100,
             decoration: InputDecoration(labelText: label),
-            onChanged: (value) => draft[field] = value,
+            onChanged: (value) => setState(() => draft[field] = value),
           ),
       ],
     ),
@@ -188,11 +234,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           style: ActionStyles.cancel,
           onPressed: saving
               ? null
-              : () => setState(() {
-                  draft.clear();
-                  feedback = null;
-                  editing = false;
-                }),
+              : () => _cancel(user),
           child: const Text('Cancelar'),
         ),
         FilledButton(
@@ -206,16 +248,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Future<void> _save(User user) async {
     final username = draft['nombre_usuario']?.trim() ?? user.username;
     if (username.isNotEmpty && username != user.username) {
-      final confirmed = await showConfirmationDialog(
-        context: context,
-        title: 'Cambiar nombre de usuario',
-        content:
-            'Al guardar un nombre de usuario distinto se cerrará tu sesión. '
-            'Tendrás que entrar de nuevo como «$username».',
-        cancelLabel: 'Cancelar',
-        confirmLabel: 'Guardar y cerrar sesión',
-      );
-      if (confirmed != true || !mounted) return;
+      final confirmed = await confirmUsernameChange(context, username);
+      if (!confirmed || !mounted) return;
     }
     // The save itself can close this page: AccessPage verifies access again
     // when the own record changes. Nothing after the request may need the page.
@@ -243,9 +277,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         widget.onLogout();
         return;
       }
-      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
-        Navigator.pop(context);
-      }
+      if (_isCurrent) _close();
       container.read(noticeProvider.notifier).success('Cambios guardados.');
       container.read(accessProvider(widget.session).notifier).invalidate();
     } catch (e) {

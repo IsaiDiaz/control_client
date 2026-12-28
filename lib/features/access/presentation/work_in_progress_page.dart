@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_providers.dart';
 import '../../../shared/widgets/coming_soon.dart';
+import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../../shared/widgets/logout_button.dart';
 import '../../../shared/data/models.dart';
 import '../application/access_controller.dart';
@@ -232,10 +233,22 @@ class _ProjectSelector extends ConsumerWidget {
           : 'Cambiar proyecto (actual: $name)',
       position: PopupMenuPosition.under,
       constraints: const BoxConstraints(minWidth: 112, maxWidth: 480),
-      onSelected: (selected) {
-        if (selected.id != project?.id) {
-          ref.read(adminProvider(session).notifier).select(selected);
+      onSelected: (selected) async {
+        if (selected.id == project?.id) return;
+        if (admin.projectEdited) {
+          final change = await showConfirmationDialog(
+            context: context,
+            title: 'Cambiar sin guardar',
+            content:
+                'Hay cambios sin guardar en Proyectos. Si cambias de proyecto, '
+                'se perderán.',
+            cancelLabel: 'Seguir editando',
+            confirmLabel: 'Cambiar sin guardar',
+            destructive: true,
+          );
+          if (change != true || !context.mounted) return;
         }
+        ref.read(adminProvider(session).notifier).select(selected);
       },
       itemBuilder: (_) => [
         for (final item in admin.projects)
