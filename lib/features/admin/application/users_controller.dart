@@ -1625,20 +1625,11 @@ class UsersController extends Notifier<UsersState> {
       // El borrador sigue al registro guardado: es posible que se haya
       // descartado, al salir de la cuenta, mientras este guardado estaba en
       // camino.
-      _set(
-        state.copyWith(
-          membership: saved,
-          memberships: [
-            for (final m in memberships)
-              if (m.id == saved.id) saved else m,
-          ],
-          role: saved.roleId,
-          grants: saved.grants,
-          denials: saved.denials,
-          disponible: saved.available,
-          revision: revision + 1,
-        ),
-      );
+      memberships = [
+        for (final m in memberships)
+          if (m.id == saved.id) saved else m,
+      ];
+      selectMembership(saved.projectId);
       if (state.order?.column == UsersColumn.scope && !state.allUsers) {
         await load();
       }

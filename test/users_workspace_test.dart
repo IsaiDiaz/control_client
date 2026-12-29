@@ -132,10 +132,14 @@ UserService _service(
       if (allowMembershipPatch &&
           r.method == 'PATCH' &&
           r.url.path.contains('/proyecto_usuario/')) {
+        final id = r.url.pathSegments.last;
         return _json({
-          'id': 'membership',
-          'usuario': 'user0',
-          'proyecto': 'project',
+          ...assignments?.firstWhere((m) => m['id'] == id) ??
+              {
+                'id': id,
+                'usuario': id.replaceFirst('membership-', ''),
+                'proyecto': 'project',
+              },
           ...jsonDecode(r.body),
         });
       }
