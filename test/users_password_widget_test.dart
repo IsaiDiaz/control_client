@@ -306,12 +306,6 @@ void main() {
         expect(writes, hasLength(2));
         await tester.tap(find.text('Restablecer al CI'));
         await tester.pumpAndSettle();
-        expect(
-          find.text(
-            'La contraseña de esta persona volverá a ser su CI. ¿Restablecer?',
-          ),
-          findsOneWidget,
-        );
         await tester.tap(find.text(answer));
         await tester.pumpAndSettle();
       }

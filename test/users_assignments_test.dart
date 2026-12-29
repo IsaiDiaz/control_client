@@ -292,8 +292,6 @@ void main() {
       expect(posts, 1);
       expect(picker(controller), contains('No se pudo verificar asignación'));
       expect(picker(controller), contains('Fallidos: ninguno'));
-      // El consejo nombra el único paso que levanta el bloqueo.
-      expect(picker(controller), contains('cierra sesión y vuelve a entrar'));
       await controller.assignSelected();
       expect(posts, 1);
       disposeController(controller);

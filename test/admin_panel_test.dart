@@ -776,6 +776,28 @@ void main() {
     expect(requests, 0);
   });
 
+  test('a project draft is edited only when saving would change it', () {
+    final controller = createAdminController(
+      ProjectService(client((_) async => throw StateError('No requests'))),
+    );
+    final saved = Project.fromRecord(RecordModel(project('p', 'Igual')));
+    bool edited(void Function() edit, {Project? from}) {
+      controller.projects = [saved];
+      controller.select(from);
+      edit();
+      return controller.state.projectEdited;
+    }
+
+    expect(edited(() {}, from: saved), isFalse);
+    expect(edited(() => controller.name = ' Igual ', from: saved), isFalse);
+    expect(edited(() => controller.name = 'Otro', from: saved), isTrue);
+    expect(edited(() => controller.color = 'ROSADO', from: saved), isTrue);
+    expect(edited(() => controller.printers = '9', from: saved), isTrue);
+    expect(edited(() => controller.laptops = '9', from: saved), isTrue);
+    expect(edited(() {}), isFalse);
+    expect(edited(() => controller.name = 'Nuevo'), isTrue);
+  });
+
   test('list, select by id, reload, partial edit and create', () async {
     final first = project('first', 'Igual');
     final second = project('second', 'Igual');

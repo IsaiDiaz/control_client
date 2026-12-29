@@ -8,7 +8,6 @@ import 'package:control_client/core/theme/app_theme.dart';
 import 'package:control_client/features/access/data/access_service.dart';
 import 'package:control_client/features/printing/application/printing_controller.dart';
 import 'package:control_client/features/printing/data/printing_service.dart';
-import 'package:control_client/features/printing/presentation/load_assignment_page.dart';
 import 'package:control_client/features/printing/presentation/printing_page.dart';
 import 'package:control_client/features/printing/presentation/printing_mosaics.dart';
 import 'package:control_client/features/printing/presentation/printing_supervision.dart';
@@ -857,28 +856,27 @@ void main() {
     });
   }
 
-  testWidgets('pestañas: cambio directo y Planilla conserva sus filtros', (
+  testWidgets('del asignador directo a Supervisión con los filtros de Planilla', (
     tester,
   ) async {
-    f.questions = [f.block('PREGUNTAS')];
-    await sheet(tester, platform: AppPlatform.windowsDesktop);
-    await tap(tester, 'Preguntas');
-    await tap(tester, 'Ocultar completados');
-    for (final (name, view) in [
-      ('Asignador de carga', LoadAssignmentPage),
-      ('Supervisión', PrintingSupervision),
-      ('Asignador de carga', LoadAssignmentPage),
-      ('Planilla', PrintingRow),
-    ]) {
-      await tap(tester, name);
-      expect(find.byType(view), findsOneWidget);
-      for (final tab in ['Planilla', 'Asignador de carga', 'Supervisión']) {
-        expect(find.text(tab), findsOneWidget);
-      }
-    }
-    expect(find.text('Preguntas:'), findsOneWidget);
-    expect(find.byIcon(Icons.check_box), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    final c = PrintingController(
+      f.service,
+      (_) {},
+      platform: AppPlatform.windowsDesktop,
+    )..connection(true);
+    addTearDown(c.dispose);
+    await tester.pump();
+    c.filter(category: 'PREGUNTAS', hideCompleted: true);
+    c.show(PrintView.distribution);
+    await tester.pump();
+    expect((c.view, c.hideCompleted), (PrintView.distribution, false));
+    c.filter(category: 'COPIA');
+    c.show(PrintView.supervision);
+    await tester.pump();
+    expect(
+      (c.view, c.category, c.hideCompleted),
+      (PrintView.supervision, 'PREGUNTAS', true),
+    );
   });
 
   testWidgets('tablet 2x: teclado abre Supervisión y vuelve a Planilla', (
@@ -2258,64 +2256,8 @@ void main() {
     expect(find.byType(PrintingPage), findsNothing);
   });
 
-  testWidgets('un rechazo que llega tras cambiar de proyecto se avisa', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1440, 1000));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    f.auth.principalAdministrator = true;
-    final role = Role.fromRecord(
-      RecordModel({'id': 'r', 'nombre_rol': 'ADMINISTRADOR'}),
-    );
-    f.auth.access.reader = () async => AccessSnapshot(
-      user: User.fromRecord(RecordModel({'id': 'self', 'rol': 'r'})),
-      principalRole: role,
-      role: role,
-      permissionCodes: {'PANTALLA_PROYECTOS', 'PANTALLA_IMPRESION'},
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: appTheme,
-        home: accessPage(
-          service: f.auth,
-          platform: AppPlatform.windowsDesktop,
-          onLogout: () {},
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('p')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Navegación').hitTestable());
-    await tester.pumpAndSettle();
-    await tap(tester, 'Impresión');
-    f.status = 409;
-    f.releasePost = Completer<void>();
-    await tap(tester, 'Más acciones');
-    await tap(tester, 'Seleccionar impresora');
-    await tester.enterText(find.byType(TextFormField), '3');
-    await tap(tester, 'Confirmar');
-    expect(f.posts, hasLength(1));
-    await tester.tap(find.byKey(const Key('active-project')));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byWidgetPredicate((w) => w is CheckedPopupMenuItem && !w.checked),
-    );
-    await tester.pumpAndSettle();
-    expect(f.projects.last, 'q');
-    f.releasePost!.complete();
-    await tester.pumpAndSettle();
-    final notice = lastNotice(tester)!;
-    expect(notice.problem, isTrue);
-    expect(notice.text, contains('No se aplicó la acción.'));
-    expect(notice.text, startsWith('Synthetic · '));
-    expect(await f.service.pending(), isEmpty);
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('el selector pregunta antes de perder cambios de Proyectos', (
-    tester,
-  ) async {
+  /// Acceso de administrador, donde está el selector de proyecto.
+  Future<void> adminAccess(WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(1440, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     f.auth.principalAdministrator = true;
@@ -2337,78 +2279,80 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  Future<void> openArea(WidgetTester tester, String area) async {
+    await tester.tap(find.byTooltip('Navegación').hitTestable());
+    await tester.pumpAndSettle();
+    await tap(tester, area);
+  }
+
+  Future<void> pickProject(WidgetTester tester, String project) async {
+    await tester.tap(find.byKey(const Key('active-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<Project>, project),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('un rechazo que llega tras cambiar de proyecto se avisa', (
+    tester,
+  ) async {
+    await adminAccess(tester);
+    await openArea(tester, 'Impresión');
+    await pickProject(tester, 'Synthetic');
+    f.status = 409;
+    f.releasePost = Completer<void>();
+    await tap(tester, 'Más acciones');
+    await tap(tester, 'Seleccionar impresora');
+    await tester.enterText(find.byType(TextFormField), '3');
+    await tap(tester, 'Confirmar');
+    expect(f.posts, hasLength(1));
+    await pickProject(tester, 'Other');
+    expect(f.projects.last, 'q');
+    f.releasePost!.complete();
+    await tester.pumpAndSettle();
+    final notice = lastNotice(tester)!;
+    expect(notice.problem, isTrue);
+    // Nombra el proyecto que ya no está en pantalla.
+    expect(notice.text, startsWith('Synthetic · '));
+    expect(notice.text, contains('No se aplicó la acción.'));
+    expect(await f.service.pending(), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('el selector pregunta antes de perder cambios de Proyectos', (
+    tester,
+  ) async {
+    await adminAccess(tester);
     final question = find.byType(AlertDialog);
-    Finder field(String text) => find.widgetWithText(TextFormField, text);
-    Future<void> open(String area) async {
-      await tester.tap(find.byTooltip('Navegación').hitTestable());
-      await tester.pumpAndSettle();
-      await tap(tester, area);
-    }
-
-    /// Escribe en Proyectos y sale hacia Impresión, donde está el selector.
-    Future<void> type(String label, String value) async {
-      await open('Proyectos');
-      await tester.enterText(field(label), value);
-      await open('Impresión');
-    }
-
-    Future<void> pick(String project) async {
-      await tester.tap(find.byKey(const Key('active-project')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(CheckedPopupMenuItem<Project>, project),
-      );
-      await tester.pumpAndSettle();
-    }
-
     void expectActive(String project) => expect(
       find.descendant(
         of: find.byKey(const Key('active-project')),
-        matching: find.textContaining(project),
+        matching: find.text(project),
       ),
       findsOneWidget,
     );
 
-    // Sin tocar, o solo con espacios alrededor: sin pregunta.
-    await open('Impresión');
-    await pick('Synthetic');
-    expect(question, findsNothing);
-    await type('Nombre del proyecto', ' Synthetic ');
-    await pick('Other');
+    await openArea(tester, 'Impresión');
+    await pickProject(tester, 'Synthetic');
+    await pickProject(tester, 'Other');
     expect(question, findsNothing);
     expectActive('Other');
-    // Cancelar conserva el proyecto y las ediciones.
-    await type('Nombre del proyecto', 'Borrador');
-    await pick('Synthetic');
+    await openArea(tester, 'Proyectos');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Other'), 'Borrador');
+    await openArea(tester, 'Impresión');
+    await pickProject(tester, 'Synthetic');
     expect(question, findsOneWidget);
-    await tester.tap(find.text('Seguir editando'));
-    await tester.pumpAndSettle();
+    await tap(tester, 'Seguir editando');
     expectActive('Other');
-    await open('Proyectos');
-    expect(field('Borrador'), findsOneWidget);
-    // Aceptar lo cambia.
-    await open('Impresión');
-    await pick('Synthetic');
-    await tester.tap(find.widgetWithText(FilledButton, 'Cambiar sin guardar'));
-    await tester.pumpAndSettle();
+    await openArea(tester, 'Proyectos');
+    expect(find.widgetWithText(TextFormField, 'Borrador'), findsOneWidget);
+    await openArea(tester, 'Impresión');
+    await pickProject(tester, 'Synthetic');
+    await tap(tester, 'Cambiar sin guardar');
     expectActive('Synthetic');
-    // Una cantidad también cuenta. En la propia lista se sigue cambiando sin
-    // preguntar.
-    await type('Cantidad de laptops', '9');
-    await pick('Other');
-    expect(question, findsOneWidget);
-    await tester.tap(find.text('Seguir editando'));
-    await tester.pumpAndSettle();
-    await open('Proyectos');
-    await tester.tap(find.byKey(const ValueKey('q')));
-    await tester.pumpAndSettle();
-    expect(question, findsNothing);
-    expect(field('Other'), findsOneWidget);
-    // Un proyecto nuevo a medio escribir también se pierde.
-    await tap(tester, 'Nuevo proyecto');
-    await type('Nombre del proyecto', 'Nuevo');
-    await pick('Other');
-    expect(question, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

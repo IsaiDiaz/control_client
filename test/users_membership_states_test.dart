@@ -81,20 +81,22 @@ void main() {
     expect(c.disponible, isFalse);
     c.selectMembership('p');
     expect(c.disponible, isFalse);
+    disposeController(c);
+  });
 
-    // Salir de la cuenta mientras un guardado está en camino descarta el
-    // borrador: después, el registro guardado no debe verse como un cambio sin
-    // guardar.
-    c.setMembershipState(disponible: true);
+  test('a save finishing after leaving the account leaves no draft', () async {
+    final c = editor([]);
+    c.setMembershipState(disponible: false);
     c.setOverride('extra', PermissionOverride.allow);
     final saving = c.saveMembership();
     c.discardAccountDraft();
-    expect(c.disponible, isFalse);
+    expect(c.disponible, isTrue);
     expect(c.grants, isEmpty);
     await saving;
-    expect(c.membership!.available, isTrue);
+    expect(c.membership!.available, isFalse);
     expect(c.membership!.grants, {'extra'});
-    expect(c.disponible, isTrue);
+    // El borrador sigue al registro guardado: si no, parecería sin guardar.
+    expect(c.disponible, isFalse);
     expect(c.grants, {'extra'});
     disposeController(c);
   });
