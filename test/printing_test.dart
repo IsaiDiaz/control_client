@@ -2340,6 +2340,8 @@ void main() {
     await pickProject(tester, 'Other');
     expect(question, findsNothing);
     expectActive('Other');
+    expect(find.widgetWithText(AppBar, 'Other'), findsOneWidget);
+    expect(find.text('Other'), findsOneWidget);
     await openArea(tester, 'Proyectos');
     await tester.enterText(find.widgetWithText(TextFormField, 'Other'), 'Borrador');
     await openArea(tester, 'Impresión');

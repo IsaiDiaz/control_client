@@ -889,9 +889,7 @@ class UsersController extends Notifier<UsersState> {
       if (_alive) saving = false;
     }
     if (_alive) {
-      await load(
-        knownAssignments: latestAssignments,
-      ).timeout(requestTimeout, onTimeout: () {});
+      await load(knownAssignments: latestAssignments);
     }
     return _alive && completed;
   }
@@ -1252,7 +1250,7 @@ class UsersController extends Notifier<UsersState> {
           page
         else if (request.search.trim().isNotEmpty)
           service.matchingIds(request.search),
-      ]);
+      ]).timeout(requestTimeout);
       if (!_alive || generation != _listGeneration) return;
       final fresh = state.copyWith(
         census: results[0] as List<User>,
@@ -1303,9 +1301,13 @@ class UsersController extends Notifier<UsersState> {
           state.copyWith(
             users: [],
             total: null,
-            listError: failure is ValidationError
-                ? 'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.'
-                : 'No se pudo cargar la lista de usuarios.',
+            listError: switch (failure) {
+              TimeoutException() =>
+                'La lista tardó demasiado en responder. Pulsa Recargar.',
+              ValidationError() =>
+                'No se pudo realizar la búsqueda. Revisa el texto de búsqueda.',
+              _ => 'No se pudo cargar la lista de usuarios.',
+            },
           ),
         );
       }
@@ -1379,16 +1381,12 @@ class UsersController extends Notifier<UsersState> {
     selectMembership(membership?.projectId ?? '');
   }
 
-  /// Al abrir la cuenta se ve un proyecto suyo: el del filtro o el primero.
+  /// Solo sin filtro se elige el primer proyecto de la cuenta.
   /// Un borrador conservado se deja como estaba.
   void showMembership() {
-    if (!_alive || membership != null) return;
-    final shown =
-        memberships
-            .where((m) => m.projectId == _view.statusProject)
-            .firstOrNull ??
-        memberships.firstOrNull;
-    if (shown != null) selectMembership(shown.projectId);
+    if (!_alive || _view.membershipEdited) return;
+    final project = _view.statusProject ?? memberships.firstOrNull?.projectId;
+    selectMembership(project ?? '');
   }
 
   void selectMembership(String projectId) {

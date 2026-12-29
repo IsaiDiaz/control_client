@@ -11,21 +11,14 @@ import '../application/active_project.dart';
 /// es la forma de cambiarlo: la misma selección que la lista de Proyectos, con
 /// el mismo bloqueo.
 class ProjectSelector extends ConsumerWidget {
-  const ProjectSelector({
-    super.key,
-    required this.session,
-    required this.blocked,
-  });
+  const ProjectSelector({super.key, required this.session});
   final SessionKey session;
-  final bool blocked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final admin = ref.watch(adminProvider(session));
     final project = ref.watch(activeProjectProvider(session));
-    final theme = Theme.of(context);
-    final enabled =
-        !blocked && !admin.selectionLocked && admin.projects.isNotEmpty;
+    final enabled = !admin.selectionLocked && admin.projects.isNotEmpty;
     return PopupMenuButton<Project>(
       key: const Key('active-project'),
       enabled: enabled,
@@ -36,7 +29,7 @@ class ProjectSelector extends ConsumerWidget {
           ? 'No hay proyectos cargados. Revisa Proyectos.'
           : project == null
           ? 'Elegir proyecto'
-          : 'Cambiar proyecto',
+          : 'Cambiar proyecto: ${project.name}',
       position: PopupMenuPosition.under,
       borderRadius: BorderRadius.circular(8),
       constraints: const BoxConstraints(minWidth: 112, maxWidth: 480),
@@ -77,14 +70,13 @@ class ProjectSelector extends ConsumerWidget {
             Flexible(
               child: Text(
                 project?.name ?? 'Elige un proyecto',
-                maxLines: 2,
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleLarge,
               ),
             ),
             Icon(
               Icons.arrow_drop_down,
-              color: enabled ? theme.colorScheme.primary : theme.disabledColor,
+              color: enabled ? Colors.white : Colors.white70,
             ),
           ],
         ),

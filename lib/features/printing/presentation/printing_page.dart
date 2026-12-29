@@ -23,13 +23,9 @@ class PrintingPage extends ConsumerStatefulWidget {
     required this.service,
     required this.active,
     this.session,
-    this.projectSelector,
   });
   final PrintingService service;
 
-  /// Ocupa el lugar del nombre del proyecto para quien puede cambiar de
-  /// proyecto.
-  final Widget? projectSelector;
   final SessionKey? session;
   final bool active;
   @override
@@ -115,8 +111,6 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
                   label: const Text('Volver a Planilla'),
                 ),
               ),
-            if (widget.projectSelector case final selector?)
-              Align(alignment: Alignment.centerLeft, child: selector),
             _Refresh(c),
             if (c.synchronizing)
               Semantics(
@@ -164,7 +158,7 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
             c.distributing,
             c.grantRevision,
           )),
-          child: _Sheet(c, board, widget.projectSelector),
+          child: _Sheet(c, board, showProject: widget.session == null),
         ),
       );
     },
@@ -337,10 +331,10 @@ class _Filters extends StatelessWidget {
 }
 
 class _Sheet extends StatefulWidget {
-  const _Sheet(this.c, this.board, this.projectSelector);
+  const _Sheet(this.c, this.board, {required this.showProject});
   final PrintingController c;
   final PrintBoard board;
-  final Widget? projectSelector;
+  final bool showProject;
 
   @override
   State<_Sheet> createState() => _SheetState();
@@ -399,11 +393,11 @@ class _SheetState extends State<_Sheet> {
                     spacing: 24,
                     runSpacing: 16,
                     children: [
-                      widget.projectSelector ??
-                          Text(
-                            board.project,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
+                      if (widget.showProject)
+                        Text(
+                          board.project,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
                       _Filters(c, compact),
                     ],
                   ),

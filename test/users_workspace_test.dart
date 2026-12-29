@@ -308,6 +308,7 @@ Future<void> _mount(
   Size size,
   List<http.Request> requests, {
   double scale = 1,
+  Future<void> Function()? beforeUsers,
   Future<http.Response> Function(String)? occupancy,
   bool disableAnimations = true,
   bool allowMembershipPatch = false,
@@ -340,6 +341,7 @@ Future<void> _mount(
         platform: platform,
         service: _service(
           requests,
+          beforeUsers: beforeUsers,
           occupancy: occupancy,
           allowMembershipPatch: allowMembershipPatch,
           allowUserPatch: allowUserPatch,
@@ -397,6 +399,98 @@ final _implementationText = RegExp(
 Finder _row(int index) => find.byKey(ValueKey('user-row-user$index'));
 
 void main() {
+  testWidgets('reopening a clean account patches only the filtered project', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      requests,
+      users: [_user(0)],
+      allowMembershipPatch: true,
+      assignments: [
+        for (final id in ['project', 'other-project'])
+          {'id': 'm-$id', 'usuario': 'user0', 'proyecto': id, 'disponible': true},
+      ],
+    );
+    Future<void> open(String name, String id) async {
+      await tester.tap(find.byKey(const Key('directory-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+      await _select(tester);
+      await _section(tester, 'projects');
+      expect(tester.state<FormFieldState<String>>(_projectPicker).value, id);
+    }
+
+    await open('Proyecto Norte', 'project');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await open('Proyecto Sur', 'other-project');
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+    // Una reverificación de acceso cierra la ficha sin descartar el borrador.
+    Navigator.popUntil(tester.element(_projectPicker), (route) => route.isFirst);
+    await tester.pumpAndSettle();
+    await open('Proyecto Norte', 'other-project');
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isFalse,
+    );
+    await tester.tap(find.byKey(const Key('save-membership')));
+    await tester.pumpAndSettle();
+    expect(
+      requests.where((r) => r.method == 'PATCH').single.url.pathSegments.last,
+      'm-other-project',
+    );
+  });
+
+  testWidgets('a stalled refresh allows reload without another POST', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final stalled = Completer<void>();
+    var hold = false;
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      requests,
+      users: [_user(0)],
+      assignments: [],
+      allowAssignmentCreate: true,
+      beforeUsers: () async {
+        if (hold) await stalled.future;
+      },
+    );
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byKey(const Key('directory-project')));
+    await tap(find.text('Proyecto Sur').last);
+    await tap(find.widgetWithText(OutlinedButton, 'Agregar personas'));
+    await tap(find.byKey(const ValueKey('eligible-user0')));
+    await tap(find.text('Confirmar (1)'));
+    hold = true;
+    await tester.tap(find.text('Confirmar'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Pulsa Recargar'), findsOneWidget);
+    hold = false;
+    await tap(find.byTooltip('Recargar'));
+    expect(find.text('USER01'), findsOneWidget);
+    expect(find.textContaining('Pulsa Recargar'), findsNothing);
+    await tap(find.byKey(const Key('directory-project')));
+    await tap(find.text('Proyecto Norte').last);
+    stalled.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('USER01'), findsNothing);
+    expect(requests.where((r) => r.method == 'POST'), hasLength(1));
+  });
+
   testWidgets('uncertain project assignment survives picker but not session', (
     tester,
   ) async {
@@ -2194,6 +2288,7 @@ void main() {
       tester,
       const Size(1280, 800),
       <http.Request>[],
+      users: [{..._user(0), 'id': 'own-admin', 'rol': 'admin'}],
       platform: AppPlatform.androidMobile,
     );
     final import = find.widgetWithText(OutlinedButton, 'Importar Excel');
@@ -2216,6 +2311,39 @@ void main() {
           .message,
       'Guardar Excel no está disponible en Android',
     );
+    await tester.tap(import);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(
+        'NRO · APELLIDO1 · APELLIDO2 · NOMBRE1 · NOMBRE2 · CI · ROL',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('.xlsx · Hasta 1000 filas de datos · 100 MB'),
+      findsOneWidget,
+    );
+    const channel = MethodChannel('control/users_template');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (calls.length == 2) throw PlatformException(code: 'write');
+      return calls.length == 3;
+    });
+    final download = find.text('Descargar plantilla');
+    final error = find.textContaining('No se guardó la plantilla');
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      await tester.tap(download);
+      await tester.pumpAndSettle();
+      expect(calls, hasLength(attempt));
+      expect(error, attempt == 2 ? findsOneWidget : findsNothing);
+    }
+    expect(calls.last.method, 'save');
+    expect(calls.last.arguments['name'], 'Plantilla_Usuarios.xlsx');
+    final template = await rootBundle.load('assets/Plantilla_Usuarios.xlsx');
+    expect(calls.last.arguments['bytes'], Uint8List.sublistView(template));
     await tester.pumpWidget(const SizedBox());
   });
 

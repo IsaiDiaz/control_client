@@ -35,6 +35,7 @@ AccessSnapshot snapshot({
   bool admin = false,
     String roleId = 'r',
     String projectId = 'p',
+    String projectName = 'Proyecto',
     Set<String> denials = const {},
     Set<String> permissionCodes = const {},
     bool projectHasBase = true,
@@ -52,7 +53,7 @@ AccessSnapshot snapshot({
   })),
   project: admin
       ? null
-      : Project.fromRecord(record(projectId, {'nombre_proyecto': 'Proyecto'})),
+      : Project.fromRecord(record(projectId, {'nombre_proyecto': projectName})),
   membership: admin
       ? null
       : Membership.fromRecord(record('m', {
@@ -1209,7 +1210,9 @@ void main() {
       ))
         ..principalAdministrator = false;
       var started = false;
+      const longName = 'Proyecto de evaluación extraordinaria de la región Norte';
       auth.access.reader = () async => snapshot(
+        projectName: longName,
         projectHasBase: started,
         projectIds: ['p'],
         permissionCodes: {'PANTALLA_IMPRESION'},
@@ -1241,6 +1244,17 @@ void main() {
       await tester.tap(find.text('Impresión'));
       await tester.pumpAndSettle();
       expect(waiting, findsOneWidget);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, longName), findsOneWidget);
+      expect(find.byTooltip(longName), findsOneWidget);
+      expect(
+        tester.getRect(find.text(longName)).right,
+        lessThan(tester.getRect(find.text('Impresión')).left),
+      );
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
       expect(find.byTooltip('Mi perfil'), findsOneWidget);
       expect(find.byTooltip('Cerrar sesión'), findsOneWidget);
       expect(find.byTooltip('Navegación'), findsOneWidget);
@@ -1451,6 +1465,7 @@ void main() {
       await tester.tap(find.text('Revisión').last);
       await tester.pumpAndSettle();
       expect(find.text('Revisión'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Proyecto'), findsOneWidget);
       expect(find.byType(AccessPage), findsOneWidget);
       expect(auth.access.callbacks, contains('usuario/self'));
 
@@ -1461,6 +1476,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('PANTALLA_REVISION')), findsNothing);
       expect(find.text('Revisión'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Proyecto'), findsNothing);
       expect(
         tester
             .widget<AbsorbPointer>(

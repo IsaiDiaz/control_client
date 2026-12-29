@@ -224,8 +224,13 @@ class _UsersPageState extends ConsumerState<UsersPage> {
 
   Future<void> _openUser(User user) async {
     if (_accountOpen || controller.busy) return;
-    if (controller.selected?.id != user.id) await _loadUser(user);
-    if (mounted && controller.selected?.id == user.id) await _openAccount();
+    final state = ref.read(usersProvider(widget.session));
+    if (state.selected?.id != user.id || !state.accountEdited) {
+      await _loadUser(user);
+    }
+    if (mounted && _canAct && controller.selected?.id == user.id) {
+      await _openAccount();
+    }
   }
 
   Widget _searchField() => TextField(
@@ -306,15 +311,24 @@ class _UsersPageState extends ConsumerState<UsersPage> {
 
   Future<AppFeedback?> _saveTemplate() async {
     try {
+      final users = ref.read(userServiceProvider(widget.session));
+      final android = ref.read(platformProvider) == AppPlatform.androidMobile;
       final template = await rootBundle.load(importTemplate);
-      final saved =
-          await UsersExportService(
-            ref.read(userServiceProvider(widget.session)),
-          ).save(
-            Uint8List.sublistView(template),
-            suggestedName: importTemplate.split('/').last,
-          );
-      if (saved && mounted) {
+      final bytes = Uint8List.sublistView(template);
+      final name = importTemplate.split('/').last;
+      final bool saved;
+      if (android) {
+        await users.requireAdministrator();
+        if (!mounted || !_canAct) return null;
+        const channel = MethodChannel('control/users_template');
+        saved = await channel.invokeMethod<bool>('save', {
+          'name': name,
+          'bytes': bytes,
+        }) == true;
+      } else {
+        saved = await UsersExportService(users).save(bytes, suggestedName: name);
+      }
+      if (saved && mounted && _canAct) {
         ref.read(noticeProvider.notifier).success('Plantilla guardada.');
       }
       return null;

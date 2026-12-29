@@ -42,12 +42,9 @@ class WorkInProgressPage extends ConsumerWidget {
     final waiting =
         !access.administrator && access.snapshot?.projectHasBase == false;
     final printing = permission == 'PANTALLA_IMPRESION';
-    final project = ref.watch(
-      activeProjectProvider(session).select((p) => p?.id),
-    );
-    final selector = session.admittedAdmin
-        ? ProjectSelector(session: session, blocked: blocked)
-        : null;
+    final active = ref.watch(activeProjectProvider(session));
+    final project = active?.id;
+    final showProject = !blocked && (session.admittedAdmin || active != null);
     return Scaffold(
       appBar: AppBar(
         leading: Builder(
@@ -57,7 +54,30 @@ class WorkInProgressPage extends ConsumerWidget {
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
         ),
-        title: Text(title),
+        toolbarHeight: MediaQuery.textScalerOf(context).scale(32).clamp(56, 96),
+        title: Row(
+          children: [
+            if (showProject) ...[
+              Flexible(
+                child: session.admittedAdmin
+                    ? ProjectSelector(session: session)
+                    : Tooltip(
+                        message: active!.name,
+                        child: Text(
+                          active.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+              ),
+              const Text(' · '),
+            ],
+            Flexible(
+              flex: 2,
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
         backgroundColor: Theme.of(context).colorScheme.primary,
         foregroundColor: Colors.white,
         actions: [
@@ -100,7 +120,6 @@ class WorkInProgressPage extends ConsumerWidget {
                       )),
                       session: session,
                       active: !blocked,
-                      projectSelector: selector,
                       service: PrintingService(
                         ref
                             .watch(accessServiceProvider(session))
@@ -110,10 +129,7 @@ class WorkInProgressPage extends ConsumerWidget {
                       ),
                     )
                   : printing
-                  ? Center(
-                      child:
-                          selector ?? const Text('No hay un proyecto activo.'),
-                    )
+                  ? const Center(child: Text('No hay un proyecto activo.'))
                   : const ComingSoon(),
             ),
     );

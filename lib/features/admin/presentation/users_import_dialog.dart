@@ -23,8 +23,7 @@ class UsersImportDialog extends StatefulWidget {
 
   final bool Function() canAct;
 
-  /// En Android el recuadro se toca, no recibe archivos arrastrados, y no se
-  /// pueden guardar archivos.
+  /// En Android el recuadro se toca, no recibe archivos arrastrados.
   final bool android;
 
   /// Guarda la plantilla y devuelve el problema, si lo hubo.
@@ -140,14 +139,20 @@ class _UsersImportDialogState extends State<UsersImportDialog> {
           mainAxisSize: MainAxisSize.min,
           spacing: 16,
           children: [
+            const Text(
+              'Columnas en orden: NRO · APELLIDO1 · APELLIDO2 · NOMBRE1 · '
+              'NOMBRE2 · CI · ROL',
+            ),
+            const Text(
+              'Archivo .xlsx · Hasta $maxImportRows filas de datos · '
+              '${maxImportBytes >> 20} MB como máximo',
+            ),
             Align(
               alignment: Alignment.centerLeft,
               child: Tooltip(
-                message: widget.android
-                    ? 'Guardar Excel no está disponible en Android'
-                    : 'Guardar un Excel vacío para completar',
+                message: 'Guardar un Excel vacío para completar',
                 child: OutlinedButton.icon(
-                  onPressed: _busy || widget.android
+                  onPressed: _busy
                       ? null
                       : () => _run(widget.saveTemplate),
                   icon: const Icon(Icons.file_download_outlined),
