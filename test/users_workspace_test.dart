@@ -2770,6 +2770,60 @@ void main() {
     expect(find.text('Asignar a este proyecto'), findsOneWidget);
   });
 
+  testWidgets('a role chosen for an unassigned project is not an unsaved change', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    await _mount(
+      tester,
+      const Size(1440, 900),
+      requests,
+      users: [
+        {..._user(0), 'rol': 'supervisor'},
+      ],
+      assignments: [],
+      allowAssignmentCreate: true,
+    );
+    final role = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Rol en este proyecto',
+    );
+    Future<void> choose(Finder field, String option) async {
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+
+    await _select(tester);
+    await _section(tester, 'projects');
+    await choose(_projectPicker, 'Proyecto Sur');
+    await choose(role, 'SUPERVISOR');
+    // Una nueva verificación de acceso cierra la página sin preguntar.
+    Navigator.popUntil(
+      tester.element(find.byKey(const Key('user-account-page'))),
+      (route) => route.isFirst,
+    );
+    await tester.pumpAndSettle();
+    await _select(tester);
+    expect(find.byTooltip('Cambios sin guardar'), findsNothing);
+
+    // El rol que quedó no pasa a otro proyecto; el elegido después sí se envía.
+    await _section(tester, 'projects');
+    await choose(_projectPicker, 'Proyecto Norte');
+    expect(tester.state<FormFieldState<String>>(role).value, '');
+    await choose(role, 'SUPERVISOR');
+    await tester.tap(find.text('Asignar a este proyecto'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirmar'));
+    await tester.pumpAndSettle();
+    final body = jsonDecode(
+      requests.singleWhere((r) => r.method == 'POST').body,
+    );
+    expect(body['proyecto'], 'project');
+    expect(body['rol'], 'supervisor');
+  });
+
   testWidgets('a new main role is saved only after confirming it', (
     tester,
   ) async {

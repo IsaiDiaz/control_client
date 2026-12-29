@@ -505,13 +505,14 @@ class UsersState {
     return draft.entries.any((e) => fieldEdited(e.value, saved[e.key]));
   }
 
-  /// Hay rol, permisos o pausa del proyecto editados y sin guardar.
+  /// Hay rol, permisos o pausa del proyecto editados y sin guardar. El rol
+  /// elegido para asignar un proyecto aún no es un cambio de la cuenta.
   bool get membershipEdited =>
-      role != (membership?.roleId ?? '') ||
       membership != null &&
-          (!setEquals(grants, membership!.grants) ||
-              !setEquals(denials, membership!.denials) ||
-              disponible != membership!.available);
+      (role != membership!.roleId ||
+          !setEquals(grants, membership!.grants) ||
+          !setEquals(denials, membership!.denials) ||
+          disponible != membership!.available);
 
   bool get accountEdited => identityEdited || membershipEdited;
 }
@@ -1381,7 +1382,7 @@ class UsersController extends Notifier<UsersState> {
   /// Al abrir la cuenta se ve un proyecto suyo: el del filtro o el primero.
   /// Un borrador conservado se deja como estaba.
   void showMembership() {
-    if (!_alive || membership != null || state.membershipEdited) return;
+    if (!_alive || membership != null) return;
     final shown =
         memberships
             .where((m) => m.projectId == _view.statusProject)
