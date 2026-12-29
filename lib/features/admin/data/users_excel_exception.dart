@@ -5,16 +5,15 @@ class UsersExcelException implements Exception {
   const UsersExcelException(
     this.statusCode,
     this.message, {
-    this.code,
-    this.params = const {},
+    this.reason = const {},
   });
 
   final int statusCode;
   final String message;
 
-  /// Motivo por el que el servidor rechazó el archivo; nulo si no lo indica.
-  final String? code;
-  final Map<Object?, Object?> params;
+  /// Motivo por el que el servidor rechazó el archivo (`code` y `params`);
+  /// vacío si no lo indica.
+  final Map<Object?, Object?> reason;
 
   @override
   String toString() => 'UsersExcelException($statusCode)';

@@ -57,10 +57,6 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
       usersProvider(widget.session);
   UsersController get controller => ref.read(_users.notifier);
 
-  /// Falso mientras se cierra: un pop quitaría entonces la página de abajo.
-  bool get _isCurrent =>
-      mounted && (ModalRoute.of(context)?.isCurrent ?? false);
-
   @override
   void dispose() {
     _permissionsScroll.dispose();
@@ -100,20 +96,14 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
 
   Future<void> _confirmLeave() async {
     final sections = _unsaved(ref.read(_users)).join(', ');
-    final leave = await showConfirmationDialog(
-      context: context,
-      title: 'Salir sin guardar',
-      content: 'Hay cambios sin guardar en: $sections. Si sales, se perderán.',
-      cancelLabel: 'Seguir editando',
-      confirmLabel: 'Salir sin guardar',
-      destructive: true,
+    final leave = await confirmDiscard(
+      context,
+      'Hay cambios sin guardar en: $sections. Si sales, se perderán.',
     );
-    if (leave != true || !_isCurrent) return;
+    if (!leave || !mounted) return;
     controller.discardAccountDraft();
-    _close();
+    Navigator.pop(context);
   }
-
-  void _close() => Navigator.pop(context);
 
   @override
   Widget build(BuildContext context) {
@@ -329,42 +319,28 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     final container = ProviderScope.containerOf(context, listen: false);
     final navigator = Navigator.of(context);
     final account = ref.read(accountProvider(widget.session));
-    final username = c.draft['nombre_usuario']?.trim() ?? user.username;
-    final renamed = username.isNotEmpty && username != user.username;
+    final username = changedUsername(user, c.draft);
     final confirmed = c.own
-        ? !renamed ||
+        ? username == null ||
               await confirmUsernameChange(context, username) && widget.canAct()
-        : await _confirmIdentity(user, renamed ? username : null);
+        : await _confirmIdentity(user, username);
     if (!confirmed) return;
     if (!c.own) return c.saveIdentity();
-    final User saved;
-    try {
-      saved = await account.saveIdentity(user, {
-        for (final field in [
-          ...identityFields,
-          'carnet_identidad',
-          'nombre_usuario',
-        ])
-          field: c.draft[field] ?? user.accountValue(field),
-      });
-    } catch (error) {
-      c.reportOwnIdentityFailure(error);
+    final saved = await c.saveOwnIdentity(account);
+    if (saved == null ||
+        container.read(currentSessionProvider) != widget.session) {
       return;
     }
-    if (container.read(currentSessionProvider) != widget.session) return;
-    c.acceptOwnIdentity(saved);
     if (saved.username != user.username) {
       await widget.rememberUsername(saved.username);
-      // El login es la primera ruta: cualquier página encima lo taparía.
-      navigator.popUntil((route) => route.isFirst);
-      widget.onLogout?.call();
+      closePagesAndLogout(navigator, widget.onLogout);
     }
   }
 
   void _changeOwnPassword() => OwnPasswordDialog.open(
     context,
     session: widget.session,
-    onLogout: () => widget.onLogout?.call(),
+    onLogout: widget.onLogout,
   );
 
   Future<void> _savePassword(User user, {required bool reset}) async {
@@ -407,14 +383,7 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
                 initialValue: c.draft[f],
                 enabled: c.editable && !c.busy,
                 decoration: InputDecoration(
-                  labelText: const {
-                    'primer_nombre': 'Primer nombre',
-                    'segundo_nombre': 'Segundo nombre',
-                    'primer_apellido': 'Primer apellido',
-                    'segundo_apellido': 'Segundo apellido',
-                    'carnet_identidad': 'CI',
-                    'nombre_usuario': 'Nombre de usuario',
-                  }[f],
+                  labelText: accountFieldLabels[f],
                   errorText: c.fieldErrors[f],
                 ),
                 onChanged: (v) => c.editIdentity(f, v),
@@ -889,12 +858,7 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
               horizontalMargin: 12,
               columnSpacing: 16,
               dataRowMinHeight: 56,
-              dataRowMaxHeight:
-                  72 *
-                  (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
-                    1.0,
-                    double.infinity,
-                  ),
+              dataRowMaxHeight: 72 * _scale,
               columns: const [
                 DataColumn(label: SizedBox(width: 190, child: Text('Permiso'))),
                 DataColumn(label: Text('Origen')),

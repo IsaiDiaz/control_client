@@ -291,10 +291,8 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       context: context,
       builder: (_) => UsersImportDialog(
         canAct: () => _canAct,
-        touch: platform == AppPlatform.androidMobile,
-        saveTemplate: platform == AppPlatform.androidMobile
-            ? null
-            : _saveTemplate,
+        android: platform == AppPlatform.androidMobile,
+        saveTemplate: _saveTemplate,
       ),
     );
     if (file == null || !mounted || !_canAct) return;

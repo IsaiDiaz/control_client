@@ -170,18 +170,17 @@ class UsersImportService {
     } catch (_) {
       // Cuerpo no JSON: mensaje genérico.
     }
-    final message = body is Map ? body['message'] : null;
-    final data = body is Map ? body['data'] : null;
-    final file = data is Map ? data['archivo'] : null;
-    final code = file is Map ? file['code'] : null;
-    final params = file is Map ? file['params'] : null;
     return UsersExcelException(
       response.statusCode,
-      message is String && message.trim().isNotEmpty
-          ? message
-          : 'No se pudo importar el archivo (${response.statusCode}).',
-      code: code is String ? code : null,
-      params: params is Map ? params : const {},
+      switch (body) {
+        {'message': final String message} when message.trim().isNotEmpty =>
+          message,
+        _ => 'No se pudo importar el archivo (${response.statusCode}).',
+      },
+      reason: switch (body) {
+        {'data': {'archivo': final Map reason}} => reason,
+        _ => const {},
+      },
     );
   }
 }

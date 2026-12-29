@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../account/application/account_controller.dart';
 import '../data/user_service.dart';
 import '../../../core/app_providers.dart';
 import '../../../core/feedback.dart';
@@ -119,8 +120,7 @@ String fullName(User user) => [
 
 /// Datos de la cuenta que edita su página, tal como están guardados.
 Map<String, String> _identityDraft(User user) => {
-  for (final f in [...identityFields, 'carnet_identidad', 'nombre_usuario'])
-    f: user.accountValue(f),
+  for (final f in accountFieldLabels.keys) f: user.accountValue(f),
   'rol_principal': user.roleId,
 };
 
@@ -502,10 +502,7 @@ class UsersState {
     final user = selected;
     if (user == null) return false;
     final saved = _identityDraft(user);
-    return draft.entries.any(
-      // Los espacios alrededor de un valor nunca se guardan.
-      (e) => e.value != saved[e.key] && e.value.trim() != saved[e.key],
-    );
+    return draft.entries.any((e) => fieldEdited(e.value, saved[e.key]));
   }
 
   /// Hay rol, permisos o pausa del proyecto editados y sin guardar.
@@ -1376,17 +1373,9 @@ class UsersController extends Notifier<UsersState> {
   void discardAccountDraft() {
     final user = selected;
     if (!_alive || user == null) return;
-    _set(
-      state.copyWith(
-        draft: _identityDraft(user),
-        fieldErrors: <String, String>{},
-        role: membership?.roleId ?? '',
-        grants: membership?.grants ?? <String>{},
-        denials: membership?.denials ?? <String>{},
-        disponible: membership?.available,
-        revision: revision + 1,
-      ),
-    );
+    draft = _identityDraft(user);
+    fieldErrors = {};
+    selectMembership(membership?.projectId ?? '');
   }
 
   /// Al abrir la cuenta se ve un proyecto suyo: el del filtro o el primero.
@@ -1459,25 +1448,47 @@ class UsersController extends Notifier<UsersState> {
         principalRole: principalRole ?? (own ? null : values['rol_principal']),
       );
       if (_alive) {
-        selected = saved;
-        users = [
-          for (final u in users)
-            if (u.id == saved.id) saved else u,
-        ];
-        census = [
-          for (final u in census)
-            if (u.id == saved.id) saved else u,
-        ];
-        draft = _identityDraft(saved);
-        revision++;
+        _storeIdentity(saved);
         if (state.order != null) await load();
       }
       return null;
     });
   }
 
-  void acceptOwnIdentity(User saved) {
-    if (!_alive || !own || selected?.id != saved.id) return;
+  /// Guarda los datos propios con [account], que escribe como la propia persona.
+  /// Devuelve lo guardado, aunque la página se haya cerrado antes; nulo si
+  /// falló.
+  Future<User?> saveOwnIdentity(AccountController account) async {
+    final original = selected;
+    if (!_alive || busy || !own || original == null) return null;
+    saving = true;
+    try {
+      final saved = await account.saveIdentity(original, draft);
+      if (_alive && own && selected?.id == saved.id) {
+        _storeIdentity(saved);
+        _report(UsersSurface.account, null);
+        _notify('Cambios guardados.');
+        if (state.order != null) unawaited(load());
+      }
+      return saved;
+    } catch (error) {
+      _report(
+        UsersSurface.account,
+        AppFeedback.failure(
+          error,
+          notApplied: 'No se guardó el cambio.',
+          uncertain:
+              'No se pudo confirmar el cambio. Comprueba el perfil antes de continuar.',
+        ),
+      );
+      return null;
+    } finally {
+      if (_alive) saving = false;
+    }
+  }
+
+  /// Pone la cuenta guardada en la ficha y en las listas; el borrador la sigue.
+  void _storeIdentity(User saved) {
     selected = saved;
     users = [
       for (final u in users)
@@ -1488,23 +1499,8 @@ class UsersController extends Notifier<UsersState> {
         if (u.id == saved.id) saved else u,
     ];
     draft = _identityDraft(saved);
-    _report(UsersSurface.account, null);
     fieldErrors = {};
     revision++;
-    _notify('Cambios guardados.');
-    if (state.order != null) unawaited(load());
-  }
-
-  void reportOwnIdentityFailure(Object failure) {
-    _report(
-      UsersSurface.account,
-      AppFeedback.failure(
-        failure,
-        notApplied: 'No se guardó el cambio.',
-        uncertain:
-            'No se pudo confirmar el cambio. Comprueba el perfil antes de continuar.',
-      ),
-    );
   }
 
   Future<bool> unassignMembership() async {

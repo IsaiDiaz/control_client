@@ -70,26 +70,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
   bool _edited(User? user) =>
       user != null &&
-      draft.entries.any((e) {
-        final saved = user.accountValue(e.key);
-        // Los espacios alrededor de un valor nunca se guardan.
-        return e.value != saved && e.value.trim() != saved;
-      });
+      draft.entries.any((e) => fieldEdited(e.value, user.accountValue(e.key)));
 
-  Future<bool> _confirmDiscard() async =>
-      await showConfirmationDialog(
-            context: context,
-            title: 'Salir sin guardar',
-            content: 'Hay cambios sin guardar. Si sales, se perderán.',
-            cancelLabel: 'Seguir editando',
-            confirmLabel: 'Salir sin guardar',
-            destructive: true,
-          ) ==
-          true &&
-      _isCurrent;
+  Future<bool> _confirmDiscard() =>
+      confirmDiscard(context, 'Hay cambios sin guardar. Si sales, se perderán.');
 
   Future<void> _confirmLeave() async {
-    if (await _confirmDiscard()) _close();
+    if (await _confirmDiscard() && mounted) Navigator.pop(context);
   }
 
   Future<void> _cancel(User user) async {
@@ -100,8 +87,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       editing = false;
     });
   }
-
-  void _close() => Navigator.pop(context);
 
   @override
   Widget build(BuildContext context) {
@@ -202,14 +187,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   List<Widget> _form(User user) => [
     AccountFieldGrid(
       children: [
-        for (final (field, label) in [
-          ('primer_nombre', 'Primer nombre'),
-          ('segundo_nombre', 'Segundo nombre'),
-          ('primer_apellido', 'Primer apellido'),
-          ('segundo_apellido', 'Segundo apellido'),
-          ('carnet_identidad', 'CI'),
-          ('nombre_usuario', 'Nombre de usuario'),
-        ])
+        for (final MapEntry(key: field, value: label)
+            in accountFieldLabels.entries)
           TextFormField(
             initialValue: user.accountValue(field),
             enabled: !saving,
@@ -246,8 +225,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   ];
 
   Future<void> _save(User user) async {
-    final username = draft['nombre_usuario']?.trim() ?? user.username;
-    if (username.isNotEmpty && username != user.username) {
+    final username = changedUsername(user, draft);
+    if (username != null) {
       final confirmed = await confirmUsernameChange(context, username);
       if (!confirmed || !mounted) return;
     }
@@ -262,23 +241,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       feedback = null;
     });
     try {
-      final saved = await account.saveIdentity(user, {
-        for (final field in [
-          ...identityFields,
-          'carnet_identidad',
-          'nombre_usuario',
-        ])
-          field: draft[field] ?? user.accountValue(field),
-      });
+      final saved = await account.saveIdentity(user, draft);
       if (container.read(currentSessionProvider) != widget.session) return;
       if (saved.username != user.username) {
         await widget.rememberUsername(saved.username);
-        // El login es la primera ruta: cualquier página encima lo taparía.
-        navigator.popUntil((route) => route.isFirst);
-        widget.onLogout();
+        closePagesAndLogout(navigator, widget.onLogout);
         return;
       }
-      if (_isCurrent) _close();
+      if (_isCurrent) navigator.pop();
       container.read(noticeProvider.notifier).success('Cambios guardados.');
       container.read(accessProvider(widget.session).notifier).invalidate();
     } catch (e) {

@@ -120,17 +120,20 @@ String importErrorMessage(UsersExcelException error) =>
     };
 
 String _rejectedFileMessage(UsersExcelException error) =>
-    switch ((error.code, error.params)) {
-      (
-        'import_invalid_header',
-        {'column': final String column, 'expected': final String expected},
-      ) =>
+    switch (error.reason) {
+      {
+        'code': 'import_invalid_header',
+        'params': {
+          'column': final String column,
+          'expected': final String expected,
+        },
+      } =>
         'El encabezado no es correcto: la columna $column debe ser «$expected». '
             'Corrígelo o usa la plantilla.',
-      ('import_too_many_rows', _) =>
+      {'code': 'import_too_many_rows'} =>
         'El archivo supera el límite de $maxImportRows filas.',
-      ('import_no_rows', _) => 'El archivo no tiene filas para importar.',
-      ('import_unreadable_file', _) =>
+      {'code': 'import_no_rows'} => 'El archivo no tiene filas para importar.',
+      {'code': 'import_unreadable_file'} =>
         'No se pudo leer el archivo. Comprueba que sea un Excel .xlsx.',
       // Sin código: el servidor rechazó la solicitud antes de leer el libro
       // (clave del intento, subida mal formada o demasiado grande, archivo

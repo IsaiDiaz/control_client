@@ -17,18 +17,18 @@ class UsersImportDialog extends StatefulWidget {
   const UsersImportDialog({
     super.key,
     required this.canAct,
-    required this.touch,
+    required this.android,
     required this.saveTemplate,
   });
 
   final bool Function() canAct;
 
-  /// Pantalla táctil: el recuadro se toca y no recibe archivos arrastrados.
-  final bool touch;
-
-  /// Guarda la plantilla y devuelve el problema, si lo hubo. Nulo donde no se
+  /// En Android el recuadro se toca, no recibe archivos arrastrados, y no se
   /// pueden guardar archivos.
-  final Future<AppFeedback?> Function()? saveTemplate;
+  final bool android;
+
+  /// Guarda la plantilla y devuelve el problema, si lo hubo.
+  final Future<AppFeedback?> Function() saveTemplate;
 
   @override
   State<UsersImportDialog> createState() => _UsersImportDialogState();
@@ -123,7 +123,7 @@ class _UsersImportDialogState extends State<UsersImportDialog> {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final file = _file;
-    final hint = switch ((widget.touch, file == null)) {
+    final hint = switch ((widget.android, file == null)) {
       (true, true) => 'Toca aquí para elegir el archivo',
       (true, false) => 'Toca aquí para elegir otro',
       (false, true) => 'Suelta el archivo aquí o haz clic para elegirlo',
@@ -143,20 +143,20 @@ class _UsersImportDialogState extends State<UsersImportDialog> {
             Align(
               alignment: Alignment.centerLeft,
               child: Tooltip(
-                message: widget.saveTemplate == null
+                message: widget.android
                     ? 'Guardar Excel no está disponible en Android'
                     : 'Guardar un Excel vacío para completar',
                 child: OutlinedButton.icon(
-                  onPressed: _busy || widget.saveTemplate == null
+                  onPressed: _busy || widget.android
                       ? null
-                      : () => _run(widget.saveTemplate!),
+                      : () => _run(widget.saveTemplate),
                   icon: const Icon(Icons.file_download_outlined),
                   label: const Text('Descargar plantilla'),
                 ),
               ),
             ),
             DropTarget(
-              enable: !widget.touch,
+              enable: !widget.android,
               onDragEntered: (_) => setState(() => _dragging = true),
               onDragExited: (_) => setState(() => _dragging = false),
               onDragDone: (details) => _drop(details.files),

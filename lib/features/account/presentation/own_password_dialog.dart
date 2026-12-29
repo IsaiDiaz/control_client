@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/account_fields.dart';
 import '../../../shared/widgets/feedback_band.dart';
 import '../application/account_controller.dart';
+import 'username_change_dialog.dart';
 
 class OwnPasswordDialog extends StatefulWidget {
   const OwnPasswordDialog({
@@ -23,7 +24,7 @@ class OwnPasswordDialog extends StatefulWidget {
   static Future<void> open(
     BuildContext context, {
     required SessionKey session,
-    required VoidCallback onLogout,
+    required VoidCallback? onLogout,
   }) {
     final container = ProviderScope.containerOf(context, listen: false);
     final navigator = Navigator.of(context, rootNavigator: true);
@@ -33,9 +34,7 @@ class OwnPasswordDialog extends StatefulWidget {
         controller: container.read(accountProvider(session)),
         onChanged: () {
           if (container.read(currentSessionProvider) != session) return;
-          // El login es la primera ruta: cualquier página encima lo taparía.
-          navigator.popUntil((route) => route.isFirst);
-          onLogout();
+          closePagesAndLogout(navigator, onLogout);
         },
       ),
     );

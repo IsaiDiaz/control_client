@@ -38,3 +38,18 @@ Future<bool?> showConfirmationDialog({
     ],
   ),
 );
+
+/// Pregunta antes de perder cambios. Falso también si la página se cerró
+/// mientras tanto: un pop quitaría entonces la de abajo.
+Future<bool> confirmDiscard(BuildContext context, String content) async =>
+    await showConfirmationDialog(
+          context: context,
+          title: 'Salir sin guardar',
+          content: content,
+          cancelLabel: 'Seguir editando',
+          confirmLabel: 'Salir sin guardar',
+          destructive: true,
+        ) ==
+        true &&
+    context.mounted &&
+    (ModalRoute.of(context)?.isCurrent ?? false);

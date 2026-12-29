@@ -65,7 +65,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   bool _uploadingUsers = false;
   int _turnRevision = 0;
   String? _afterImport;
-  bool get _projectBusy => _importingBase || _controller.busy || _controller.turnDraft;
+  bool get _projectBusy =>
+      _importingBase ||
+      ref.read(adminProvider(widget.session)).selectionLocked;
   bool get _users => widget.activePermission == 'PANTALLA_USUARIOS';
 
   @override
