@@ -8,7 +8,7 @@ import '../../../shared/widgets/sync_barrier.dart';
 import '../../account/application/account_controller.dart';
 import '../application/access_controller.dart';
 import '../application/navigation_catalog.dart';
-import '../../account/presentation/identity_dialog.dart';
+import '../../account/presentation/profile_page.dart';
 import 'work_in_progress_page.dart';
 import 'session_page.dart';
 import 'access_recovery.dart';
@@ -104,6 +104,10 @@ class _AccessPageState extends ConsumerState<AccessPage> {
   @override
   Widget build(BuildContext context) {
     final access = ref.watch(accessProvider(widget.session));
+    // Las escrituras sobre la cuenta propia solo las leen a demanda páginas que
+    // esta puede cerrar: retenidas aquí, viven tanto como el acceso que
+    // verifican.
+    ref.watch(accountProvider(widget.session));
     final controller = ref.read(accessProvider(widget.session).notifier);
     final platform = ref.watch(platformProvider);
     final snapshot = access.canDisplay(platform, widget.session.admittedAdmin)
@@ -144,28 +148,11 @@ class _AccessPageState extends ConsumerState<AccessPage> {
         : const <NavigationRoute>[];
     void profile() {
       if (!controller.known || controller.snapshot != snapshot) return;
-      showDialog<void>(
-        context: context,
-        builder: (_) {
-          final current = snapshot;
-          final membership = current.membership;
-          return IdentityDialog(
-            controller: ref.read(accountProvider(widget.session)),
-            user: current.user,
-            roleDescription: membership == null || membership.roleId.isEmpty
-                ? '${current.principalRole.name} (principal${membership == null ? '' : ', heredado'})'
-                : '${current.role.name} (del proyecto)',
-            onLogout: widget.onLogout,
-            rememberUsername: widget.rememberUsername,
-            onSaved: (changed) {
-              if (changed) {
-                widget.onLogout();
-              } else {
-                controller.invalidate();
-              }
-            },
-          );
-        },
+      ProfilePage.open(
+        context,
+        session: widget.session,
+        onLogout: widget.onLogout,
+        rememberUsername: widget.rememberUsername,
       );
     }
 

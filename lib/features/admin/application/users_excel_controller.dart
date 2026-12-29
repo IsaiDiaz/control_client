@@ -107,7 +107,7 @@ bool isImportRetryable(UsersExcelException error) {
 String importErrorMessage(UsersExcelException error) =>
     switch (error.statusCode) {
       0 => 'No se pudo confirmar la importación. Comprueba la conexión y revisa la lista de usuarios.',
-      400 => 'El archivo no es válido o supera 1000 filas.',
+      400 => _rejectedFileMessage(error),
       401 => 'La sesión venció. Vuelve a iniciar sesión.',
       403 => 'No tienes permisos de administrador.',
       409 =>
@@ -117,6 +117,28 @@ String importErrorMessage(UsersExcelException error) =>
       429 => 'Ya hay una importación en curso. Espera a que termine.',
       >= 500 => 'No se pudo confirmar la importación. Si no puedes recuperarla, pide al administrador que revise el resultado.',
       _ => 'No se pudo importar el archivo.',
+    };
+
+String _rejectedFileMessage(UsersExcelException error) =>
+    switch (error.reason) {
+      {
+        'code': 'import_invalid_header',
+        'params': {
+          'column': final String column,
+          'expected': final String expected,
+        },
+      } =>
+        'El encabezado no es correcto: la columna $column debe ser «$expected». '
+            'Corrígelo o usa la plantilla.',
+      {'code': 'import_too_many_rows'} =>
+        'El archivo supera el límite de $maxImportRows filas.',
+      {'code': 'import_no_rows'} => 'El archivo no tiene filas para importar.',
+      {'code': 'import_unreadable_file'} =>
+        'No se pudo leer el archivo. Comprueba que sea un Excel .xlsx.',
+      // Sin código: el servidor rechazó la solicitud antes de leer el libro
+      // (clave del intento, subida mal formada o demasiado grande, archivo
+      // faltante).
+      _ => 'El archivo no es válido.',
     };
 
 String exportErrorMessage(

@@ -76,11 +76,28 @@ void main() {
       'permisos_revocados': [],
       'disponible': false,
     });
-    expect(c.feedback[UsersSurface.account], isNull);
+    expect(c.feedback[UsersSurface.membership], isNull);
     expect(noticeFor(c)?.text, 'Cambios guardados.');
     expect(c.disponible, isFalse);
     c.selectMembership('p');
     expect(c.disponible, isFalse);
+    disposeController(c);
+  });
+
+  test('a save finishing after leaving the account leaves no draft', () async {
+    final c = editor([]);
+    c.setMembershipState(disponible: false);
+    c.setOverride('extra', PermissionOverride.allow);
+    final saving = c.saveMembership();
+    c.discardAccountDraft();
+    expect(c.disponible, isTrue);
+    expect(c.grants, isEmpty);
+    await saving;
+    expect(c.membership!.available, isFalse);
+    expect(c.membership!.grants, {'extra'});
+    // El borrador sigue al registro guardado: si no, parecería sin guardar.
+    expect(c.disponible, isFalse);
+    expect(c.grants, {'extra'});
     disposeController(c);
   });
 
@@ -126,7 +143,7 @@ test('unchanged availability is not sent', () async {
       c.setMembershipState(disponible: false);
       await c.saveMembership();
       expect(requests.where((r) => r.method == 'PATCH').length, 1);
-      expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.uncertain);
+      expect(c.feedback[UsersSurface.membership]?.kind, FeedbackKind.uncertain);
       expect(noticeFor(c), isNull);
       expect(c.disponible, isFalse);
       disposeController(c);
@@ -170,7 +187,7 @@ test('unchanged availability is not sent', () async {
     final c = editor(requests, confirmStates: false);
     c.setMembershipState(disponible: false);
     await c.saveMembership();
-    expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.uncertain);
+    expect(c.feedback[UsersSurface.membership]?.kind, FeedbackKind.uncertain);
     expect(noticeFor(c), isNull);
     expect(c.disponible, isFalse);
     expect(c.membership!.available, isTrue);

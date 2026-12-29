@@ -5,6 +5,7 @@ import '../../../core/notices.dart';
 import '../../../core/app_providers.dart';
 import '../../../shared/widgets/feedback_band.dart';
 import '../../../shared/widgets/mosaic_loader.dart';
+import '../../../shared/widgets/section_nav.dart';
 import '../../../shared/widgets/sync_barrier.dart';
 import '../../access/application/access_controller.dart';
 import '../application/printing_controller.dart';
@@ -24,6 +25,7 @@ class PrintingPage extends ConsumerStatefulWidget {
     this.session,
   });
   final PrintingService service;
+
   final SessionKey? session;
   final bool active;
   @override
@@ -34,16 +36,23 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
   late PrintingController c;
 
   void _start() {
-    c = PrintingController(widget.service, (message) {
-      if (mounted && widget.active) {
-        ref.read(noticeProvider.notifier).success(message);
-      }
-    }, platform: ref.read(platformProvider))..addListener(_checkView);
+    // Vive más que esta página: una respuesta tardía puede llegar cuando ya no
+    // está.
+    final notices = ref.read(noticeProvider.notifier);
+    final session = widget.session;
+    c = PrintingController(
+      widget.service,
+      (message) {
+        if (mounted && widget.active) notices.success(message);
+      },
+      platform: ref.read(platformProvider),
+      lateProblem: (message) => notices.problem(message, session: session),
+    )..addListener(_checkView);
     c.connection(widget.active);
   }
 
   void _checkView() {
-    if (c.board?.canSupervise != true) c.supervising = false;
+    if (c.board?.canSupervise == false) c.supervising = false;
   }
 
   @override
@@ -94,7 +103,14 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
           padding: const EdgeInsets.all(16),
           children: [
             if (c.distributing)
-              BackButton(onPressed: () => c.distribution(false)),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: c.busy ? null : () => c.show(PrintView.sheet),
+                  icon: const Icon(Icons.arrow_back),
+                  label: const Text('Volver a Planilla'),
+                ),
+              ),
             _Refresh(c),
             if (c.synchronizing)
               Semantics(
@@ -142,7 +158,7 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
             c.distributing,
             c.grantRevision,
           )),
-          child: _Sheet(c, board),
+          child: _Sheet(c, board, showProject: widget.session == null),
         ),
       );
     },
@@ -245,83 +261,29 @@ class _Navigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final blue = theme.colorScheme.primary;
-    final destination = OutlinedButton.styleFrom(foregroundColor: blue)
-        .copyWith(
-          side: WidgetStateBorderSide.resolveWith(
-            (states) => states.contains(WidgetState.disabled)
-                ? null
-                : BorderSide(color: blue),
-          ),
+    SectionNavItem<PrintView> item(PrintView view, String title) =>
+        SectionNavItem(
+          view,
+          title,
+          // Entrar o salir del asignador carga otro tablero.
+          enabled:
+              !c.busy || (view == PrintView.distribution) == c.distributing,
         );
-    Widget current(String title) => Semantics(
-      container: true,
-      header: true,
-      liveRegion: true,
-      child: Text(title, style: theme.textTheme.titleMedium),
-    );
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 12,
-      runSpacing: 16,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(board.project, style: theme.textTheme.titleLarge),
-            ),
-            const SizedBox(width: 12),
-            SizedBox(
-              height: 28,
-              child: VerticalDivider(
-                width: 1,
-                color: theme.colorScheme.outline,
-              ),
-            ),
-          ],
-        ),
-        if (c.distributing || c.supervising) ...[
-          TextButton.icon(
-            style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
-            onPressed: c.distributing
-                ? c.busy
-                      ? null
-                      : () => c.distribution(false)
-                : () => c.showSupervision(false),
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Planilla'),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.chevron_right),
-              Flexible(
-                child: current(
-                  c.distributing ? 'Asignador de carga' : 'Supervisión',
-                ),
-              ),
-            ],
-          ),
-        ] else ...[
-          current('Planilla'),
-          if (c.canDistribute)
-            OutlinedButton.icon(
-              style: destination,
-              onPressed: c.busy ? null : () => c.distribution(true),
-              icon: const Icon(Icons.laptop),
-              label: const Text('Asignador de carga'),
-            ),
-          if (board.canSupervise)
-            OutlinedButton.icon(
-              style: destination,
-              onPressed: () => c.showSupervision(true),
-              icon: const Icon(Icons.grid_view),
-              label: const Text('Supervisión'),
-            ),
-        ],
-      ],
+    final items = [
+      item(PrintView.sheet, 'Planilla'),
+      if (c.canDistribute) item(PrintView.distribution, 'Asignador de carga'),
+      if (board.canSupervise) item(PrintView.supervision, 'Supervisión'),
+    ];
+    // Una sola vista no necesita pestañas.
+    if (items.length == 1) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: SectionNav(
+        direction: Axis.horizontal,
+        selected: c.view,
+        onSelect: c.show,
+        items: items,
+      ),
     );
   }
 }
@@ -369,9 +331,10 @@ class _Filters extends StatelessWidget {
 }
 
 class _Sheet extends StatefulWidget {
-  const _Sheet(this.c, this.board);
+  const _Sheet(this.c, this.board, {required this.showProject});
   final PrintingController c;
   final PrintBoard board;
+  final bool showProject;
 
   @override
   State<_Sheet> createState() => _SheetState();
@@ -429,8 +392,16 @@ class _SheetState extends State<_Sheet> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: 24,
                     runSpacing: 16,
-                    children: [_Navigation(c, board), _Filters(c, compact)],
+                    children: [
+                      if (widget.showProject)
+                        Text(
+                          board.project,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      _Filters(c, compact),
+                    ],
                   ),
+                  _Navigation(c, board),
                   SizedBox(height: compact ? 6 : 10),
                   MaterialSelectors(c),
                   const SizedBox(height: 6),

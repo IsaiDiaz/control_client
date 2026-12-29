@@ -160,7 +160,7 @@ void main() {
       expect(c.denials, {'b'});
       expect(c.draft['primer_nombre'], 'Borrador');
       expect(noticeFor(c)?.text, contains('ya existía'));
-      expect(c.feedback[UsersSurface.account], isNull);
+      expect(c.feedback[UsersSurface.membership], isNull);
       disposeController(c);
     },
   );
@@ -310,9 +310,9 @@ void main() {
     expect(c.draft['primer_nombre'], 'Borrador');
     expect(c.role, '');
     expect(c.membership, isNull);
-    expect(c.feedback[UsersSurface.account]?.kind, FeedbackKind.error);
+    expect(c.feedback[UsersSurface.membership]?.kind, FeedbackKind.error);
     expect(
-      c.feedback[UsersSurface.account]?.text,
+      c.feedback[UsersSurface.membership]?.text,
       startsWith('No se guardó el cambio.'),
     );
     disposeController(c);
@@ -853,7 +853,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const ValueKey('account-other')));
       await tester.tap(find.byKey(const ValueKey('account-other')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('user-account-panel')), findsOneWidget);
+      expect(find.byKey(const Key('user-account-page')), findsOneWidget);
       expect(find.text('CI: 123'), findsNothing);
       expect(
         tester
@@ -872,12 +872,23 @@ void main() {
       final field = find.widgetWithText(TextFormField, 'Primer nombre');
       await tester.ensureVisible(field);
       await tester.enterText(field, 'Borrador');
-      final save = find.text('Guardar identidad');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Nombre de usuario'),
+        'NUEVO',
+      );
+      await tester.pump();
+      final save = find.byKey(const Key('save-identity'));
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pumpAndSettle();
-      expect(find.text('Cambio global'), findsOneWidget);
-      expect(find.text('Confirmar'), findsOneWidget);
+      expect(
+        find.textContaining('tendrá que iniciar sesión como «NUEVO».'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(FilledButton, 'Cambiar nombre de usuario'),
+        findsOneWidget,
+      );
       expect(
         tester
             .widget<TextButton>(find.widgetWithText(TextButton, 'Cancelar'))
@@ -887,9 +898,11 @@ void main() {
       await tester.tap(find.text('Cancelar'));
       await tester.pumpAndSettle();
       expect(find.text('Borrador'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('account-section-projects')));
+      await tester.pumpAndSettle();
       final dropdown = find.widgetWithText(
         DropdownButtonFormField<String>,
-        'Proyecto para asignación y permisos',
+        'Proyecto',
       );
       await tester.ensureVisible(dropdown);
       await tester.tap(dropdown);
@@ -897,7 +910,7 @@ void main() {
       await tester.tap(find.text('Proyecto').last);
       await tester.pumpAndSettle();
       expect(
-        find.text('El usuario no está asignado a este proyecto.'),
+        find.text('Esta persona no está asignada a este proyecto.'),
         findsOneWidget,
       );
       final assign = find.text('Asignar a este proyecto');
@@ -905,7 +918,7 @@ void main() {
       await tester.tap(assign);
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('a Proyecto? La cuenta global no cambia.'),
+        find.textContaining('a Proyecto?'),
         findsOneWidget,
       );
       await tester.tap(find.text('Cancelar'));
@@ -917,6 +930,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(assignments, 1);
       expect(lastNotice(tester)?.text, 'Usuario asignado al proyecto.');
+      await tester.tap(find.byKey(const Key('account-section-data')));
+      await tester.pumpAndSettle();
       expect(find.text('Borrador'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },

@@ -18,6 +18,17 @@ AppError toAppError(Object error) {
   return UnconfirmedError(cause: error);
 }
 
+/// Verdadero cuando [error] es una respuesta del propio servidor: el cuerpo de
+/// su error repite el estado. La solicitud terminó, así que una lectura
+/// posterior muestra si escribió algo. Una respuesta perdida o la página de
+/// error de un proxy no prueban nada.
+bool serverAnswered(AppError error) {
+  final cause = error.cause;
+  return cause is ClientException &&
+      cause.statusCode > 0 &&
+      cause.response['status'] == cause.statusCode;
+}
+
 Map<String, String> _fields(Object? data) => {
   if (data is Map)
     for (final entry in data.entries)

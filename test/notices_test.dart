@@ -1,3 +1,4 @@
+import 'package:control_client/core/app_providers.dart';
 import 'package:control_client/core/notices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -40,6 +41,36 @@ void main() {
       expect(find.text('Cambios guardados.'), findsNothing);
     },
   );
+
+  testWidgets('a late problem stays on screen until the session changes', (
+    tester,
+  ) async {
+    final session = SessionKey(user: 'a', admittedAdmin: true);
+    Widget app(SessionKey? current) => ProviderScope(
+      overrides: [currentSessionProvider.overrideWithValue(current)],
+      child: ToastificationWrapper(
+        child: MaterialApp(
+          builder: (context, child) => NoticeHost(child: child!),
+          home: const Scaffold(),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(session));
+    final notices = ProviderScope.containerOf(
+      tester.element(find.byType(NoticeHost)),
+    ).read(noticeProvider.notifier);
+    notices.problem('Sur: no se aplicó.', session: session);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Sur: no se aplicó.'), findsOneWidget);
+    await tester.pumpWidget(app(null));
+    await tester.pumpAndSettle();
+    expect(find.text('Sur: no se aplicó.'), findsNothing);
+    notices.problem('Tardío.', session: session);
+    await tester.pumpAndSettle();
+    expect(find.text('Tardío.'), findsNothing);
+  });
 
   // The package cuts a title at two lines; the description holds up to six
   // (`maxDescriptionLines`). This text needs about five lines in the test font

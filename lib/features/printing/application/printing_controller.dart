@@ -9,11 +9,14 @@ import '../../../core/feedback.dart';
 import '../data/printing_models.dart';
 import '../data/printing_service.dart';
 
+enum PrintView { sheet, distribution, supervision }
+
 class PrintingController extends ChangeNotifier {
   PrintingController(
     this.service,
     this.success, {
     this.platform = AppPlatform.unsupported,
+    this.lateProblem,
   }) {
     service.access.onDisconnect(_disconnected);
   }
@@ -27,6 +30,10 @@ class PrintingController extends ChangeNotifier {
         AppPlatform.linuxDesktopDev,
       }.contains(platform);
   final ValueChanged<String> success;
+
+  /// Un rechazo que llega después de dispose, cuando ninguna pantalla muestra
+  /// [feedback].
+  final ValueChanged<String>? lateProblem;
   PrintBoard? board;
   AppFeedback? feedback;
   String? feedbackBlock;
@@ -39,6 +46,24 @@ class PrintingController extends ChangeNotifier {
   (String, String)? _grant;
   String? _sheetCategory;
   bool _sheetHidden = false;
+
+  PrintView get view => distributing
+      ? PrintView.distribution
+      : supervising
+      ? PrintView.supervision
+      : PrintView.sheet;
+
+  void show(PrintView next) {
+    final load = next == PrintView.distribution;
+    if (load != distributing) {
+      if (busy) return;
+      distribution(load);
+    }
+    final supervision = next == PrintView.supervision;
+    // showSupervision descarta la fila localizada, así que solo ante un cambio
+    // real.
+    if (supervision != supervising) showSupervision(supervision);
+  }
 
   void distribution(bool open) {
     if (busy || open == distributing || open && !canDistribute) return;
@@ -473,6 +498,8 @@ class PrintingController extends ChangeNotifier {
     final generation = _channelGeneration;
     final batch = distributing;
     final block = rows.first;
+    final origin =
+        '${board!.project} · ${rows.length == 1 ? block.label : '${rows.length} bloques'}';
     feedbackBlock = block.id;
     busy = true;
     feedback = null;
@@ -498,7 +525,9 @@ class PrintingController extends ChangeNotifier {
           generation != _channelGeneration ||
           !_channelReady) {
         await clear();
-        if (!_disposed && online) {
+        if (_disposed) {
+          lateProblem?.call('$origin: no se envió la acción.');
+        } else if (online) {
           feedbackBlock = block.id;
           feedback = const AppFeedback.error(
             'No se envió la acción. Revisa el bloque al recuperar la conexión.',
@@ -551,7 +580,9 @@ class PrintingController extends ChangeNotifier {
         if (error is StaleError || error is ForbiddenError) _queued = true;
       } else {
         pending.addAll(operations);
+        return false;
       }
+      if (_disposed) lateProblem?.call('$origin. ${feedback!.text}');
       return false;
     } finally {
       _done();

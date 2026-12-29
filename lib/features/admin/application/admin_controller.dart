@@ -23,6 +23,7 @@ class AdminState {
     this.feedback,
     this.loading = false,
     this.saving = false,
+    this.turnDraft = false,
     this.formRevision = 0,
   }) : projects = List.unmodifiable(projects);
   final List<Project> projects;
@@ -30,8 +31,27 @@ class AdminState {
   final AppFeedback? feedback;
   final String name, color, printers, laptops;
   final bool loading, saving;
+
+  /// Turnos tiene cambios sin guardar o una solicitud en curso.
+  final bool turnDraft;
   final int formRevision;
   bool get busy => loading || saving;
+
+  /// El proyecto seleccionado no se puede cambiar mientras tenga trabajo
+  /// pendiente.
+  bool get selectionLocked => busy || turnDraft;
+
+  /// El formulario de Proyectos difiere del registro guardado, comparado tal
+  /// como se guardaría. Un registro seleccionado que falta en la lista cuenta
+  /// como editado.
+  bool get projectEdited {
+    final saved = projects.where((p) => p.id == selectedId).firstOrNull;
+    if (saved == null && selectedId != null) return true;
+    return name.trim() != (saved?.name ?? '').trim() ||
+        color != (saved?.color ?? 'AMARILLO') ||
+        int.tryParse(printers.trim()) != (saved?.printers ?? 0) ||
+        int.tryParse(laptops.trim()) != (saved?.laptops ?? 0);
+  }
 
   AdminState copyWith({
     List<Project>? projects,
@@ -43,6 +63,7 @@ class AdminState {
     AppFeedback? feedback,
     bool? loading,
     saving,
+    turnDraft,
     int? formRevision,
     bool clearSelection = false,
     clearFeedback = false,
@@ -56,6 +77,7 @@ class AdminState {
     feedback: clearFeedback ? null : feedback ?? this.feedback,
     loading: loading ?? this.loading,
     saving: saving ?? this.saving,
+    turnDraft: turnDraft ?? this.turnDraft,
     formRevision: formRevision ?? this.formRevision,
   );
 }
@@ -108,6 +130,11 @@ class AdminController extends Notifier<AdminState> {
   set loading(bool value) => state = state.copyWith(loading: value);
   bool get saving => state.saving;
   set saving(bool value) => state = state.copyWith(saving: value);
+  bool get turnDraft => state.turnDraft;
+  set turnDraft(bool value) {
+    if (_alive && value != turnDraft) state = state.copyWith(turnDraft: value);
+  }
+
   int get formRevision => state.formRevision;
   set formRevision(int value) => state = state.copyWith(formRevision: value);
   bool get busy => state.busy;
@@ -135,7 +162,7 @@ class AdminController extends Notifier<AdminState> {
   }
 
   void select(Project? project) {
-    if (busy) return;
+    if (state.selectionLocked) return;
     selectedId = project?.id;
     name = project?.name ?? '';
     color = project?.color ?? 'AMARILLO';

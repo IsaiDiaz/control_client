@@ -11,7 +11,8 @@ import 'package:pocketbase/pocketbase.dart';
 import 'support/provider_harness.dart';
 
 String? picker(UsersController c) => c.feedback[UsersSurface.picker]?.text;
-String? account(UsersController c) => c.feedback[UsersSurface.account]?.text;
+String? project(UsersController c) =>
+    c.feedback[UsersSurface.membership]?.text;
 
 http.Response list(List<Map<String, dynamic>> values) => http.Response(
   jsonEncode({'items': values, 'page': 1, 'perPage': 500}),
@@ -163,11 +164,11 @@ void main() {
     ];
     controller.catalogsReady = true;
     await controller.assignMembership('p');
-    expect(account(controller), contains('no se pudo actualizar'));
+    expect(project(controller), contains('no se pudo actualizar'));
     expect(controller.membership?.id, 'response');
     await controller.assignMembership('p');
     expect(posts, 1);
-    expect(account(controller), isNull);
+    expect(project(controller), isNull);
     expect(noticeFor(controller)?.text, contains('seleccionado'));
     expect(controller.membership?.id, 'canonical');
     expect(controller.memberships.map((m) => m.id), contains('canonical'));
@@ -296,6 +297,67 @@ void main() {
       disposeController(controller);
     },
   );
+
+  for (final failure in ['answered', 'answered, unread', 'never sent']) {
+    test('a failure that wrote nothing can be retried: $failure', () async {
+      var posts = 0, failing = true;
+      final records = <Map<String, dynamic>>[];
+      final client = PocketBase(
+        'http://example.test',
+        httpClientFactory: () => MockClient((request) async {
+          final filter = request.url.queryParameters['filter'] ?? '';
+          if (request.method == 'GET') {
+            if (failing &&
+                (failure == 'never sent' && filter.contains('usuario') ||
+                    failure == 'answered, unread' &&
+                        posts > 0 &&
+                        filter.isEmpty)) {
+              throw http.ClientException('offline');
+            }
+            return list(records);
+          }
+          posts++;
+          if (failing) {
+            return http.Response(
+              '{"status":500,"message":"Something went wrong.","data":{}}',
+              500,
+            );
+          }
+          final created = {
+            'id': 'new',
+            ...jsonDecode(request.body) as Map<String, dynamic>,
+          };
+          records.add(created);
+          return http.Response(jsonEncode(created), 200);
+        }),
+      );
+      final controller = createUsersController(UserService(client));
+      final candidates = [
+        User.fromRecord(RecordModel({'id': 'a', 'nombre_usuario': 'A'})),
+      ];
+      controller.filterProject('p');
+      await Future<void>.delayed(Duration.zero);
+      controller.census = candidates;
+      controller.toggleBulk('a');
+      expect(await controller.assignSelected(), isFalse);
+      expect(posts, failure == 'never sent' ? 0 : 1);
+      expect(
+        picker(controller),
+        contains(
+          failure == 'answered, unread'
+              ? 'Resultado sin verificar'
+              : 'No se pudieron asignar: A',
+        ),
+      );
+      failing = false;
+      controller.census = candidates;
+      expect(controller.bulkSelection, {'a'});
+      expect(await controller.assignSelected(), isTrue);
+      expect(posts, failure == 'never sent' ? 1 : 2);
+      expect(records, hasLength(1));
+      disposeController(controller);
+    });
+  }
 
   test(
     'directory scopes assignment states to the selected project',
@@ -589,8 +651,8 @@ void main() {
     expect(posts, 1);
     expect(controller.bulkSelection, {'a'});
     expect(picker(controller), contains('No se pudo verificar asignación'));
-    // Opening Agregar usuarios again (any project) starts without that band;
-    // the session lock still refuses a blind repeat.
+    // Abrir de nuevo Agregar personas (en cualquier proyecto) empieza sin esa
+    // banda; el bloqueo de la sesión sigue rechazando repetir a ciegas.
     controller.openPicker();
     expect(picker(controller), isNull);
     expect(controller.bulkSelection, isEmpty);
@@ -724,10 +786,10 @@ void main() {
     await controller.assignMembership('p');
     expect(posts, 1);
     expect(
-      account(controller),
+      project(controller),
       contains('La asignación se guardó, pero no se pudo actualizar'),
     );
-    expect(account(controller), isNot(contains('No se pudo asignar')));
+    expect(project(controller), isNot(contains('No se pudo asignar')));
     await controller.assignMembership('p');
     expect(posts, 1);
     disposeController(controller);

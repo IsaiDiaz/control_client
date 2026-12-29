@@ -19,7 +19,7 @@ import 'support/provider_harness.dart';
 
 void main() {
   testWidgets(
-    'own password closes dialog and logs out only after confirmed PATCH',
+    'own password and username close the account page and log out only after confirmed PATCH',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
@@ -30,6 +30,9 @@ void main() {
       final user = {
         'id': 'self',
         'nombre_usuario': 'SELF',
+        'primer_nombre': 'Ana',
+        'primer_apellido': 'Paz',
+        'segundo_apellido': 'Sol',
         'rol': 'admin',
         'carnet_identidad': '12345678',
       };
@@ -39,7 +42,15 @@ void main() {
           final path = request.url.path;
           if (request.method == 'PATCH') {
             writes.add(request);
-            return http.Response(jsonEncode(user), 200);
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                ...user,
+                if (body.containsKey('nombre_usuario'))
+                  'nombre_usuario': body['nombre_usuario'],
+              }),
+              200,
+            );
           }
           if (path.endsWith('/usuario/records/self')) {
             return http.Response(jsonEncode(user), 200);
@@ -96,13 +107,13 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('account-self')));
       await tester.pumpAndSettle();
       final scope = ProviderScope.containerOf(
-        tester.element(find.byType(UsersPage)),
+        tester.element(find.byType(UsersPage, skipOffstage: false)),
       );
       expect(scope.read(usersProvider(session)).selected?.id, 'self');
       expect(scope.read(usersProvider(session)).own, true);
-      await tester.tap(find.text('Credenciales'));
-      await tester.pumpAndSettle();
       expect(find.text('Restablecer al CI'), findsNothing);
+      await tester.tap(find.text('Cambiar mi contraseña'));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'Contraseña actual'),
         'oldPassword123',
@@ -126,11 +137,47 @@ void main() {
       });
       expect(logouts, 1);
       expect(find.text('Cambiar mi contraseña'), findsNothing);
+      // Nada queda encima de la pantalla de login.
+      expect(find.byType(UsersPage), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('account-self')));
+      await tester.pumpAndSettle();
+      final save = find.byKey(const Key('save-identity'));
+      // Mismo nombre de usuario: solo se guarda.
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Primer nombre'),
+        'Eva',
+      );
+      await tester.pump();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(writes, hasLength(2));
+      expect(logouts, 1);
+      // Otro nombre de usuario: la advertencia del perfil, y solo esa.
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Nombre de usuario'),
+        'OTRO',
+      );
+      await tester.pump();
+      for (final answer in ['Cancelar', 'Guardar y cerrar sesión']) {
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('como «OTRO»'), findsOneWidget);
+        expect(writes, hasLength(2));
+        expect(logouts, 1);
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(writes, hasLength(3));
+      expect(logouts, 2);
+      expect(find.byKey(const Key('user-account-page')), findsNothing);
     },
   );
 
   testWidgets(
-    'other account password: failure stays in Credenciales, success closes it',
+    'other account password: failure keeps the fields, success clears them',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
@@ -202,15 +249,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('account-other')));
       await tester.pumpAndSettle();
       final scope = ProviderScope.containerOf(
-        tester.element(find.byType(UsersPage)),
+        tester.element(find.byType(UsersPage, skipOffstage: false)),
       );
-      await tester.tap(find.text('Credenciales'));
+      final save = find.byKey(const Key('save-password'));
+      // Los campos vacíos dicen qué falta.
+      await tester.tap(save);
       await tester.pumpAndSettle();
-      // Empty fields: each one says what is missing, nothing is sent.
-      await tester.tap(find.text('Guardar').last);
-      await tester.pumpAndSettle();
+      expect(find.text('Campo requerido.'), findsWidgets);
       expect(writes, isEmpty);
-      expect(find.text('Campo requerido.'), findsNWidgets(2));
       await tester.enterText(
         find.widgetWithText(TextField, 'Nueva contraseña'),
         'short',
@@ -227,44 +273,43 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
-      await tester.tap(find.text('Guardar').last);
+      await tester.tap(save);
       await tester.pumpAndSettle();
       expect(writes, isEmpty);
       expect(scope.read(usersProvider(session)).feedback, isEmpty);
-      // A server rejection: a band in Credenciales only.
+      // Un rechazo del servidor: una sola banda.
       await tester.enterText(
         find.widgetWithText(TextField, 'Confirmar contraseña'),
         'longEnough123',
       );
-      await tester.tap(find.text('Guardar').last);
+      await tester.tap(save);
       await tester.pumpAndSettle();
       expect(writes, hasLength(1));
       const failure =
           'No se guardó el cambio. Tu acceso no está verificado o no tienes permiso.';
-      // Only the Credenciales surface shows it: one band, inside that dialog.
       expect(
         scope.read(usersProvider(session)).feedback.keys,
         [UsersSurface.credentials],
       );
       expect(find.text(failure), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.ancestor(
-            of: find.widgetWithText(TextField, 'Nueva contraseña'),
-            matching: find.byType(AlertDialog),
-          ),
-          matching: find.text(failure),
-        ),
-        findsOneWidget,
-      );
       deny = false;
-      await tester.tap(find.text('Guardar').last);
+      await tester.tap(save);
       await tester.pumpAndSettle();
       expect(writes, hasLength(2));
-      expect(find.widgetWithText(TextField, 'Nueva contraseña'), findsNothing);
+      expect(find.text('longEnough123'), findsNothing);
+      expect(find.text('Campo requerido.'), findsNothing);
       expect(find.text(failure), findsNothing);
       expect(scope.read(noticeProvider)?.text, 'Contraseña cambiada.');
       expect(scope.read(usersProvider(session)).feedback, isEmpty);
+      // Volver al CI pregunta primero.
+      for (final answer in ['Cancelar', 'Confirmar']) {
+        expect(writes, hasLength(2));
+        await tester.tap(find.text('Restablecer al CI'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+      }
+      expect(writes, hasLength(3));
     },
   );
 

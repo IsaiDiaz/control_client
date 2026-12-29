@@ -502,18 +502,18 @@ void main() {
         expect(await c.unassignMembership(), false);
         expect(requests.where((r) => r.method == 'DELETE'), hasLength(1));
         expect(
-          c.feedback[UsersSurface.account]?.text,
+          c.feedback[UsersSurface.membership]?.text,
           contains('sin verificar'),
         );
         expect(
-          c.feedback[UsersSurface.account]?.kind,
+          c.feedback[UsersSurface.membership]?.kind,
           FeedbackKind.uncertain,
         );
       } else {
         expect(c.membership, isNull);
         expect(c.memberships.single.projectId, 'p2');
         // The panel closes on success: floating notice only, no inline copy.
-        expect(c.feedback[UsersSurface.account], isNull);
+        expect(c.feedback[UsersSurface.membership], isNull);
         expect(noticeFor(c)?.text, contains('desasignado'));
       }
       disposeController(c);

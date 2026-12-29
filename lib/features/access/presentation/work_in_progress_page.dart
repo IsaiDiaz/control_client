@@ -5,11 +5,12 @@ import '../../../core/app_providers.dart';
 import '../../../shared/widgets/coming_soon.dart';
 import '../../../shared/widgets/logout_button.dart';
 import '../application/access_controller.dart';
+import '../application/active_project.dart';
 import '../application/navigation_catalog.dart';
-import '../../admin/application/admin_controller.dart';
 import '../../printing/data/printing_service.dart';
 import '../../printing/presentation/printing_page.dart';
 import 'navigation_menu.dart';
+import 'project_selector.dart';
 
 class WorkInProgressPage extends ConsumerWidget {
   const WorkInProgressPage({
@@ -41,9 +42,9 @@ class WorkInProgressPage extends ConsumerWidget {
     final waiting =
         !access.administrator && access.snapshot?.projectHasBase == false;
     final printing = permission == 'PANTALLA_IMPRESION';
-    final project = printing && session.admittedAdmin
-        ? ref.watch(adminProvider(session).select((s) => s.selectedId))
-        : access.snapshot?.project?.id;
+    final active = ref.watch(activeProjectProvider(session));
+    final project = active?.id;
+    final showProject = !blocked && (session.admittedAdmin || active != null);
     return Scaffold(
       appBar: AppBar(
         leading: Builder(
@@ -53,7 +54,30 @@ class WorkInProgressPage extends ConsumerWidget {
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
         ),
-        title: Text(title),
+        toolbarHeight: MediaQuery.textScalerOf(context).scale(32).clamp(56, 96),
+        title: Row(
+          children: [
+            if (showProject) ...[
+              Flexible(
+                child: session.admittedAdmin
+                    ? ProjectSelector(session: session)
+                    : Tooltip(
+                        message: active!.name,
+                        child: Text(
+                          active.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+              ),
+              const Text(' · '),
+            ],
+            Flexible(
+              flex: 2,
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
         backgroundColor: Theme.of(context).colorScheme.primary,
         foregroundColor: Colors.white,
         actions: [
@@ -105,11 +129,7 @@ class WorkInProgressPage extends ConsumerWidget {
                       ),
                     )
                   : printing
-                  ? const Center(
-                      child: Text(
-                        'Selecciona un proyecto en Proyectos y vuelve a Impresión.',
-                      ),
-                    )
+                  ? const Center(child: Text('No hay un proyecto activo.'))
                   : const ComingSoon(),
             ),
     );

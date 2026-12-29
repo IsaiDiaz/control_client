@@ -45,6 +45,9 @@ class ProjectAssignmentOutcome {
   final List<String> assigned, failed, uncertain;
 }
 
+/// Cuánto se espera una respuesta antes de abandonar una solicitud.
+const requestTimeout = Duration(seconds: 15);
+
 class UserService {
   UserService(this.client, {this.canWrite});
   final PocketBase client;
@@ -138,7 +141,9 @@ class UserService {
                 for (var i = 0; i < ids.length; i++) client.filter('id = {:id$i}', {'id$i': ids[i]}),
               ].join(' || ')})',
             if (query.isNotEmpty)
-              client.filter(query, {'query': search.trim()}),
+              // Agrupado: && se aplica antes que || y limitaría solo el primer
+              // campo.
+              client.filter('($query)', {'query': search.trim()}),
           ].join(' && '),
         );
     return (
@@ -300,7 +305,7 @@ class UserService {
         final data = await client.send<Map<String, dynamic>>(
           '/api/control/proyectos/${Uri.encodeComponent(project)}/ocupacion',
           method: 'GET',
-        ).timeout(const Duration(seconds: 15));
+        ).timeout(requestTimeout);
         _requireAccess();
         final ids = data['ocupados'];
         if (ids is! List ||
@@ -547,17 +552,20 @@ class UserService {
     );
   });
 
+  /// [onSend] se ejecuta justo antes de la escritura: si algo falla sin que se
+  /// haya ejecutado, no se envió nada.
   Future<(Membership, bool)> assignMembership({
     required String userId,
     required String projectId,
     required String role,
+    void Function()? onSend,
   }) => _run('Membership assignment', () async {
     _requireAccess();
     if (userId.isEmpty || projectId.isEmpty) {
       throw const StaleError();
     }
     // shortcut: preflight cannot prevent concurrent duplicates; that requires a server unique index.
-    final existing = (await memberships(userId))
+    final existing = (await memberships(userId).timeout(requestTimeout))
         .where((m) => m.projectId == projectId)
         .toList();
     if (existing.length > 1) throw const StaleError();
@@ -569,6 +577,7 @@ class UserService {
       }
     }
     _requireAccess();
+    onSend?.call();
     final created = await client
         .collection('proyecto_usuario')
         .create(
@@ -580,7 +589,8 @@ class UserService {
             'permisos_revocados': <String>[],
             'disponible': true,
           },
-        );
+        )
+        .timeout(requestTimeout);
     return (Membership.fromRecord(created), true);
   });
 }

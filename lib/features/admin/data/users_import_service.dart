@@ -10,6 +10,12 @@ import 'users_excel_exception.dart';
 /// Tamaño máximo aceptado por el servidor para el archivo de importación.
 const maxImportBytes = 100 << 20;
 
+/// Máximo de filas de datos que acepta el servidor.
+const maxImportRows = 1000;
+
+/// Excel vacío con el encabezado que acepta el servidor.
+const importTemplate = 'assets/Plantilla_Usuarios.xlsx';
+
 class ImportRow {
   const ImportRow({
     required this.row,
@@ -92,10 +98,7 @@ class UsersImportService {
         await client.send(request),
       );
       if (response.statusCode != 200) {
-        throw UsersExcelException(
-          response.statusCode,
-          _serverMessage(response),
-        );
+        throw _rejection(response);
       }
       final result = _parse(response);
       if (kDebugMode) {
@@ -160,14 +163,24 @@ class UsersImportService {
     );
   }
 
-  static String _serverMessage(http.Response response) {
+  static UsersExcelException _rejection(http.Response response) {
+    Object? body;
     try {
-      final body = jsonDecode(utf8.decode(response.bodyBytes));
-      final message = body is Map ? body['message'] : null;
-      if (message is String && message.trim().isNotEmpty) return message;
+      body = jsonDecode(utf8.decode(response.bodyBytes));
     } catch (_) {
       // Cuerpo no JSON: mensaje genérico.
     }
-    return 'No se pudo importar el archivo (${response.statusCode}).';
+    return UsersExcelException(
+      response.statusCode,
+      switch (body) {
+        {'message': final String message} when message.trim().isNotEmpty =>
+          message,
+        _ => 'No se pudo importar el archivo (${response.statusCode}).',
+      },
+      reason: switch (body) {
+        {'data': {'archivo': final Map reason}} => reason,
+        _ => const {},
+      },
+    );
   }
 }

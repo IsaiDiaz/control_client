@@ -45,6 +45,9 @@ void main() {
       expect(filter, contains('nombre_usuario ~'));
       expect(filter, contains('id = "member"'));
       expect(filter, contains(r'x\" || id = \"intruder'));
+      // El proyecto limita toda la búsqueda, no solo su primer campo.
+      expect(filter, startsWith('(id = "member") && (carnet_identidad ~ '));
+      expect(filter, endsWith(')'));
     },
   );
 

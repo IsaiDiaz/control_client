@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/app_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/account_fields.dart';
 import '../../../shared/widgets/feedback_band.dart';
 import '../application/account_controller.dart';
+import 'username_change_dialog.dart';
 
 class OwnPasswordDialog extends StatefulWidget {
   const OwnPasswordDialog({
@@ -13,7 +16,29 @@ class OwnPasswordDialog extends StatefulWidget {
   });
 
   final AccountController controller;
+
+  /// Termina la sesión y cierra este diálogo. También se llama cuando una nueva
+  /// verificación de acceso cerró el diálogo antes de que llegara la respuesta.
   final VoidCallback onChanged;
+
+  static Future<void> open(
+    BuildContext context, {
+    required SessionKey session,
+    required VoidCallback? onLogout,
+  }) {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    return showDialog<void>(
+      context: context,
+      builder: (_) => OwnPasswordDialog(
+        controller: container.read(accountProvider(session)),
+        onChanged: () {
+          if (container.read(currentSessionProvider) != session) return;
+          closePagesAndLogout(navigator, onLogout);
+        },
+      ),
+    );
+  }
 
   @override
   State<OwnPasswordDialog> createState() => _OwnPasswordDialogState();
@@ -96,8 +121,6 @@ class _OwnPasswordDialogState extends State<OwnPasswordDialog> {
         password: password.text,
         confirm: confirm.text,
       );
-      if (!mounted) return;
-      Navigator.pop(context);
       widget.onChanged();
     } catch (e) {
       if (mounted) {
