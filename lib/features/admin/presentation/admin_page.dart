@@ -74,7 +74,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     _visitedUsers = _users;
     Future.microtask(() {
       if (!mounted) return;
-      // A new page starts with no Turnos draft, whatever an earlier one left.
+      // Una página nueva empieza sin borrador de Turnos, sin importar lo que
+      // haya dejado una anterior.
       _controller.turnDraft = false;
       _controller.reload();
     });
@@ -92,7 +93,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   Widget build(BuildContext context) {
     ref.watch(adminProvider(widget.session));
-    // The proposal belongs to the project just imported, however it changes.
+    // La propuesta pertenece al proyecto recién importado, cambie como cambie
+    // la selección.
     ref.listen(
       adminProvider(widget.session).select((s) => s.selectedId),
       (_, _) => _afterImport = null,

@@ -32,16 +32,18 @@ class AdminState {
   final String name, color, printers, laptops;
   final bool loading, saving;
 
-  /// Turnos has unsaved changes or a request in flight.
+  /// Turnos tiene cambios sin guardar o una solicitud en curso.
   final bool turnDraft;
   final int formRevision;
   bool get busy => loading || saving;
 
-  /// The selected project cannot change while its work is pending.
+  /// El proyecto seleccionado no se puede cambiar mientras tenga trabajo
+  /// pendiente.
   bool get selectionLocked => busy || turnDraft;
 
-  /// The Proyectos form differs from the saved record, compared as it would be
-  /// saved. A selected record missing from the list counts as edited.
+  /// El formulario de Proyectos difiere del registro guardado, comparado tal
+  /// como se guardaría. Un registro seleccionado que falta en la lista cuenta
+  /// como editado.
   bool get projectEdited {
     final saved = projects.where((p) => p.id == selectedId).firstOrNull;
     if (saved == null && selectedId != null) return true;

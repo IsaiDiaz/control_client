@@ -503,7 +503,7 @@ class UsersState {
     if (user == null) return false;
     final saved = _identityDraft(user);
     return draft.entries.any(
-      // Spaces around a value are never saved.
+      // Los espacios alrededor de un valor nunca se guardan.
       (e) => e.value != saved[e.key] && e.value.trim() != saved[e.key],
     );
   }
@@ -534,7 +534,8 @@ class UsersController extends Notifier<UsersState> {
       ref.read(_assignmentAttemptsProvider).unverified;
   Map<String, Set<String>> get _confirmedAssignments =>
       ref.read(_assignmentAttemptsProvider).confirmed;
-  // Refused by the server itself: the next read decides, so a retry is safe.
+  // Rechazadas por el propio servidor: la siguiente lectura decide, así que es
+  // seguro reintentar.
   Map<String, Set<String>> get _answeredAssignments =>
       ref.read(_assignmentAttemptsProvider).answered;
   final Set<String> _uncertainRemovals = {};
@@ -623,8 +624,8 @@ class UsersController extends Notifier<UsersState> {
     _set(state.copyWith(bulkSelection: selected));
   }
 
-  /// Adds or removes exactly [ids], the people on screen; the rest of the
-  /// selection does not change.
+  /// Agrega o quita exactamente [ids], las personas en pantalla; el resto de la
+  /// selección no cambia.
   void setBulk(
     Set<String> ids, {
     required bool selected,
@@ -682,9 +683,9 @@ class UsersController extends Notifier<UsersState> {
     _set(state.copyWith(bulkSelection: <String>{}));
   }
 
-  /// A fresh Agregar personas: no selection and no band from an earlier
-  /// project, uncertain included (its text names users, not the project).
-  /// `_unverifiedAssignments` still blocks a blind repeat for those users.
+  /// Agregar personas empieza de nuevo: sin selección ni aviso de un proyecto
+  /// anterior, incluido el incierto (su texto nombra usuarios, no el proyecto).
+  /// `_unverifiedAssignments` sigue impidiendo repetir a ciegas con ellos.
   void openPicker() {
     clearBulk();
     _report(UsersSurface.picker, null);
@@ -743,7 +744,7 @@ class UsersController extends Notifier<UsersState> {
           continue;
         }
         if (pending.contains(user.id)) continue;
-        // One request without an answer is enough: do not wait for each person.
+        // Basta una solicitud sin respuesta: no se espera por cada persona.
         if (silent) {
           failed[user.id] = user.username;
           failedIds.add(user.id);
@@ -1575,7 +1576,8 @@ class UsersController extends Notifier<UsersState> {
         grants = {};
         denials = {};
         _notify('Usuario desasignado de este proyecto.');
-        // Directory and summary are loaded from the server by the account page.
+        // La página de la cuenta carga el directorio y el resumen desde el
+        // servidor.
         return true;
       }
       _report(
@@ -1624,8 +1626,9 @@ class UsersController extends Notifier<UsersState> {
           saved.available != draft.disponible) {
         throw const UnconfirmedError();
       }
-      // The draft follows the saved record: it may have been discarded, by
-      // leaving the account, while this save was on its way.
+      // El borrador sigue al registro guardado: es posible que se haya
+      // descartado, al salir de la cuenta, mientras este guardado estaba en
+      // camino.
       _set(
         state.copyWith(
           membership: saved,

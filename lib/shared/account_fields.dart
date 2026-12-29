@@ -8,7 +8,8 @@ const identityFields = [
   'segundo_apellido',
 ];
 
-/// Field check for a new password (create dialog, account page).
+/// Validación del campo de una contraseña nueva (diálogo de creación, página de
+/// la cuenta).
 String? validateNewPassword(String? value) {
   final text = value ?? '';
   if (text.isEmpty) return 'Campo requerido.';

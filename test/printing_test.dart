@@ -2345,7 +2345,7 @@ void main() {
       await tap(tester, area);
     }
 
-    /// Types in Proyectos and leaves for Impresión, where the selector is.
+    /// Escribe en Proyectos y sale hacia Impresión, donde está el selector.
     Future<void> type(String label, String value) async {
       await open('Proyectos');
       await tester.enterText(field(label), value);
@@ -2369,7 +2369,7 @@ void main() {
       findsOneWidget,
     );
 
-    // Untouched, or with only spaces around: no question.
+    // Sin tocar, o solo con espacios alrededor: sin pregunta.
     await open('Impresión');
     await pick('Synthetic');
     expect(question, findsNothing);
@@ -2377,7 +2377,7 @@ void main() {
     await pick('Other');
     expect(question, findsNothing);
     expectActive('Other');
-    // Cancelling keeps the project and the edits.
+    // Cancelar conserva el proyecto y las ediciones.
     await type('Nombre del proyecto', 'Borrador');
     await pick('Synthetic');
     expect(question, findsOneWidget);
@@ -2386,13 +2386,14 @@ void main() {
     expectActive('Other');
     await open('Proyectos');
     expect(field('Borrador'), findsOneWidget);
-    // Accepting changes it.
+    // Aceptar lo cambia.
     await open('Impresión');
     await pick('Synthetic');
     await tester.tap(find.widgetWithText(FilledButton, 'Cambiar sin guardar'));
     await tester.pumpAndSettle();
     expectActive('Synthetic');
-    // A quantity counts too. The list itself still changes without asking.
+    // Una cantidad también cuenta. En la propia lista se sigue cambiando sin
+    // preguntar.
     await type('Cantidad de laptops', '9');
     await pick('Other');
     expect(question, findsOneWidget);
@@ -2403,7 +2404,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(question, findsNothing);
     expect(field('Other'), findsOneWidget);
-    // A half-typed new project is also lost.
+    // Un proyecto nuevo a medio escribir también se pierde.
     await tap(tester, 'Nuevo proyecto');
     await type('Nombre del proyecto', 'Nuevo');
     await pick('Other');

@@ -292,7 +292,7 @@ void main() {
       expect(posts, 1);
       expect(picker(controller), contains('No se pudo verificar asignación'));
       expect(picker(controller), contains('Fallidos: ninguno'));
-      // The advice names the one step that lifts the block.
+      // El consejo nombra el único paso que levanta el bloqueo.
       expect(picker(controller), contains('cierra sesión y vuelve a entrar'));
       await controller.assignSelected();
       expect(posts, 1);
@@ -653,8 +653,8 @@ void main() {
     expect(posts, 1);
     expect(controller.bulkSelection, {'a'});
     expect(picker(controller), contains('No se pudo verificar asignación'));
-    // Opening Agregar personas again (any project) starts without that band;
-    // the session lock still refuses a blind repeat.
+    // Abrir de nuevo Agregar personas (en cualquier proyecto) empieza sin esa
+    // banda; el bloqueo de la sesión sigue rechazando repetir a ciegas.
     controller.openPicker();
     expect(picker(controller), isNull);
     expect(controller.bulkSelection, isEmpty);

@@ -18,9 +18,10 @@ AppError toAppError(Object error) {
   return UnconfirmedError(cause: error);
 }
 
-/// True when the server itself answered [error]: its error body repeats the
-/// status. The request is over, so a later read shows whether it wrote
-/// anything. A lost answer or a proxy's error page proves nothing.
+/// Verdadero cuando [error] es una respuesta del propio servidor: el cuerpo de
+/// su error repite el estado. La solicitud terminó, así que una lectura
+/// posterior muestra si escribió algo. Una respuesta perdida o la página de
+/// error de un proxy no prueban nada.
 bool serverAnswered(AppError error) {
   final cause = error.cause;
   return cause is ClientException &&

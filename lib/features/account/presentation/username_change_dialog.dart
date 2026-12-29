@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../shared/widgets/confirmation_dialog.dart';
 
-/// Saving a different own username ends the session: asked before sending it.
+/// Guardar un nombre de usuario propio distinto termina la sesión: se pregunta
+/// antes de enviarlo.
 Future<bool> confirmUsernameChange(
   BuildContext context,
   String username,

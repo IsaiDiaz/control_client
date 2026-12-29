@@ -45,7 +45,7 @@ class ProjectAssignmentOutcome {
   final List<String> assigned, failed, uncertain;
 }
 
-/// How long to wait for an answer before giving up on a request.
+/// Cuánto se espera una respuesta antes de abandonar una solicitud.
 const requestTimeout = Duration(seconds: 15);
 
 class UserService {
@@ -141,7 +141,8 @@ class UserService {
                 for (var i = 0; i < ids.length; i++) client.filter('id = {:id$i}', {'id$i': ids[i]}),
               ].join(' || ')})',
             if (query.isNotEmpty)
-              // Grouped: && binds before || and would limit only the first field.
+              // Agrupado: && se aplica antes que || y limitaría solo el primer
+              // campo.
               client.filter('($query)', {'query': search.trim()}),
           ].join(' && '),
         );
@@ -551,7 +552,8 @@ class UserService {
     );
   });
 
-  /// [onSend] runs just before the write: a failure without it sent nothing.
+  /// [onSend] se ejecuta justo antes de la escritura: si algo falla sin que se
+  /// haya ejecutado, no se envió nada.
   Future<(Membership, bool)> assignMembership({
     required String userId,
     required String projectId,

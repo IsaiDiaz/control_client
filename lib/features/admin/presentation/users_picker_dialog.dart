@@ -29,7 +29,8 @@ class UsersPickerDialog extends ConsumerStatefulWidget {
 class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
   String query = '';
   String role = '';
-  // Until the result is on screen; closing earlier would drop the rest.
+  // Hasta que el resultado esté en pantalla; cerrar antes dejaría sin asignar
+  // a las personas restantes.
   bool _assigning = false;
 
   @override
@@ -69,7 +70,8 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
     final candidates = state.eligibleUsersFor(widget.targetProjectId);
     final roleId = state.roles.any((r) => r.id == role) ? role : '';
     final text = query.trim().toLowerCase();
-    // The only list on screen: rows, bulk selection and counts all use it.
+    // La única lista en pantalla: las filas, la selección masiva y los conteos
+    // la usan.
     final visible = [
       for (final u in candidates)
         if ((roleId.isEmpty || u.roleId == roleId) &&
@@ -99,14 +101,15 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
         ),
         content: SizedBox(
           width: 620,
-          // Whatever the window leaves: the dialog trims it to what fits.
+          // Todo lo que deje la ventana: el diálogo lo recorta a lo que cabe.
           height: MediaQuery.sizeOf(context).height,
           child:
               status ??
               LayoutBuilder(
                 builder: (context, constraints) {
                   final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-                  // The list takes the free height; a short window scrolls.
+                  // La lista ocupa el alto libre; en una ventana baja hay
+                  // desplazamiento.
                   return SingleChildScrollView(
                     child: SizedBox(
                       height: math.max(constraints.maxHeight, 360 * scale),
@@ -170,7 +173,8 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
                       } finally {
                         if (mounted) setState(() => _assigning = false);
                       }
-                      // Access or session lost: the dialog was already closed.
+                      // Se perdió el acceso o la sesión: el diálogo ya se
+                      // cerró.
                       if (context.mounted && assigned) {
                         Navigator.pop(context, true);
                       }
@@ -212,7 +216,8 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
         ListTile(
           tileColor: colors.primaryContainer,
           title: const Text('Persona'),
-          // Same size as the checkbox of each row, to share its column.
+          // Del mismo tamaño que la casilla de cada fila, para compartir su
+          // columna.
           trailing: Checkbox(
             key: const Key('select-visible'),
             semanticLabel: 'Seleccionar todos',
@@ -273,7 +278,8 @@ class _UsersPickerDialogState extends ConsumerState<UsersPickerDialog> {
   }
 
   Widget _filters(UsersState state, String roleId) {
-    // Initial values restore both fields after a reload replaces the content.
+    // Los valores iniciales restauran ambos campos después de que una recarga
+    // reemplaza el contenido.
     final search = TextFormField(
       initialValue: query,
       decoration: const InputDecoration(labelText: 'Buscar usuarios elegibles'),

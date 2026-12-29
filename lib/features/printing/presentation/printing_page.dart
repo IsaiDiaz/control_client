@@ -27,7 +27,8 @@ class PrintingPage extends ConsumerStatefulWidget {
   });
   final PrintingService service;
 
-  /// Takes the place of the project name for whoever can change project.
+  /// Ocupa el lugar del nombre del proyecto para quien puede cambiar de
+  /// proyecto.
   final Widget? projectSelector;
   final SessionKey? session;
   final bool active;
@@ -39,7 +40,8 @@ class _PrintingPageState extends ConsumerState<PrintingPage> {
   late PrintingController c;
 
   void _start() {
-    // Outlives this page: a late answer may come after it is gone.
+    // Vive más que esta página: una respuesta tardía puede llegar cuando ya no
+    // está.
     final notices = ref.read(noticeProvider.notifier);
     final session = widget.session;
     c = PrintingController(
@@ -269,7 +271,7 @@ class _Navigation extends StatelessWidget {
         SectionNavItem(
           view,
           title,
-          // Entering or leaving the assigner loads another board.
+          // Entrar o salir del asignador carga otro tablero.
           enabled:
               !c.busy || (view == PrintView.distribution) == c.distributing,
         );
@@ -278,7 +280,7 @@ class _Navigation extends StatelessWidget {
       if (c.canDistribute) item(PrintView.distribution, 'Asignador de carga'),
       if (board.canSupervise) item(PrintView.supervision, 'Supervisión'),
     ];
-    // A single view needs no tabs.
+    // Una sola vista no necesita pestañas.
     if (items.length == 1) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 6),

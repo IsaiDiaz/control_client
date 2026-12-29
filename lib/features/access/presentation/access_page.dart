@@ -104,8 +104,9 @@ class _AccessPageState extends ConsumerState<AccessPage> {
   @override
   Widget build(BuildContext context) {
     final access = ref.watch(accessProvider(widget.session));
-    // Own-account writes are only read on demand by pages this one can close:
-    // held here they live as long as the access they check.
+    // Las escrituras sobre la cuenta propia solo las leen a demanda páginas que
+    // esta puede cerrar: retenidas aquí, viven tanto como el acceso que
+    // verifican.
     ref.watch(accountProvider(widget.session));
     final controller = ref.read(accessProvider(widget.session).notifier);
     final platform = ref.watch(platformProvider);

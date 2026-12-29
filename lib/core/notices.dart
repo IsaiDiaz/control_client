@@ -27,8 +27,8 @@ class NoticeController extends Notifier<Notice?> {
 
   void success(String text) => state = Notice((state?.id ?? 0) + 1, text);
 
-  /// A refusal that arrived after its screen was gone. It stays until closed,
-  /// and never reaches a session other than [session].
+  /// Un rechazo que llegó cuando su pantalla ya no estaba. Permanece hasta que
+  /// se cierra y nunca llega a una sesión distinta de [session].
   void problem(String text, {SessionKey? session}) {
     if (!ref.mounted ||
         session != null && ref.read(currentSessionProvider) != session) {
@@ -78,7 +78,7 @@ class _NoticeHostState extends ConsumerState<NoticeHost> {
       );
       if (next.problem) _problems.add(toast);
     });
-    // A problem names one person's work: it leaves with their session.
+    // Un problema nombra el trabajo de una persona: se va con su sesión.
     ref.listen(currentSessionProvider, (_, _) {
       _problems
         ..forEach(toastification.dismiss)

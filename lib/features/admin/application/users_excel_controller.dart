@@ -132,8 +132,9 @@ String _rejectedFileMessage(UsersExcelException error) =>
       ('import_no_rows', _) => 'El archivo no tiene filas para importar.',
       ('import_unreadable_file', _) =>
         'No se pudo leer el archivo. Comprueba que sea un Excel .xlsx.',
-      // No code: the server rejected the request before reading the workbook
-      // (attempt key, malformed or oversized upload, missing file).
+      // Sin código: el servidor rechazó la solicitud antes de leer el libro
+      // (clave del intento, subida mal formada o demasiado grande, archivo
+      // faltante).
       _ => 'El archivo no es válido.',
     };
 

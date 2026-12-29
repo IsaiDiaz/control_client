@@ -16,8 +16,8 @@ import '../application/account_controller.dart';
 import 'own_password_dialog.dart';
 import 'username_change_dialog.dart';
 
-/// Own account: read only until "Editar datos". Edits only the authenticated
-/// record; the server's update rule is authoritative.
+/// Cuenta propia: de solo lectura hasta "Editar datos". Edita solo el registro
+/// autenticado; la regla de actualización del servidor es la que manda.
 class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({
     super.key,
@@ -64,7 +64,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         _ => '${snapshot.role.name} (del proyecto)',
       };
 
-  /// False while closing: a pop would then remove the page underneath.
+  /// False mientras se cierra: un pop quitaría entonces la página de abajo.
   bool get _isCurrent =>
       mounted && (ModalRoute.of(context)?.isCurrent ?? false);
 
@@ -72,7 +72,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       user != null &&
       draft.entries.any((e) {
         final saved = user.accountValue(e.key);
-        // Spaces around a value are never saved.
+        // Los espacios alrededor de un valor nunca se guardan.
         return e.value != saved && e.value.trim() != saved;
       });
 
@@ -122,7 +122,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
           title: const Text('Mi perfil'),
         ),
-        // Without a verified account AccessPage is already closing this page.
+        // Sin una cuenta verificada, AccessPage ya está cerrando esta página.
         body: snapshot == null
             ? const SizedBox.shrink()
             : SafeArea(
@@ -251,8 +251,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       final confirmed = await confirmUsernameChange(context, username);
       if (!confirmed || !mounted) return;
     }
-    // The save itself can close this page: AccessPage verifies access again
-    // when the own record changes. Nothing after the request may need the page.
+    // El propio guardado puede cerrar esta página: AccessPage vuelve a
+    // verificar el acceso cuando cambia el registro propio. Nada posterior a la
+    // petición puede necesitar la página.
     final container = ProviderScope.containerOf(context, listen: false);
     final navigator = Navigator.of(context);
     final account = ref.read(accountProvider(widget.session));
@@ -272,7 +273,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       if (container.read(currentSessionProvider) != widget.session) return;
       if (saved.username != user.username) {
         await widget.rememberUsername(saved.username);
-        // The login screen is the first route: any page on top would hide it.
+        // El login es la primera ruta: cualquier página encima lo taparía.
         navigator.popUntil((route) => route.isFirst);
         widget.onLogout();
         return;

@@ -16,8 +16,8 @@ class OwnPasswordDialog extends StatefulWidget {
 
   final AccountController controller;
 
-  /// Ends the session and closes this dialog. Also called when a re-check of
-  /// access closed the dialog before the answer arrived.
+  /// Termina la sesión y cierra este diálogo. También se llama cuando una nueva
+  /// verificación de acceso cerró el diálogo antes de que llegara la respuesta.
   final VoidCallback onChanged;
 
   static Future<void> open(
@@ -33,7 +33,7 @@ class OwnPasswordDialog extends StatefulWidget {
         controller: container.read(accountProvider(session)),
         onChanged: () {
           if (container.read(currentSessionProvider) != session) return;
-          // The login screen is the first route: any page on top would hide it.
+          // El login es la primera ruta: cualquier página encima lo taparía.
           navigator.popUntil((route) => route.isFirst);
           onLogout();
         },

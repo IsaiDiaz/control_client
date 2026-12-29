@@ -31,7 +31,8 @@ class PrintingController extends ChangeNotifier {
       }.contains(platform);
   final ValueChanged<String> success;
 
-  /// A refusal that arrives after dispose, when no screen shows [feedback].
+  /// Un rechazo que llega después de dispose, cuando ninguna pantalla muestra
+  /// [feedback].
   final ValueChanged<String>? lateProblem;
   PrintBoard? board;
   AppFeedback? feedback;
@@ -59,7 +60,8 @@ class PrintingController extends ChangeNotifier {
       distribution(load);
     }
     final supervision = next == PrintView.supervision;
-    // showSupervision drops the located row, so only on a real change.
+    // showSupervision descarta la fila localizada, así que solo ante un cambio
+    // real.
     if (supervision != supervising) showSupervision(supervision);
   }
 

@@ -137,13 +137,13 @@ void main() {
       });
       expect(logouts, 1);
       expect(find.text('Cambiar mi contraseña'), findsNothing);
-      // Nothing stays on top of the login screen.
+      // Nada queda encima de la pantalla de login.
       expect(find.byType(UsersPage), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('account-self')));
       await tester.pumpAndSettle();
       final save = find.byKey(const Key('save-identity'));
-      // Same username: it just saves.
+      // Mismo nombre de usuario: solo se guarda.
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Primer nombre'),
         'Eva',
@@ -154,7 +154,7 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
       expect(writes, hasLength(2));
       expect(logouts, 1);
-      // Another username: the profile's warning, and only that one.
+      // Otro nombre de usuario: la advertencia del perfil, y solo esa.
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Nombre de usuario'),
         'OTRO',
@@ -252,7 +252,7 @@ void main() {
         tester.element(find.byType(UsersPage, skipOffstage: false)),
       );
       final save = find.byKey(const Key('save-password'));
-      // Empty fields say what is missing.
+      // Los campos vacíos dicen qué falta.
       await tester.tap(save);
       await tester.pumpAndSettle();
       expect(find.text('Campo requerido.'), findsWidgets);
@@ -277,7 +277,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(writes, isEmpty);
       expect(scope.read(usersProvider(session)).feedback, isEmpty);
-      // A server rejection: one band.
+      // Un rechazo del servidor: una sola banda.
       await tester.enterText(
         find.widgetWithText(TextField, 'Confirmar contraseña'),
         'longEnough123',
@@ -301,7 +301,7 @@ void main() {
       expect(find.text(failure), findsNothing);
       expect(scope.read(noticeProvider)?.text, 'Contraseña cambiada.');
       expect(scope.read(usersProvider(session)).feedback, isEmpty);
-      // Going back to the CI asks first.
+      // Volver al CI pregunta primero.
       for (final answer in ['Cancelar', 'Confirmar']) {
         expect(writes, hasLength(2));
         await tester.tap(find.text('Restablecer al CI'));

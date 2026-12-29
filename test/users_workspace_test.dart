@@ -286,7 +286,7 @@ UserService _service(
       throw StateError('Unexpected request $path');
     }),
   );
-  // An expired or malformed token would sign the account out.
+  // Un token vencido o mal formado cerraría la sesión de la cuenta.
   final payload = base64Url.encode(
     utf8.encode(
       jsonEncode({'exp': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600}),
@@ -668,7 +668,8 @@ void main() {
       if (ending == 'no answer') {
         await tester.pump(requestTimeout);
         await tester.pumpAndSettle();
-        // One is locked, the rest were never sent; the way out is open again.
+        // Uno queda bloqueado, el resto nunca se envió; se puede volver a
+        // salir.
         expect(posts, hasLength(1));
         expect(
           find.textContaining('No se pudo verificar asignación: USER01.'),
@@ -1019,8 +1020,8 @@ void main() {
       await tester.tap(find.text('Seguir editando'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('user-account-page')), findsOneWidget);
-      // A re-check of access closes the page: the draft is announced and is
-      // never dropped without asking.
+      // Una nueva verificación de acceso cierra la página: el borrador se
+      // anuncia y nunca se descarta sin preguntar.
       final kept = find.textContaining('Sus cambios sin guardar se conservan');
       expect(kept, findsNothing);
       Navigator.popUntil(
@@ -1759,7 +1760,7 @@ void main() {
         'permisos_adicionales': [],
         'permisos_revocados': [],
       });
-      // Changing project warns only while there is a draft to lose.
+      // Cambiar de proyecto advierte solo mientras hay un borrador que perder.
       Future<void> choose(String name) async {
         final project = _projectPicker;
         await tester.ensureVisible(project);
@@ -2817,7 +2818,7 @@ void main() {
     expect(find.text('Proyecto Norte'), findsOneWidget);
     expect(find.text('Asignar a este proyecto'), findsOneWidget);
     expect(find.byTooltip('Cambios sin guardar'), findsNothing);
-    // The main role reaches every project, so saving it asks.
+    // El rol principal alcanza todos los proyectos, así que guardarlo pregunta.
     await _section(tester, 'data');
     await tap(find.widgetWithText(
       DropdownButtonFormField<String>,
@@ -2877,7 +2878,8 @@ void main() {
         await _select(tester);
         await _open(tester);
         await _membership(tester);
-        // The name and the section buttons never scroll away.
+        // El nombre y los botones de sección nunca salen de la vista al
+        // desplazarse.
         expect(
           find
               .text('Apellido compuesto0 Segundo apellido Nombre0 Segundo nombre')

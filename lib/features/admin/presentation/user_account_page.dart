@@ -50,14 +50,14 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
   final _passwordForm = GlobalKey<FormState>();
   final _password = TextEditingController();
   final _passwordConfirm = TextEditingController();
-  // A draft kept after losing the connection comes back with its project.
+  // Un borrador conservado tras perder la conexión vuelve con su proyecto.
   late String? _project = controller.membership?.projectId;
 
   NotifierProvider<UsersController, UsersState> get _users =>
       usersProvider(widget.session);
   UsersController get controller => ref.read(_users.notifier);
 
-  /// False while closing: a pop would then remove the page underneath.
+  /// Falso mientras se cierra: un pop quitaría entonces la página de abajo.
   bool get _isCurrent =>
       mounted && (ModalRoute.of(context)?.isCurrent ?? false);
 
@@ -145,12 +145,12 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     double.infinity,
   );
 
-  /// The name and the section buttons stay; only the section scrolls.
+  /// El nombre y los botones de sección se quedan; solo se desplaza la sección.
   Widget _workspace(UsersState state, User user) {
     final small = MediaQuery.sizeOf(context).width < 600;
     final edge = small ? 16.0 : 24.0;
     final content = SingleChildScrollView(
-      // Each section opens at its top.
+      // Cada sección se abre desde arriba.
       key: ValueKey(_section),
       padding: const EdgeInsets.only(bottom: 24),
       child: Card(
@@ -189,7 +189,7 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          // The same width as the Usuarios page underneath.
+          // El mismo ancho que la página Usuarios de abajo.
           constraints: const BoxConstraints(maxWidth: 1720),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -228,7 +228,8 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     );
   }
 
-  /// Form fields keep a readable width inside a wide card.
+  /// Los campos del formulario conservan un ancho legible dentro de una tarjeta
+  /// ancha.
   Widget _form(List<Widget> children) => Align(
     alignment: Alignment.centerLeft,
     child: ConstrainedBox(
@@ -249,7 +250,8 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     final theme = Theme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     return Padding(
-      // 16 to the next field's floating label, which rises 8 over its border.
+      // 16 hasta la etiqueta flotante del siguiente campo, que sube 8 sobre su
+      // borde.
       padding: const EdgeInsets.only(bottom: 24),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -287,7 +289,8 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     await controller.saveMembership();
   }
 
-  /// Asks only for what the person will notice; names and CI just save.
+  /// Solo pregunta por lo que la persona notará; los nombres y el CI se guardan
+  /// sin más.
   Future<bool> _confirmIdentity(User user, String? username) async {
     final roleId = controller.draft['rol_principal'] ?? user.roleId;
     final role = roleId == user.roleId
@@ -319,8 +322,9 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
 
   Future<void> _saveIdentity(User user) async {
     if (!ref.read(_users).identityEdited) return _nothingToSave();
-    // The save itself can close this page: own changes make AccessPage verify
-    // access again. Nothing after the request may need the page.
+    // El propio guardado puede cerrar esta página: los cambios propios hacen
+    // que AccessPage vuelva a verificar el acceso. Nada posterior a la
+    // solicitud puede necesitar la página.
     final c = controller;
     final container = ProviderScope.containerOf(context, listen: false);
     final navigator = Navigator.of(context);
@@ -351,7 +355,7 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     c.acceptOwnIdentity(saved);
     if (saved.username != user.username) {
       await widget.rememberUsername(saved.username);
-      // The login screen is the first route: any page on top would hide it.
+      // El login es la primera ruta: cualquier página encima lo taparía.
       navigator.popUntil((route) => route.isFirst);
       widget.onLogout?.call();
     }
@@ -376,7 +380,7 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     setState(() {
       _password.clear();
       _passwordConfirm.clear();
-      // Emptying the fields is not a mistake to mark.
+      // Vaciar los campos no es un error que se deba marcar.
       _passwordForm.currentState?.reset();
     });
   }
@@ -444,7 +448,7 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
                   helperText: c.own
                       ? 'No puedes cambiar tu propio rol.'
                       : null,
-                  // Readable although the field is disabled.
+                  // Legible aunque el campo esté deshabilitado.
                   helperStyle: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -560,8 +564,8 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
     ];
   }
 
-  /// The person's projects first, each with their role; then the rest, except
-  /// on the own account, which cannot assign itself.
+  /// Primero los proyectos de la persona, cada uno con su rol; después el
+  /// resto, excepto en la cuenta propia, que no puede asignarse a sí misma.
   Map<String, ({String name, String detail})> _projectOptions(
     UsersState state,
   ) {
@@ -860,7 +864,8 @@ class _UserAccountPageState extends ConsumerState<UserAccountPage> {
       return;
     }
     if (!await c.unassignMembership()) return;
-    // The page stays on the project, now unassigned; its fields start over.
+    // La página se queda en el proyecto, ahora sin asignar; sus campos empiezan
+    // de cero.
     c.revision++;
     await c.load();
   }

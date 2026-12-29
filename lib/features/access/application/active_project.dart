@@ -5,9 +5,9 @@ import '../../../shared/data/models.dart';
 import '../../admin/application/admin_controller.dart';
 import 'access_controller.dart';
 
-/// The project the work areas use, derived from its owner: the selection made
-/// in Proyectos for the admitted administrator, the access snapshot for the
-/// rest. Null when there is none.
+/// El proyecto que usan las áreas de trabajo, derivado de su dueño: la
+/// selección hecha en Proyectos para el administrador admitido, el snapshot de
+/// acceso para los demás. Null cuando no hay ninguno.
 final activeProjectProvider = Provider.autoDispose.family<Project?, SessionKey>(
   (ref, session) {
     if (!session.admittedAdmin) {

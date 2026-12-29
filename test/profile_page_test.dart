@@ -30,8 +30,8 @@ void main() {
   final token =
       'e30.${base64Url.encode(utf8.encode(jsonEncode({'exp': 4102444800, 'type': 'auth', 'id': 'self'}))).replaceAll('=', '')}.test';
 
-  /// The real session owner and account providers; only the access reads and
-  /// the HTTP client are fake.
+  /// El dueño real de la sesión y los providers reales de la cuenta; solo las
+  /// lecturas de acceso y el cliente HTTP son falsos.
   (RealtimeTestAuth, Widget) profileHost(
     PocketBase pb, {
     VoidCallback? onLogout,
@@ -128,7 +128,8 @@ void main() {
         'http://example.test',
         httpClientFactory: () => MockClient((request) async {
           writes.add(request);
-          // A re-check can close the dialog before the answer arrives.
+          // Una nueva verificación puede cerrar el diálogo antes de la
+          // respuesta.
           if (!fail) {
             auth.access.callbacks['usuario/self']!();
             await Future<void>.delayed(const Duration(seconds: 5));
@@ -151,7 +152,7 @@ void main() {
       (auth, host) = profileHost(pb, onLogout: () => logouts++);
       await tester.pumpWidget(MaterialApp(home: host));
       await open(tester);
-      // Read only until "Editar datos".
+      // De solo lectura hasta "Editar datos".
       expect(find.byType(TextFormField), findsNothing);
       for (final text in ['Ana Paz Sol', '12345678', 'ANA', 'Proyecto P']) {
         expect(find.text(text), findsOneWidget);
@@ -184,7 +185,8 @@ void main() {
         ),
         findsOneWidget,
       );
-      // Offline: the page closes and a write already prepared is refused.
+      // Sin conexión: la página se cierra y una escritura ya preparada se
+      // rechaza.
       final page = tester.widget<AccessPage>(
         find.byType(AccessPage, skipOffstage: false),
       );
@@ -293,7 +295,8 @@ void main() {
     );
     await tester.tap(find.text('Guardar'));
     await tester.pumpAndSettle();
-    // The session ends with the username: warned before anything is sent.
+    // La sesión termina con el nombre de usuario: se advierte antes de enviar
+    // nada.
     expect(find.textContaining('se cerrará tu sesión'), findsOneWidget);
     await tester.tap(find.text('Guardar y cerrar sesión'));
     await tester.pumpAndSettle();
@@ -310,7 +313,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(text), findsNothing);
     expect(logouts, 0);
-    // Still unsaved: the arrow, the system back button and Cancelar ask first.
+    // Aún sin guardar: la flecha, el botón atrás del sistema y Cancelar
+    // preguntan primero.
     for (final leave in [
       () => tester.tap(find.byTooltip('Volver')),
       () => tester.binding.handlePopRoute(),
@@ -350,14 +354,14 @@ void main() {
 
     await open(tester);
     await edit(tester);
-    // Typed and undone, or only spaces around: nothing to lose.
+    // Escrito y deshecho, o solo espacios alrededor: nada que perder.
     await type('Eva');
     await type(' Ana ');
     await tester.tap(find.text('Cancelar'));
     await tester.pumpAndSettle();
     expect(question, findsNothing);
     expect(find.text('Editar datos'), findsOneWidget);
-    // Cancelar leaves the edit, not the page.
+    // Cancelar sale de la edición, no de la página.
     await edit(tester);
     await type('Eva');
     await tester.tap(find.text('Cancelar'));
@@ -370,7 +374,7 @@ void main() {
     await tester.tap(find.byTooltip('Volver'));
     await tester.pumpAndSettle();
     expect(find.byType(ProfilePage), findsNothing);
-    // Accepting leaves the page, once.
+    // Aceptar sale de la página, una sola vez.
     await open(tester);
     await edit(tester);
     await type('Eva');
@@ -380,7 +384,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ProfilePage), findsNothing);
     expect(find.byType(AccessPage), findsOneWidget);
-    // An access re-check closes the page, with or without the question open.
+    // Una nueva verificación de acceso cierra la página, con o sin la pregunta
+    // abierta.
     for (final asking in [false, true]) {
       await open(tester);
       await edit(tester);

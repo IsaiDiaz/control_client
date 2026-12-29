@@ -13,7 +13,7 @@ class SectionNavItem<T> {
   final T value;
   final String title;
 
-  /// Only shown in a vertical [SectionNav].
+  /// Solo se muestra en un [SectionNav] vertical.
   final IconData? icon;
   final Key? key;
   final bool unsaved;
@@ -53,7 +53,8 @@ class SectionNav<T> extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(8),
-        // Side by side, all buttons are as tall as the one that wraps.
+        // Lado a lado, todos los botones son tan altos como el que salta de
+        // línea.
         child: vertical ? buttons : IntrinsicHeight(child: buttons),
       ),
     );

@@ -82,8 +82,9 @@ void main() {
     c.selectMembership('p');
     expect(c.disponible, isFalse);
 
-    // Leaving the account while a save is on its way discards the draft: the
-    // saved record must not look like an unsaved change afterwards.
+    // Salir de la cuenta mientras un guardado está en camino descarta el
+    // borrador: después, el registro guardado no debe verse como un cambio sin
+    // guardar.
     c.setMembershipState(disponible: true);
     c.setOverride('extra', PermissionOverride.allow);
     final saving = c.saveMembership();

@@ -129,8 +129,9 @@ class _UsersPageState extends ConsumerState<UsersPage> {
                             controller.dismissFeedback(UsersSurface.directory),
                         padding: 6,
                       ),
-                      // Leaving the account discards its draft, so one that is
-                      // still here was left by a re-check of access.
+                      // Salir de la cuenta descarta su borrador, así que uno
+                      // que sigue aquí quedó por una nueva verificación del
+                      // acceso.
                       FeedbackBand(
                         !_accountOpen && state.accountEdited
                             ? AppFeedback.error(
@@ -192,7 +193,7 @@ class _UsersPageState extends ConsumerState<UsersPage> {
       );
     } finally {
       _accountOpen = false;
-      // Results shown in the page belong to it; do not leave them behind.
+      // Los resultados mostrados en la página le pertenecen; no se dejan atrás.
       if (mounted) {
         controller.dismissFeedback(UsersSurface.account);
         controller.dismissFeedback(UsersSurface.membership);

@@ -7,8 +7,9 @@ import '../../../shared/widgets/confirmation_dialog.dart';
 import '../../admin/application/admin_controller.dart';
 import '../application/active_project.dart';
 
-/// The administrator's project name in a work area, which is also how to change
-/// it: the same selection as the Proyectos list, under the same lock.
+/// El nombre del proyecto del administrador en un área de trabajo, que además
+/// es la forma de cambiarlo: la misma selección que la lista de Proyectos, con
+/// el mismo bloqueo.
 class ProjectSelector extends ConsumerWidget {
   const ProjectSelector({
     super.key,
